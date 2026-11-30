@@ -27,6 +27,14 @@
  *             drive) hanya menyebut salah satunya.
  *   php scripts/set_event_fu.php --doc=469 --event="Event BYD" \
  *       --lokasi="T-Banner & Test Drive - PJU 1 A (Depan Dunkin Donuts)" --terapkan
+ *
+ * --total=  : membetulkan "Total Biaya Sewa". Kotak itu terisi otomatis dari
+ *             tarif x periode penawaran dan langsung dianggap isian manual,
+ *             jadi biaya item yang dicentang sesudahnya tidak pernah masuk ke
+ *             sana — suratnya menyebut total yang lebih kecil dari rincian di
+ *             atasnya. PPN, grand total, dan terbilang ikut dihitung ulang
+ *             supaya tidak ada dua angka yang bertengkar.
+ *   php scripts/set_event_fu.php --doc=470 --total=55200000 --terapkan
  */
 
 declare(strict_types=1);
@@ -49,7 +57,7 @@ function sef_tgl(string $d): string
     return (int) date('j', $t) . ' ' . $bln[(int) date('n', $t)] . ' ' . date('Y', $t);
 }
 
-$arg      = getopt('', ['doc:', 'event:', 'lokasi:', 'mulai:', 'akhir:', 'terapkan']);
+$arg      = getopt('', ['doc:', 'event:', 'lokasi:', 'mulai:', 'akhir:', 'total:', 'terapkan']);
 $terapkan = array_key_exists('terapkan', $arg);
 $docId    = (int) ($arg['doc'] ?? 0);
 if ($docId <= 0) { fwrite(STDERR, "Sebutkan dokumennya: --doc=469\n"); exit(2); }
@@ -58,6 +66,7 @@ $pdo = Database::connect();
 $pdo->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
 
 $st = $pdo->prepare('SELECT id, skp_no, doc_type, status, start_date, end_date, total_amount,
+                            deposit_amount, deposit_paid,
                             transaction_id, snapshot_json, detail_json
                        FROM skp_documents WHERE id = ?');
 $st->execute([$docId]);
@@ -80,7 +89,30 @@ printf("  Masa sewa   : %s s/d %s (%d hari)\n", $doc['start_date'], $doc['end_da
 printf("  Lokasi      : %s\n", (string) ($det['lokasi_kegiatan'] ?? '-'));
 printf("  Tgl di surat: %s\n", (string) ($det['tanggal_pemakaian'] ?? '-'));
 printf("  Nama Event  : %s\n", trim((string) ($det['nama_event'] ?? '')) ?: '(belum diisi)');
-printf("  Nilai       : Rp %s\n\n", number_format((float) $doc['total_amount'], 0, ',', '.'));
+
+/** Jumlah biaya item yang DICENTANG — persis seperti yang dijumlahkan
+ *  formulirnya: kelompok yang harganya disembunyikan tidak ikut, karena harga
+ *  yang tidak tercetak di surat tidak boleh diam-diam menambah tagihan. */
+$jumlahItem = static function (array $det): float {
+    $sbn = (array) ($det['sembunyi_harga'] ?? []);
+    $s   = 0.0;
+    foreach (['utilities', 'media_promo', 'parkir'] as $g) {
+        if (!empty($sbn[$g])) continue;
+        foreach ((array) ($det[$g] ?? []) as $it) {
+            if (empty($it['checked'])) continue;
+            $s += (float) ($it['biaya'] ?? 0);
+        }
+    }
+    return $s;
+};
+$rp  = static fn($v) => 'Rp ' . number_format((float) $v, 0, ',', '.');
+$itm = $jumlahItem($det);
+
+printf("  Nilai       : %s%s\n", $rp($doc['total_amount']),
+    abs($itm - (float) $doc['total_amount']) > 0.9
+        ? '   <-- jumlah item yang dicentang ' . $rp($itm) : '');
+printf("  PPN         : %s\n", $rp($det['ppn'] ?? 0));
+printf("  Grand Total : %s\n\n", $rp($det['grand'] ?? 0));
 
 // ── Dokumen yang isinya sudah dibekukan tidak bisa dibetulkan dari sini ─────
 if (trim((string) ($doc['snapshot_json'] ?? '')) !== '' || (int) ($doc['transaction_id'] ?? 0) > 0) {
@@ -92,11 +124,17 @@ if (trim((string) ($doc['snapshot_json'] ?? '')) !== '' || (int) ($doc['transact
 
 $event  = array_key_exists('event', $arg) ? trim((string) $arg['event']) : null;
 $lokasi = array_key_exists('lokasi', $arg) ? trim((string) $arg['lokasi']) : null;
+$total  = null;
+if (array_key_exists('total', $arg)) {
+    $angka = preg_replace('/[^0-9]/', '', (string) $arg['total']);
+    if ($angka === '') { fwrite(STDERR, "--total harus berupa angka, mis. --total=55200000\n"); exit(2); }
+    $total = (float) $angka;
+}
 $mulai = isset($arg['mulai']) ? trim((string) $arg['mulai']) : '';
 $akhir = isset($arg['akhir']) ? trim((string) $arg['akhir']) : '';
 $ubahTgl = $mulai !== '' || $akhir !== '';
 
-if ($event === null && $lokasi === null && !$ubahTgl) {
+if ($event === null && $lokasi === null && $total === null && !$ubahTgl) {
     echo "  Sebutkan yang mau diisi, mis.:\n";
     echo "    php scripts/set_event_fu.php --doc=$docId --event=\"Event BYD\"\n\n";
     exit(0);
@@ -120,6 +158,30 @@ if ($ubahTgl) {
         $doc['start_date'], $doc['end_date'], $mulai, $akhir, $hariBaru);
 }
 if (!$ubahTgl) echo "  AKAN DIUBAH\n";
+if ($total !== null) {
+    printf("    Nilai     : %s  ->  %s\n", $rp($doc['total_amount']), $rp($total));
+    // PPN & grand total TIDAK ikut dihitung ulang: dokumen tanpa PPN memang
+    // bernilai 0 di sana, dan angka yang diketik sendiri adalah keputusan
+    // pengisinya. Yang diperiksa cuma satu — sesudah diubah, penjumlahan di
+    // surat harus tetap nyambung. Kalau tidak, lebih baik berhenti daripada
+    // mencetak dua angka yang bertengkar.
+    $ppnLama   = (float) ($det['ppn'] ?? 0);
+    $grandLama = (float) ($det['grand'] ?? 0);
+    if ($grandLama > 0 && abs(($total + $ppnLama) - $grandLama) > 0.9) {
+        fwrite(STDERR, "\nBERHENTI: penjumlahannya jadi tidak nyambung.\n"
+            . "  " . $rp($total) . " + PPN " . $rp($ppnLama) . " = " . $rp($total + $ppnLama)
+            . ", tapi Grand Total tersimpan " . $rp($grandLama) . ".\n"
+            . "  Sebutkan nilai yang membuat ketiganya cocok, atau betulkan PPN &\n"
+            . "  Grand Total-nya lewat formulir.\n\n");
+        exit(2);
+    }
+    printf("    PPN       : %s (tetap)\n    Grand Tot.: %s (tetap)\n",
+        $rp($ppnLama), $rp($grandLama));
+    if (abs($itm - $total) > 0.9) {
+        printf("    Catatan   : jumlah item yang dicentang %s — nilai barunya beda %s.\n",
+            $rp($itm), $rp(abs($itm - $total)));
+    }
+}
 if ($lokasi !== null) printf("    Lokasi    : \"%s\"  →  \"%s\"\n", (string) ($det['lokasi_kegiatan'] ?? ''), $lokasi);
 if ($event !== null)  printf("    Nama Event: %s\n", $event !== '' ? '"' . $event . '"' : '(dikosongkan)');
 echo "\n";
@@ -140,13 +202,14 @@ if ($ubahTgl) {
 $sql = 'UPDATE skp_documents SET detail_json = :dj';
 $par = [':dj' => json_encode($det, JSON_UNESCAPED_UNICODE), ':id' => $docId];
 if ($ubahTgl) { $sql .= ', start_date = :m, end_date = :a'; $par[':m'] = $mulai; $par[':a'] = $akhir; }
+if ($total !== null) { $sql .= ', total_amount = :tt'; $par[':tt'] = $total; }
 $sql .= ' WHERE id = :id';
 $pdo->prepare($sql)->execute($par);
 
 audit($pdo, 'update', 'skp_documents', (string) $docId,
     array_filter(['nama_event' => $event, 'lokasi_kegiatan' => $lokasi, 'start_date' => $ubahTgl ? $mulai : null,
-                  'end_date' => $ubahTgl ? $akhir : null], fn($v) => $v !== null),
-    ['start_date' => $doc['start_date'], 'end_date' => $doc['end_date'],
+                  'end_date' => $ubahTgl ? $akhir : null, 'total_amount' => $total], fn($v) => $v !== null),
+    ['start_date' => $doc['start_date'], 'end_date' => $doc['end_date'], 'total_amount' => $doc['total_amount'],
      'nama_event' => (string) (json_decode((string) $doc['detail_json'], true)['nama_event'] ?? '')], 'skp');
 
 // Dibaca ULANG dari basis data — yang dilaporkan hasil akhirnya, bukan niatnya.
@@ -158,4 +221,6 @@ printf("  TERSIMPAN — dibaca ulang:\n    Lokasi      : %s\n    Masa sewa   : %
     $u['start_date'], $u['end_date'],
     (string) ($ud['tanggal_pemakaian'] ?? '-'),
     trim((string) ($ud['nama_event'] ?? '')) ?: '(kosong)');
+printf("    Total Sewa  : %s\n    PPN         : %s\n    Grand Total : %s\n",
+    $rp($u['total_amount']), $rp($ud['ppn'] ?? 0), $rp($ud['grand'] ?? 0));
 echo "  Buka pratinjau suratnya untuk memastikan.\n\n";

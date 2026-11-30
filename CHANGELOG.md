@@ -13,6 +13,19 @@
 
 ## Fitur & Perbaikan — 30 November 2026
 
+### Total Biaya Sewa Form Utilities ikut biaya item yang dicentang
+
+- Form Utilities media biasanya tidak punya tarif sewa area — yang ditagih hanya item yang
+  dicentang. Hitungan otomatisnya berhenti saat tarif kosong, jadi biaya item tidak pernah
+  sampai ke *Total Biaya Sewa*: kotaknya tetap berisi angka bawaan dari penawaran dan suratnya
+  menyebut total yang lebih kecil dari rinciannya sendiri.
+- Sekarang total itu terhitung dari jumlah biaya item walau tarif sewanya kosong, dan bila
+  angkanya diketik sendiri lalu berbeda dari rinciannya, keterangannya berubah jadi peringatan
+  kuning lengkap dengan tautan "pakai hitungan ini".
+- `scripts/set_event_fu.php` mendapat `--total=` untuk membetulkan dokumen yang terlanjur
+  disubmit. Nilai baru yang membuat *Total + PPN* tidak lagi sama dengan *Grand Total* ditolak.
+
+
 ### Komponen Penawaran Paket bisa dipecah tanpa membongkar dokumennya
 
 - Komponen paket hidup di `offer_items`, dan dari situ menurun ke enam tempat: nilai &amp; luas penawaran,

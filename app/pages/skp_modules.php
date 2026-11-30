@@ -2175,16 +2175,32 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
         function hitungTotal() {
             var d = durasi(), t = angka(tarif), item = itemFU();
             if (!info) { isiRekap(); return; }
-            if (!d || !t) {
+            // Form Utilities media biasanya TIDAK punya tarif sewa area — yang
+            // ditagih hanya item yang dicentang. Dulu hitungan ini berhenti di
+            // sini, jadi biaya item tidak pernah sampai ke Total Biaya Sewa:
+            // kotaknya tetap berisi angka bawaan dari penawaran dan suratnya
+            // menyebut total yang lebih kecil dari rinciannya sendiri.
+            var adaSewa = !!(d && t);
+            if (!adaSewa && !item) {
                 info.textContent = 'Dihitung otomatis dari tarif × periode — boleh diubah manual.';
                 isiRekap();
                 return;
             }
-            var sewa = t * d.n, nilai = sewa + item;
-            var ket = d.n + ' ' + d.satuan + ' × ' + rupiah(t) + ' = ' + rupiah(sewa)
-                + (item ? ' + item ' + rupiah(item) + ' = ' + rupiah(nilai) : '');
+            var sewa = adaSewa ? t * d.n : 0, nilai = sewa + item;
+            var ket = adaSewa
+                ? d.n + ' ' + d.satuan + ' × ' + rupiah(t) + ' = ' + rupiah(sewa)
+                  + (item ? ' + item ' + rupiah(item) + ' = ' + rupiah(nilai) : '')
+                : 'jumlah biaya item yang dicentang = ' + rupiah(item);
             if (total && total.dataset.manual === '1') {
-                info.innerHTML = 'Diisi manual. Hitungan otomatis: ' + ket + ' — <a href="#" id="s-total-auto">pakai hitungan ini</a>';
+                // Selisih antara yang diketik dan yang terhitung ditandai
+                // kuning: total yang tidak sama dengan rinciannya sendiri
+                // adalah hal yang harus terlihat, bukan keterangan lewat.
+                var beda = angka(total) !== nilai;
+                info.innerHTML = (beda
+                        ? '<span style="color:#b45309"><b>Tidak sama dengan rinciannya</b> — tertulis '
+                          + rupiah(angka(total)) + ', hitungan dari isian di atas ' + rupiah(nilai) + '.</span> '
+                        : 'Diisi manual. Hitungan otomatis: ' + ket + ' — ')
+                    + '<a href="#" id="s-total-auto">pakai hitungan ini</a>';
                 var lk = document.getElementById('s-total-auto');
                 if (lk) lk.addEventListener('click', function (e) {
                     e.preventDefault();
