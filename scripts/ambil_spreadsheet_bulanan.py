@@ -101,6 +101,14 @@ def kolnum(k):
     return n
 
 
+def kolnama(n):
+    k = ''
+    while n > 0:
+        n, sisa = divmod(n - 1, 26)
+        k = chr(65 + sisa) + k
+    return k
+
+
 def num(v):
     try:
         return float(v)
@@ -122,9 +130,33 @@ def baca(xlsx, bulan):
         if th:
             tahun = th.group(1)
         rows = list(buku.baris(sheet))
-        judul = [(i, (sel.get('A') or '').strip().upper())
+        # Sheet semester 1 digeser satu kolom: nama bulan ada di B, unit di C,
+        # penyewa di D. Sheet semester 2 memakai A/B/C. Kolomnya dicari, bukan
+        # dipatok — dipatok berarti enam bulan pertama terbaca kosong dan
+        # laporannya diam-diam cuma memuat separuh tahun.
+        kBln = 'A'
+        for _, sel in rows:
+            if (sel.get('A') or '').strip().upper() in BULAN:
+                kBln = 'A'
+                break
+            if (sel.get('B') or '').strip().upper() in BULAN:
+                kBln = 'B'
+                break
+        kUnit = kolnama(kolnum(kBln) + 1)
+        kPeny = kolnama(kolnum(kBln) + 2)
+        judul = [(i, (sel.get(kBln) or '').strip().upper())
                  for i, (r, sel) in enumerate(rows)
-                 if (sel.get('A') or '').strip().upper() in BULAN]
+                 if (sel.get(kBln) or '').strip().upper() in BULAN]
+        # Kolom ACTUAL cadangan, diambil dari blok lain di sheet yang sama.
+        # Di satu blok judulnya pernah tertimpa angka (e-Walk 2026-2 baris 519:
+        # "595500000" menggantikan "ACTUAL"), dan seluruh sub-blok GROUND FLOOR
+        # Oktober ikut terlewat — ratusan juta milik tiga PIC hilang dari
+        # pembacaan tanpa satu pun tanda. Letak kolomnya sama di semua blok.
+        kAktSheet = None
+        for i, _ in judul:
+            for k, v in rows[i][1].items():
+                if isinstance(v, str) and v.strip().upper() == 'ACTUAL':
+                    kAktSheet = kAktSheet or k
         for n, (i, bln) in enumerate(judul):
             if bln != bulan:
                 continue
@@ -132,16 +164,21 @@ def baca(xlsx, bulan):
             hdr = rows[i][1]
             akt = [k for k, v in hdr.items()
                    if isinstance(v, str) and v.strip().upper() == 'ACTUAL']
-            if not akt:
+            kAkt = akt[0] if akt else kAktSheet
+            if not kAkt:
                 continue
-            kAkt = akt[0]
+            if not akt:
+                print('  CATATAN: judul kolom ACTUAL di sheet "%s" baris %d tertimpa '
+                      '"%s" — dipakai kolom %s dari blok lain.'
+                      % (sheet, rows[i][0], hdr.get(kAktSheet, ''), kAktSheet),
+                      file=sys.stderr)
             batas = kolnum(kAkt)
             picol = {k: v.strip() for k, v in hdr.items()
                      if isinstance(v, str) and v.strip() and kolnum(k) > batas
                      and v.strip().upper() not in BUKAN_PIC and len(v.strip()) <= 12}
             for j in range(i + 1, akhir):
                 r, sel = rows[j]
-                a = (sel.get('A') or '').strip().upper()
+                a = (sel.get(kBln) or '').strip().upper()
                 if a.startswith('TOTAL / REALISASI') or a.startswith('TOTAL/REALISASI'):
                     # Baris SESUDAHNYA memuat realisasi per PIC — itu angka resmi
                     # spreadsheet, dipakai sebagai alat uji pembacaan di bawah.
@@ -159,8 +196,8 @@ def baca(xlsx, bulan):
                     break
                 if a.startswith('TOTAL'):
                     continue
-                unit = (sel.get('B') or '').strip()
-                penyewa = (sel.get('C') or '').strip()
+                unit = (sel.get(kUnit) or '').strip()
+                penyewa = (sel.get(kPeny) or '').strip()
                 if not unit and not penyewa:
                     continue
                 aktual = num(sel.get(kAkt))
