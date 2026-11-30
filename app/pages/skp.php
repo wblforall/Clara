@@ -967,6 +967,15 @@ function skp_form(PDO $pdo): void
             if ((int) ($rk['n'] ?? 0) >= 2 && (float) ($rk['jml'] ?? 0) > 0) $total = (float) $rk['jml'];
         }
     }
+    // Dokumen mandiri (Form Utilities / Gudang) menyimpan nilainya SENDIRI di
+    // total_amount — itulah angka yang diketik di kotak "Total Biaya Sewa" dan
+    // yang dibaca penyewa di surat. Transaksi sumbernya cuma catatan income.
+    // Tanpa ini, dokumen yang tertaut ke sebuah transaksi mencetak nilai
+    // transaksi itu dan isian di formulirnya tidak pernah terpakai: diperbaiki
+    // berapa kali pun, suratnya tetap menyebut angka yang lama.
+    if ($skp && $docType !== 'skp' && (float) ($skp['total_amount'] ?? 0) > 0) {
+        $total = (float) $skp['total_amount'];
+    }
     $defDeposit = (float) ($skp['deposit_amount'] ?? $src['deposit_amount'] ?? 0);
     // Deposit sudah dibayar? Dokumen lama pakai nilainya sendiri; dokumen baru
     // dicentang otomatis bila client ini pernah menyetor deposit sebelumnya
@@ -3841,6 +3850,15 @@ function skp_approve(PDO $pdo): void
     // Snapshot nilai cetak
     $days  = _skp_days($src['start_date'], $src['end_date']);
     $total = (float) ($src['final_amount'] ?: $src['total_calculated']);
+    // Dokumen mandiri (Form Utilities / Gudang) menyimpan nilainya SENDIRI di
+    // total_amount — itulah angka yang diketik di kotak "Total Biaya Sewa" dan
+    // yang dibaca penyewa di surat. Transaksi sumbernya cuma catatan income.
+    // Tanpa ini, dokumen yang tertaut ke sebuah transaksi mencetak nilai
+    // transaksi itu dan isian di formulirnya tidak pernah terpakai: diperbaiki
+    // berapa kali pun, suratnya tetap menyebut angka yang lama.
+    if (((string) ($skp['doc_type'] ?? 'skp')) !== 'skp' && (float) ($skp['total_amount'] ?? 0) > 0) {
+        $total = (float) $skp['total_amount'];
+    }
     $listrikSkp = skp_listrik($skp, (string) $src['start_date'], (string) $src['end_date']);
     $amt   = _skp_amounts($total + $listrikSkp, (float) $src['unit_rate'], (float) $skp['deposit_amount'],
         $listrikSkp, !empty($skp['deposit_paid']), !empty($skp['ppn_flag']),

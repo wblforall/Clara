@@ -90,16 +90,17 @@ printf("  Lokasi      : %s\n", (string) ($det['lokasi_kegiatan'] ?? '-'));
 printf("  Tgl di surat: %s\n", (string) ($det['tanggal_pemakaian'] ?? '-'));
 printf("  Nama Event  : %s\n", trim((string) ($det['nama_event'] ?? '')) ?: '(belum diisi)');
 
-/** Jumlah biaya item yang DICENTANG — persis seperti yang dijumlahkan
- *  formulirnya: kelompok yang harganya disembunyikan tidak ikut, karena harga
- *  yang tidak tercetak di surat tidak boleh diam-diam menambah tagihan. */
+/** Jumlah biaya item yang TERCETAK di surat: kelompok yang harganya
+ *  disembunyikan tidak ikut, karena harga yang tidak tercetak di surat tidak
+ *  boleh diam-diam menambah tagihan. */
 $jumlahItem = static function (array $det): float {
     $sbn = (array) ($det['sembunyi_harga'] ?? []);
     $s   = 0.0;
     foreach (['utilities', 'media_promo', 'parkir'] as $g) {
         if (!empty($sbn[$g])) continue;
         foreach ((array) ($det[$g] ?? []) as $it) {
-            if (empty($it['checked'])) continue;
+            // Daftar centang di surat mencetak harga tiap baris yang terisi,
+            // tercentang atau tidak — jadi itulah yang dijumlahkan di sini.
             $s += (float) ($it['biaya'] ?? 0);
         }
     }
@@ -110,17 +111,52 @@ $itm = $jumlahItem($det);
 
 printf("  Nilai       : %s%s\n", $rp($doc['total_amount']),
     abs($itm - (float) $doc['total_amount']) > 0.9
-        ? '   <-- jumlah item yang dicentang ' . $rp($itm) : '');
+        ? '   <-- jumlah harga item di surat ' . $rp($itm) : '');
 printf("  PPN         : %s\n", $rp($det['ppn'] ?? 0));
 printf("  Grand Total : %s\n\n", $rp($det['grand'] ?? 0));
 
-// ── Dokumen yang isinya sudah dibekukan tidak bisa dibetulkan dari sini ─────
-if (trim((string) ($doc['snapshot_json'] ?? '')) !== '' || (int) ($doc['transaction_id'] ?? 0) > 0) {
+// ── Dokumen yang SURATNYA sudah dibekukan tidak bisa dibetulkan dari sini ──
+// Yang menentukan bukan ada-tidaknya snapshot, melainkan apakah surat yang
+// dicetak membacanya: surat baru beralih ke snapshot setelah dokumennya
+// berstatus approved/signed (lihat skp_surat() di app/pages/skp.php). Dokumen
+// yang masih "submitted" dicetak dari data hidup — memaksanya lewat alur revisi
+// berarti menolak memperbaiki hal yang sebetulnya masih bisa diperbaiki.
+$beku = in_array((string) $doc['status'], ['approved', 'signed'], true)
+     && trim((string) ($doc['snapshot_json'] ?? '')) !== '';
+if ($beku) {
     fwrite(STDERR, "BERHENTI: dokumen ini sudah disetujui — isinya dibekukan sebagai salinan\n"
-                 . "(snapshot) dan transaksinya sudah terbit. Perubahan di sini tidak akan\n"
+                 . "(snapshot) yang dipakai saat mencetak. Perubahan di sini tidak akan\n"
                  . "tercetak di suratnya. Tempuh alur revisi.\n");
     exit(2);
 }
+// ── Dari MANA surat mengambil "Total Biaya Sewa"? ──────────────────────────
+// Dokumen mandiri (Gudang/Media) memakai kolomnya sendiri, TAPI begitu ia
+// tertaut ke sebuah transaksi, nilai yang dicetak diambil dari transaksi itu
+// (skp_form() di app/pages/skp.php: final_amount ?: total_calculated).
+// Membetulkan total_amount pada dokumen seperti itu tidak mengubah apa pun di
+// suratnya — persis keluhan "sudah dijalankan tapi masih segitu".
+$trxId  = (int) ($doc['transaction_id'] ?? 0);
+$trx    = null;
+if ($trxId > 0) {
+    $t = $pdo->prepare('SELECT id, final_amount, total_calculated, pic_name, start_date, end_date,
+                               unit_rate, deleted_at
+                          FROM transactions WHERE id = ?');
+    $t->execute([$trxId]);
+    $trx = $t->fetch() ?: null;
+    if ($trx && $trx['deleted_at'] !== null) $trx = null;
+}
+$sumberTrx = $trx !== null;
+if ($trx) {
+    printf("  Transaksi   : #%d  %s  (PIC %s)  %s s/d %s\n", (int) $trx['id'],
+        $rp((float) ($trx['final_amount'] ?: $trx['total_calculated'])),
+        (string) ($trx['pic_name'] ?? '-'), (string) $trx['start_date'], (string) $trx['end_date']);
+}
+echo "  Nilai yang dicetak di surat diambil dari kolom dokumen (total_amount).\n";
+if ($sumberTrx) {
+    echo "  Nilai TRANSAKSI tidak ikut berubah — itu catatan income yang punya\n"
+       . "  jejaknya sendiri. Periksa sendiri bila income-nya memang harus bergeser.\n";
+}
+echo "\n";
 
 $event  = array_key_exists('event', $arg) ? trim((string) $arg['event']) : null;
 $lokasi = array_key_exists('lokasi', $arg) ? trim((string) $arg['lokasi']) : null;
@@ -178,7 +214,7 @@ if ($total !== null) {
     printf("    PPN       : %s (tetap)\n    Grand Tot.: %s (tetap)\n",
         $rp($ppnLama), $rp($grandLama));
     if (abs($itm - $total) > 0.9) {
-        printf("    Catatan   : jumlah item yang dicentang %s — nilai barunya beda %s.\n",
+        printf("    Catatan   : jumlah harga item di surat %s — nilai barunya beda %s.\n",
             $rp($itm), $rp(abs($itm - $total)));
     }
 }

@@ -1180,7 +1180,9 @@ function skp_detail_print(string $docType, array $d, array $tpl): string
             // di atas menggabungkan beberapa titik jadi satu item.
             $kelompok = [];
             foreach ((array) $gItems as $it) {
-                if (empty($it['checked'])) continue;
+                // Aturannya sama dengan daftar centang di atas: yang dicetak
+                // adalah baris yang punya harga, tercentang atau tidak.
+                if (empty($it['checked']) && (float) ($it['biaya'] ?? 0) <= 0) continue;
                 $nm = trim((string) ($it['ket'] ?? '')) !== ''
                     ? (string) $it['ket'] : (string) ($it['nama'] ?? '');
                 $kelompok[mb_strtolower($nm)][] = $it;
@@ -2167,7 +2169,12 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
             for (var i = 0; i < baris.length; i++) {
                 if (grupSembunyi(baris[i].getAttribute('data-grup'))) continue;
                 var c = baris[i].querySelector('.fu-cek'), b = baris[i].querySelector('.fu-biaya');
-                if (c && c.checked && b) s += angka(b);
+                // Yang dihitung adalah baris yang PUNYA harga — bukan hanya yang
+                // tercentang. Daftar centang di surat mencetak harga tiap baris
+                // yang terisi, tercentang atau tidak; kalau penjumlahannya
+                // mensyaratkan centang, suratnya memuat harga yang tidak pernah
+                // masuk ke totalnya sendiri.
+                if (b && (angka(b) > 0 || (c && c.checked))) s += angka(b);
             }
             return s;
         }
@@ -2453,7 +2460,7 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
             var isi = angka(total);
             if (!isi) { total.dataset.manual = ''; return; }
             var d = durasi(), t = angka(tarif);
-            var auto = (d && t) ? t * d.n + itemFU() : 0;
+            var auto = ((d && t) ? t * d.n : 0) + itemFU();
             if (auto && isi === auto) { total.dataset.manual = ''; total.dataset.auto = total.value; }
             else total.dataset.manual = '1';
         }
@@ -2464,6 +2471,17 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
                 var cb = document.getElementById('fu-sbn-' + g);
                 if (cb && cb.checked) redupkanGrup(g, true);
             });
+            // Baris tersimpan yang punya harga tapi lupa dicentang: suratnya
+            // sudah mencetak harganya, jadi tandanya disamakan sekarang —
+            // aturan yang sama dengan mengetik harga ("diisi = dipakai").
+            var brs = document.querySelectorAll('tr.fu-row');
+            for (var i = 0; i < brs.length; i++) {
+                var cek = brs[i].querySelector('.fu-cek'), bya = brs[i].querySelector('.fu-biaya');
+                if (cek && bya && !cek.checked && angka(bya) > 0) {
+                    cek.checked = true;
+                    brs[i].style.background = '#f0fdf4';
+                }
+            }
             tandaiManual();
             var u = document.getElementById('s-unit');
             var uItem = u && u.value ? UNITS.filter(function (x) { return x.v === u.value; })[0] : null;

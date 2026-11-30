@@ -13,6 +13,20 @@
 
 ## Fitur & Perbaikan — 30 November 2026
 
+### Surat Form Utilities & Gudang memakai nilai yang tertulis di dokumennya
+
+- Dokumen Form Utilities / Gudang yang tertaut ke sebuah transaksi mencetak nilai TRANSAKSI itu,
+  bukan angka yang diketik di kotak *Total Biaya Sewa*. Akibatnya isian di formulirnya tidak
+  pernah terpakai: diperbaiki berapa kali pun, suratnya tetap menyebut angka yang lama.
+- Sekarang `total_amount` dokumen yang menang. Dokumen paket Gudang tidak berubah — nilainya
+  memang sudah sama dengan jumlah komponennya.
+- Daftar centang di surat mencetak harga tiap baris yang terisi, tercentang atau tidak. Semua
+  penjumlahan kini memakai aturan yang sama, dan baris tersimpan yang punya harga ikut
+  tercentang saat formulirnya dibuka — supaya tidak ada harga di surat yang tak masuk totalnya.
+- `scripts/set_event_fu.php` tidak lagi menolak dokumen yang masih `submitted`: surat baru
+  beralih ke salinan beku setelah disetujui, jadi dokumen yang menunggu paraf memang masih
+  bisa dibetulkan. Yang ditolak kini hanya yang benar-benar beku.
+
 ### Total Biaya Sewa Form Utilities ikut biaya item yang dicentang
 
 - Form Utilities media biasanya tidak punya tarif sewa area — yang ditagih hanya item yang
