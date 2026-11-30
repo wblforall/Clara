@@ -11,6 +11,22 @@
 
 ---
 
+## Fitur & Perbaikan — 30 November 2026
+
+### Komponen Penawaran Paket bisa dipecah tanpa membongkar dokumennya
+
+- Komponen paket hidup di `offer_items`, dan dari situ menurun ke enam tempat: nilai &amp; luas penawaran,
+  total dokumen, salinan beku (`snapshot_json`) yang dicetak jadi surat, transaksi tiap komponen,
+  pembagian income per komponen, dan alokasi bulanannya. Mengubahnya dengan satu UPDATE di satu tabel
+  membuat keenamnya saling bertentangan tanpa ada yang memberi tahu.
+- `scripts/ubah_komponen_paket.php` menyentuh semuanya sekaligus dalam **satu transaksi database** —
+  gagal di tengah berarti tidak ada yang tersimpan. Angkanya dihitung ulang memakai fungsi aplikasinya
+  sendiri (`_skp_komponen_paket`, `_skp_amounts`), bukan rumus salinan, jadi hasilnya identik dengan
+  kalau dokumennya disetujui ulang.
+- Tanpa `--terapkan` ia hanya menampilkan tabel sebelum &amp; sesudah, beserta pergeseran nilai dan luas
+  paketnya. Bila penawarannya **sudah diteken client**, ia memperingatkan bahwa surat akan menyebut
+  angka yang berbeda dari yang ditandatangani.
+
 ## Fitur & Perbaikan — 25 November 2026
 
 ### Form Utilities bisa menyebut nama acaranya
