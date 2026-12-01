@@ -13,6 +13,19 @@
 
 ## Fitur & Perbaikan — 1 Desember 2026
 
+### Biaya pengunduran jadwal pameran bisa diubah tanpa menyentuh kode
+
+- Angka pada NOTE butir 1 SKP dan ketentuan Surat Penawaran ditulis langsung di dalam kalimatnya,
+  di dua berkas berbeda. Menaikkannya berarti menunggu rilis kode — padahal itu angka kebijakan
+  yang bisa berubah kapan saja dan yang menentukannya bukan orang yang menyentuh kode.
+- Nilainya kini dibaca dari `settings.biaya_pengunduran`, bawaannya Rp 1.000.000 supaya basis data
+  yang belum punya barisnya tetap mencetak kalimat yang sama.
+- `scripts/set_biaya_pengunduran.php` menyetel nilainya sekaligus menyunting kalimat yang sama pada
+  seluruh template Surat Penawaran — angkanya hidup di dua tempat yang berbeda sifatnya, dan
+  mengubah satu saja membuat kedua surat bertengkar. Terbilangnya ikut ditulis ulang, nominal lain
+  di kalimat yang sama tidak disentuh.
+
+
 ### Akun sales baru dibuat dengan menyalin setelan rekan yang sudah ada
 
 - Satu akun sales menyentuh empat tabel — `users`, `user_properties`, `master_pic`,

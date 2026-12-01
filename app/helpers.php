@@ -997,6 +997,42 @@ function csrf_token(): string
  *
  * Kosong = belum disetel; artinya aturan lama untuk semuanya.
  */
+/**
+ * Biaya pengunduran jadwal pameran yang tercetak di NOTE SKP dan di ketentuan
+ * Surat Penawaran.
+ *
+ * Dulu angkanya ditulis langsung di dalam kalimatnya, di dua berkas berbeda.
+ * Menaikkannya berarti menunggu rilis kode — padahal ini angka kebijakan yang
+ * bisa berubah kapan saja dan yang menentukannya bukan orang yang menyentuh
+ * kode. Jadi angkanya disimpan di tabel settings; kalimatnya tetap satu sumber.
+ *
+ * Bawaannya Rp 1.000.000 — nilai yang berlaku sebelum setelan ini ada, supaya
+ * basis data yang belum punya barisnya tetap mencetak kalimat yang sama.
+ * Diubah lewat scripts/set_biaya_pengunduran.php.
+ */
+function biaya_pengunduran(): int
+{
+    static $v = null;
+    if ($v !== null) return $v;
+    $v = 1000000;
+    try {
+        $x = Database::connect()
+            ->query("SELECT value FROM settings WHERE `key` = 'biaya_pengunduran' LIMIT 1")
+            ->fetchColumn();
+        if ($x !== false && (int) $x > 0) $v = (int) $x;
+    } catch (Throwable $e) {
+        // Basis data belum siap (mis. dipanggil dari skrip CLI tanpa koneksi) —
+        // kalimatnya tetap tercetak dengan angka bawaan, bukan error.
+    }
+    return $v;
+}
+
+/** Angka biaya pengunduran siap tempel di kalimat: "1.000.000". */
+function biaya_pengunduran_rp(): string
+{
+    return number_format(biaya_pengunduran(), 0, ',', '.');
+}
+
 function ttd_wajib_mulai(PDO $pdo): string
 {
     static $tgl = null;

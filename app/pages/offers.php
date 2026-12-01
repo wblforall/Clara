@@ -61,7 +61,8 @@ function offer_terms(): array
         'Untuk pemakaian listrik dikenakan sesuai pemakaian dengan harga Rp 3.150/Kwh.',
         'Pemakaian partisi / booth dengan ketinggian max. 1,8 meter (see through / tidak full block).',
         'Pameran wajib menggunakan level kayu dan karpet (disediakan oleh peserta pameran).',
-        'Jika penyewa mengundurkan jadwal dari tanggal masa sewa di kontrak, dikenakan biaya Rp 1.000.000,- di luar total harga sewa.',
+        'Jika penyewa mengundurkan jadwal dari tanggal masa sewa di kontrak, dikenakan biaya Rp '
+            . biaya_pengunduran_rp() . ',- di luar total harga sewa.',
         'Batas pengunduran jadwal pameran maksimal 1 bulan dari masa sewa di kontrak awal.',
         'Apabila melebihi batas pengunduran, pameran dianggap batal dan pembayaran tidak dapat ditarik kembali.',
         'PPN 11% ditanggung penyewa jika terjadi pembatalan kontrak pameran.',

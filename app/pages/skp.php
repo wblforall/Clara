@@ -15,7 +15,8 @@ require_once dirname(__DIR__) . '/ApprovalLine.php';
 function skp_terms(): array
 {
     return [
-        'Jika penyewa melakukan pengunduran jadwal dari tanggal masa sewa yang tertulis di kontrak maka akan dikenakan biaya Rp 1.000.000,- di luar total harga sewa pameran.',
+        'Jika penyewa melakukan pengunduran jadwal dari tanggal masa sewa yang tertulis di kontrak '
+            . 'maka akan dikenakan biaya Rp ' . biaya_pengunduran_rp() . ',- di luar total harga sewa pameran.',
         'Batas pengunduran jadwal pameran maksimal 1 bulan dari masa sewa yang tertulis di kontrak awal.',
         'Apabila melebihi batas pengunduran pameran maka pameran dianggap batal dan biaya yang telah dibayarkan penyewa tidak dapat ditarik kembali.',
         'Data peserta pameran (pribadi / perusahaan) harus sesuai dengan yang diberikan kepada pihak Manajemen Mall. Apabila kontrak, invoice dan faktur pajak telah terbit maka data tidak dapat dirubah dengan alasan apapun (kecuali kesalahan penginputan data dari pihak manajemen e-Walk dan Pentacity Mall Balikpapan).',
