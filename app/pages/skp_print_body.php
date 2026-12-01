@@ -808,12 +808,29 @@ $skpUkuranTtd = $skpDocType === 'sks'
             $perBulanSkp = 0.0;
             if (array_key_exists('sewa_per_bulan', (array) $d)) {
                 $perBulanSkp = (float) $d['sewa_per_bulan'];
-            } elseif (empty($skp['skp_no']) && in_array($ptSkp, ['monthly', 'monthly_area'], true)) {
-                $tarifSkp = (float) ($a['rate_m_day'] ?? 0);
-                $perBulanSkp = $ptSkp === 'monthly_area'
-                    ? $tarifSkp * (float) ($d['area'] ?? 0)
-                    : $tarifSkp;
             }
+            /* Tarifnya boleh dikosongkan di formulir — sales yang menyepakati
+               harga borongan sering mengetik totalnya saja. Angka sebulan lalu
+               diturunkan dari nilai sewanya sendiri, bukan dihilangkan. */
+            if ($perBulanSkp <= 0 && empty($skp['skp_no'])) {
+                $perBulanSkp = clara_sewa_sebulan(
+                    $ptSkp, (float) ($a['rate_m_day'] ?? 0), (float) ($d['area'] ?? 0),
+                    (float) ($a['sewa'] ?? 0),
+                    (string) ($d['start_date'] ?? ''), (string) ($d['end_date'] ?? '')
+                );
+            }
+            /* Berapa hari yang jadi dasar prorata. Dibekukan di snapshot sejak
+               sekarang; dokumen yang terbit sebelum kunci ini ada dicetak ulang
+               persis seperti saat diserahkan ke client — tanpa keterangan ini. */
+            $hariProSkp = array_key_exists('prorata_hari', (array) $d)
+                ? (int) $d['prorata_hari']
+                : (empty($skp['skp_no'])
+                    ? clara_prorata_hari($ptSkp, (string) ($d['start_date'] ?? ''),
+                                         (string) ($d['end_date'] ?? ''))
+                    : 0);
+            /* Keterangan yang menempel pada nilai sewanya: dari harga sebulan
+               di atasnya, inilah yang benar-benar ditagih untuk masa sewa ini. */
+            $notePro = ($hariProSkp > 0 && $perBulanSkp > 0) ? 'prorate ' . $hariProSkp . ' hari' : '';
             if ($perBulanSkp > 0) {
                 $barisA[] = [
                     'label'  => 'Biaya Sewa / Bulan',
@@ -826,7 +843,8 @@ $skpUkuranTtd = $skpDocType === 'sks'
         }
 
         if (($a['listrik'] ?? 0) > 0) {
-            $barisA[] = ['label' => 'Nilai Sewa', 'amount' => (float) ($a['sewa'] ?? 0), 'lebur' => true];
+            $barisA[] = ['label' => 'Nilai Sewa', 'note' => $notePro,
+                         'amount' => (float) ($a['sewa'] ?? 0), 'lebur' => true];
             if ($kenaPpn) $barisA[] = ['label' => 'PPN 12% Sewa', 'note' => 'nilai × 11/12 × 12%',
                                        'amount' => (float) ($a['ppn_sewa'] ?? 0)];
             $barisA[] = ['label' => 'Biaya Listrik', 'note' => 'sesuai penawaran', 'amount' => (float) $a['listrik']];
@@ -837,7 +855,8 @@ $skpUkuranTtd = $skpDocType === 'sks'
             if ($kenaPpn) $barisA[] = ['label' => 'Total Biaya Sewa Setelah PPN', 'amount' => (float) ($a['after_ppn'] ?? 0)];
         } else {
             foreach ($barisDiskon() as $bd) $barisA[] = $bd;
-            $barisA[] = ['label' => 'Total Biaya Sewa', 'amount' => (float) ($a['total'] ?? 0), 'lebur' => true];
+            $barisA[] = ['label' => 'Total Biaya Sewa', 'note' => $notePro,
+                         'amount' => (float) ($a['total'] ?? 0), 'lebur' => true];
             if ($kenaPpn) {
                 $barisA[] = ['label' => 'PPN 12%', 'note' => 'nilai × 11/12 × 12%', 'amount' => (float) ($a['ppn'] ?? 0)];
                 $barisA[] = ['label' => 'Total Biaya Sewa Setelah PPN', 'amount' => (float) ($a['after_ppn'] ?? 0)];

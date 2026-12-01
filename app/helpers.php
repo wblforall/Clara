@@ -1502,6 +1502,45 @@ function clara_pilihan_harga(): array
  * Dipakai sebagai pengali harga pada kontrak yang diprorata, supaya tarif yang
  * diturunkan dari total kembali persis ke tarif yang disepakati.
  */
+/**
+ * Harga sewa SEBULAN PENUH untuk kontrak yang dihargai bulanan.
+ *
+ * Surat kertas yang dipakai selama ini memuat dua angka berurutan: harga sewa
+ * satu bulan, lalu hasil prorata untuk masa sewa yang sebenarnya. Tanpa angka
+ * sebulan, penyewa tidak punya cara memeriksa dari mana angka prorata datang.
+ *
+ * Kotak tarif di formulir BOLEH dikosongkan — sales yang menyepakati harga
+ * borongan sering mengetik totalnya saja. Kalau begitu angka sebulan tidak
+ * hilang, melainkan diturunkan dari nilai sewanya sendiri dibagi faktor
+ * prorata; hasilnya sama persis dengan tarif yang seharusnya diketik.
+ *
+ * 0 = bukan kontrak bulanan, atau tidak cukup bahan untuk menurunkannya —
+ * barisnya memang tidak dicetak, bukan dicetak "Rp 0".
+ */
+function clara_sewa_sebulan(string $pricingType, float $tarif, float $luas, float $sewa,
+                            string $mulai, string $akhir): float
+{
+    if (!in_array($pricingType, ['monthly', 'monthly_area'], true)) return 0.0;
+    $perBulan = $pricingType === 'monthly_area' ? $tarif * $luas : $tarif;
+    if ($perBulan > 0) return $perBulan;
+    $faktor = clara_bulan_prorata($mulai, $akhir);
+    return ($faktor > 0 && $sewa > 0) ? round($sewa / $faktor) : 0.0;
+}
+
+/**
+ * Jumlah hari yang dipakai sebagai dasar prorata — 0 bila masa sewanya pas
+ * sejumlah bulan penuh, karena yang begitu tidak diprorata sama sekali.
+ */
+function clara_prorata_hari(string $pricingType, string $mulai, string $akhir): int
+{
+    if (!in_array($pricingType, ['monthly', 'monthly_area'], true)) return 0;
+    $faktor = clara_bulan_prorata($mulai, $akhir);
+    if ($faktor <= 0 || abs($faktor - round($faktor)) <= 0.0005) return 0;
+    $ts = strtotime($mulai); $te = strtotime($akhir);
+    if ($ts === false || $te === false || $te < $ts) return 0;
+    return (int) floor(($te - $ts) / 86400) + 1;
+}
+
 function clara_bulan_prorata(string $mulai, string $akhir): float
 {
     if ($mulai === '' || $akhir === '') return 0.0;

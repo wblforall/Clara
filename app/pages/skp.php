@@ -3921,14 +3921,23 @@ function skp_approve(PDO $pdo): void
         // dan cetakan ulangnya memang tidak boleh berubah — surat yang sudah
         // diserahkan ke client harus tetap sama persis. Baris barunya hanya
         // muncul pada dokumen yang diterbitkan sejak sekarang.
-        'sewa_per_bulan' => (function () use ($src, $amt): float {
-            $pt = (string) ($src['pricing_type'] ?? '');
-            if (!in_array($pt, ['monthly', 'monthly_area'], true)) return 0.0;
-            $tarif = (float) ($amt['rate_m_day'] ?? 0);
-            return $pt === 'monthly_area'
-                ? $tarif * (float) ($src['area_sqm'] ?: $src['unit_area'])
-                : $tarif;
-        })(),
+        'sewa_per_bulan' => clara_sewa_sebulan(
+            (string) ($src['pricing_type'] ?? ''),
+            (float) ($amt['rate_m_day'] ?? 0),
+            (float) ($src['area_sqm'] ?: $src['unit_area']),
+            (float) ($amt['sewa'] ?? 0),
+            (string) ($src['start_date'] ?? ''),
+            (string) ($src['end_date'] ?? '')
+        ),
+        /* Dasar prorata ikut dibekukan: surat menyebut "prorate 28 hari" di
+           sebelah nilai sewanya, dan angka itu tidak boleh berubah saat dicetak
+           ulang. Dokumen yang terbit sebelum kunci ini ada tidak memilikinya,
+           jadi cetakannya tetap seperti semula. */
+        'prorata_hari' => clara_prorata_hari(
+            (string) ($src['pricing_type'] ?? ''),
+            (string) ($src['start_date'] ?? ''),
+            (string) ($src['end_date'] ?? '')
+        ),
         // Jadwal harga bertahap ikut dibekukan supaya cetakan ulang tidak berubah.
         'tahap_harga' => AllocationService::priceSteps($pdo, (int) ($skp['transaction_id'] ?? 0), (int) ($skp['offer_id'] ?? 0)),
         // Paraf tahap-tahap sebelum persetujuan akhir ikut dibekukan, supaya

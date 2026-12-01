@@ -13,6 +13,17 @@
 
 ## Fitur & Perbaikan — 1 Desember 2026
 
+### Surat SKP menyebut harga sebulan penuh di samping hasil prorata
+
+- Kontrak bulanan yang diprorata hanya mencetak satu angka — hasil prorata-nya. Penyewa tidak punya
+  cara memeriksa dari mana Rp 5.419.355 datang, dan surat kertas yang dipakai selama ini memang
+  memuat dua baris: harga sewa sebulan, lalu hasil prorata untuk masa sewa yang sebenarnya.
+- Barisnya kini tercetak, dan nilai sewanya diberi keterangan `(prorate 28 hari)`.
+- Kotak tarif boleh dikosongkan — sales yang menyepakati harga borongan sering mengetik totalnya
+  saja. Angka sebulan lalu diturunkan dari nilai sewanya dibagi faktor prorata, bukan dihilangkan.
+- Dasar prorata ikut dibekukan ke snapshot. Dokumen yang terbit sebelum kunci ini ada dicetak ulang
+  persis seperti saat diserahkan ke client.
+
 ### Biaya pengunduran jadwal pameran bisa diubah tanpa menyentuh kode
 
 - Angka pada NOTE butir 1 SKP dan ketentuan Surat Penawaran ditulis langsung di dalam kalimatnya,
