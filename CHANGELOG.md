@@ -11,6 +11,23 @@
 
 ---
 
+## Fitur & Perbaikan — 1 Desember 2026
+
+### Akun sales baru dibuat dengan menyalin setelan rekan yang sudah ada
+
+- Satu akun sales menyentuh empat tabel — `users`, `user_properties`, `master_pic`,
+  `user_permissions`. Satu saja terlewat, akibatnya baru ketahuan berhari-hari kemudian: namanya
+  tidak muncul di pilihan PIC Surat Penawaran, atau dokumennya terbit tapi income-nya tidak masuk
+  papan Achievement. Permintaannya pun selalu berbunyi sama — "buat persis seperti si anu".
+- `scripts/tambah_sales.php` menyalin peran, status, properti, jabatan, kategori komisi, porsi
+  target, penanda tampil di pilihan PIC & Achievement, dan izin tambahan dari akun contoh; yang
+  baru hanya nama, email, nama lengkap, nomor WhatsApp, dan warna kalender.
+- Menolak email yang sudah dipakai, dan menolak nama PIC yang sudah ada di properti yang sama —
+  nama PIC adalah kunci pencocokan transaksi, dua baris bernama sama memecah income satu orang
+  jadi dua. Tanpa `--terapkan` tidak ada satu baris pun yang ditulis.
+
+---
+
 ## Fitur & Perbaikan — 30 November 2026
 
 ### Surat Form Utilities & Gudang memakai nilai yang tertulis di dokumennya
