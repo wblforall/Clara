@@ -828,9 +828,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
                     ? clara_prorata_hari($ptSkp, (string) ($d['start_date'] ?? ''),
                                          (string) ($d['end_date'] ?? ''))
                     : 0);
-            /* Keterangan yang menempel pada nilai sewanya: dari harga sebulan
-               di atasnya, inilah yang benar-benar ditagih untuk masa sewa ini. */
-            $notePro = ($hariProSkp > 0 && $perBulanSkp > 0) ? 'prorate ' . $hariProSkp . ' hari' : '';
+
             if ($perBulanSkp > 0) {
                 $barisA[] = [
                     'label'  => 'Biaya Sewa / Bulan',
@@ -843,7 +841,11 @@ $skpUkuranTtd = $skpDocType === 'sks'
         }
 
         if (($a['listrik'] ?? 0) > 0) {
-            $barisA[] = ['label' => 'Nilai Sewa', 'note' => $notePro,
+            /* Kontrak yang diprorata menyebut dasarnya di LABEL, bukan sebagai
+               keterangan kecil di sampingnya — persis seperti surat kertas:
+               "Biaya sewa /bulan" lalu "Biaya sewa prorate 28 hari". */
+            $barisA[] = ['label' => $hariProSkp > 0
+                            ? 'Biaya Sewa prorate ' . $hariProSkp . ' hari' : 'Nilai Sewa',
                          'amount' => (float) ($a['sewa'] ?? 0), 'lebur' => true];
             if ($kenaPpn) $barisA[] = ['label' => 'PPN 12% Sewa', 'note' => 'nilai × 11/12 × 12%',
                                        'amount' => (float) ($a['ppn_sewa'] ?? 0)];
@@ -855,7 +857,11 @@ $skpUkuranTtd = $skpDocType === 'sks'
             if ($kenaPpn) $barisA[] = ['label' => 'Total Biaya Sewa Setelah PPN', 'amount' => (float) ($a['after_ppn'] ?? 0)];
         } else {
             foreach ($barisDiskon() as $bd) $barisA[] = $bd;
-            $barisA[] = ['label' => 'Total Biaya Sewa', 'note' => $notePro,
+            /* Tanpa listrik, baris ini sekaligus jadi subtotalnya — labelnya
+               tetap "Total Biaya Sewa" supaya penjumlahan di bawahnya terbaca,
+               dasar prorata ditempel sebagai keterangan. */
+            $barisA[] = ['label' => 'Total Biaya Sewa',
+                         'note'  => $hariProSkp > 0 ? 'prorate ' . $hariProSkp . ' hari' : '',
                          'amount' => (float) ($a['total'] ?? 0), 'lebur' => true];
             if ($kenaPpn) {
                 $barisA[] = ['label' => 'PPN 12%', 'note' => 'nilai × 11/12 × 12%', 'amount' => (float) ($a['ppn'] ?? 0)];

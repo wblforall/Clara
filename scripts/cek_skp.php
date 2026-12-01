@@ -91,15 +91,10 @@ $bulanan = in_array($pt, ['monthly', 'monthly_area'], true);
 if (!function_exists('clara_sewa_sebulan')) {
     echo "\n    PERHATIAN: kode terbaru BELUM terpasang di server ini — fungsi\n"
        . "    clara_sewa_sebulan() tidak ada. Jalankan \"git pull\" lebih dulu.\n";
-} elseif (!$bulanan) {
-    printf("\n    Baris \"Biaya Sewa / Bulan\" TIDAK dicetak karena jenis harganya \"%s\",\n", $pt !== '' ? $pt : '(kosong)');
-    echo   "    bukan bulanan. Harga sebulan tidak diturunkan dari kontrak harian —\n"
-       . "    angkanya akan jadi karangan.\n";
-    if ($faktor > 0 && $sewa > 0) {
-        printf("    (Seandainya dihargai bulanan, sebulan penuhnya %s.)\n", $rp(round($sewa / $faktor)));
-    }
-    echo   "    Perbaikannya di formulir: ubah Dasar Harga Sewa jadi \"Per bulan\",\n"
-       . "    isi tarifnya, lalu centang prorata bulan kalender.\n";
+} elseif (!$bulanan && $faktor < 0.5) {
+    printf("\n    Baris \"Biaya Sewa / Bulan\" TIDAK dicetak: jenis harganya \"%s\" dan masa\n", $pt !== '' ? $pt : '(kosong)');
+    printf("    sewanya cuma %s bulan. Pameran sependek itu tidak punya harga bulanan —\n", number_format($faktor, 3, ',', '.'));
+    echo   "    menurunkannya berarti mencetak angka karangan di surat yang dipegang client.\n";
 } else {
     $sebulan = clara_sewa_sebulan($pt, $tarif, $luas, $sewa, $mulai, $akhir);
     $hari    = clara_prorata_hari($pt, $mulai, $akhir);

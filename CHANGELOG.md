@@ -23,6 +23,12 @@
   saja. Angka sebulan lalu diturunkan dari nilai sewanya dibagi faktor prorata, bukan dihilangkan.
 - Dasar prorata ikut dibekukan ke snapshot. Dokumen yang terbit sebelum kunci ini ada dicetak ulang
   persis seperti saat diserahkan ke client.
+- Pemicunya BUKAN label jenis harga. Banyak kontrak bulanan tersimpan sebagai `daily_area` karena
+  harganya dinego borongan dan totalnya diketik langsung — barisnya ikut hilang padahal sewanya
+  jelas berjalan bulanan. Sekarang yang menentukan masa sewanya sendiri: sewa yang panjangnya bukan
+  bulan bulat dan tidak kurang dari setengah bulan. Pameran 5 hari tidak tersentuh — sewa sependek
+  itu tidak punya harga bulanan, dan menurunkannya berarti mencetak angka karangan.
+- Barisnya memakai bunyi surat kertas: `Biaya Sewa / Bulan` lalu `Biaya Sewa prorate 28 hari`.
 
 ### Biaya pengunduran jadwal pameran bisa diubah tanpa menyentuh kode
 

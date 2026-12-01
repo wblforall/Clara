@@ -1520,10 +1520,16 @@ function clara_pilihan_harga(): array
 function clara_sewa_sebulan(string $pricingType, float $tarif, float $luas, float $sewa,
                             string $mulai, string $akhir): float
 {
-    if (!in_array($pricingType, ['monthly', 'monthly_area'], true)) return 0.0;
-    $perBulan = $pricingType === 'monthly_area' ? $tarif * $luas : $tarif;
-    if ($perBulan > 0) return $perBulan;
+    $bulanan = in_array($pricingType, ['monthly', 'monthly_area'], true);
+    if ($bulanan) {
+        $perBulan = $pricingType === 'monthly_area' ? $tarif * $luas : $tarif;
+        if ($perBulan > 0) return $perBulan;
+    }
     $faktor = clara_bulan_prorata($mulai, $akhir);
+    // Di bawah setengah bulan, "harga sebulan" adalah perkiraan yang tidak
+    // pernah disepakati siapa pun — pameran 5 hari tidak punya harga bulanan.
+    // Angkanya hanya diturunkan untuk sewa yang memang berjalan bulanan.
+    if (!$bulanan && $faktor < 0.5) return 0.0;
     return ($faktor > 0 && $sewa > 0) ? round($sewa / $faktor) : 0.0;
 }
 
@@ -1533,8 +1539,10 @@ function clara_sewa_sebulan(string $pricingType, float $tarif, float $luas, floa
  */
 function clara_prorata_hari(string $pricingType, string $mulai, string $akhir): int
 {
-    if (!in_array($pricingType, ['monthly', 'monthly_area'], true)) return 0;
     $faktor = clara_bulan_prorata($mulai, $akhir);
+    // Sama dengan clara_sewa_sebulan(): sewa pendek tidak punya dasar prorata
+    // bulanan, jadi keterangannya pun tidak dicetak.
+    if (!in_array($pricingType, ['monthly', 'monthly_area'], true) && $faktor < 0.5) return 0;
     if ($faktor <= 0 || abs($faktor - round($faktor)) <= 0.0005) return 0;
     $ts = strtotime($mulai); $te = strtotime($akhir);
     if ($ts === false || $te === false || $te < $ts) return 0;
