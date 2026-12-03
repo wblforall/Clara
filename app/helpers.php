@@ -861,6 +861,29 @@ function current_sales_scope_sql_named(PDO $pdo, int $pid, string $picCol = 't.p
     ];
 }
 
+/**
+ * Halaman satu transaksi (edit, rincian alokasi, riwayat, perpanjangan,
+ * ubah nominal bulan) untuk role 'sales': aturannya sama dengan Daftar
+ * Transaksi -- PIC dirinya atau transaksi yang ia buat. Tanpa ini daftar
+ * sudah tersaring tetapi ?id= lewat URL langsung tetap terbuka.
+ * Role lain: tanpa batas.
+ */
+function trx_dalam_cakupan_sales(PDO $pdo, array $trx): bool
+{
+    $scope = current_sales_scope($pdo, (int) ($trx['property_id'] ?? current_property_id()));
+    if (!$scope) return true;
+    if ($scope['pic'] !== '' && (string) ($trx['pic_name'] ?? '') === $scope['pic']) return true;
+    return (string) ($trx['created_by'] ?? '') === $scope['uname'] && $scope['uname'] !== '';
+}
+
+/** Hentikan permintaan bila transaksi di luar cakupan sales (pesan sama dengan "tidak ditemukan"). */
+function trx_jaga_cakupan_sales(PDO $pdo, array $trx): void
+{
+    if (trx_dalam_cakupan_sales($pdo, $trx)) return;
+    flash('Transaksi tidak ditemukan atau bukan milik Anda.');
+    redirect_to('transactions', ['module' => (string) ($trx['module'] ?? 'cl')]);
+}
+
 function permission_matrix(?array $set = null): array
 {
     static $matrix = [];

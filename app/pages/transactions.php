@@ -631,6 +631,7 @@ function transaction_renew_group(PDO $pdo): void
     $st->execute([$id, $pid]);
     $asal = $st->fetch(PDO::FETCH_ASSOC);
     if (!$asal) { flash('Transaksi tidak ditemukan.'); redirect_to('transactions'); }
+    trx_jaga_cakupan_sales($pdo, $asal);
 
     $grup = trx_grup_perpanjangan($pdo, $asal, $pid);
     [$mulaiBaru, $akhirBaru] = trx_periode_berikutnya((string) $asal['start_date'], (string) $asal['end_date']);
@@ -1649,6 +1650,7 @@ function transaction_edit(PDO $pdo): void
         flash('Transaksi tidak ditemukan atau sudah dibatalkan.');
         redirect_to('dashboard');
     }
+    trx_jaga_cakupan_sales($pdo, $trx);
 
     $masters = masterOptions($pdo, $trx['module']);
     $clients = $pdo->query("SELECT id, company_name, brand_name FROM master_clients WHERE status='active' ORDER BY company_name")->fetchAll();
@@ -2282,6 +2284,7 @@ function transaction_update(PDO $pdo): void
         flash('Transaksi tidak ditemukan atau sudah dibatalkan.');
         redirect_to('dashboard');
     }
+    trx_jaga_cakupan_sales($pdo, $existing);
 
     // Transaksi yang terbit dari dokumen bertanda tangan: formulirnya mematikan
     // seluruh kolom nilai demi kejelasan — dan kolom yang disabled TIDAK ikut
@@ -2686,6 +2689,7 @@ function allocation_detail(PDO $pdo): void
         flash('Transaksi tidak ditemukan.');
         redirect_to('dashboard');
     }
+    trx_jaga_cakupan_sales($pdo, $trx);
     $alloc = $pdo->prepare('SELECT * FROM transaction_allocations WHERE transaction_id = ? AND property_id = ? ORDER BY allocation_start, period_key, id');
     $alloc->execute([$id, current_property_id()]);
     $allocRows = $alloc->fetchAll();
@@ -3298,6 +3302,7 @@ function allocation_amount_override(PDO $pdo): void
         flash('Alokasi tidak ditemukan.');
         redirect_to('allocation_detail', ['id' => $trxId]);
     }
+    trx_jaga_cakupan_sales($pdo, $row);
     $periode  = (string) $row['alok_period'];
     // Nilai LAMA diambil dari SELURUH potongan bulan itu milik PIC yang sama,
     // bukan dari satu baris saja.
@@ -3411,6 +3416,7 @@ function transaction_history_page(PDO $pdo): void
     $stmt->execute([$id, current_property_id()]);
     $trx = $stmt->fetch();
     if (!$trx) { flash('Transaksi tidak ditemukan.'); redirect_to('dashboard'); }
+    trx_jaga_cakupan_sales($pdo, $trx);
 
     $logs = $pdo->prepare(
         "SELECT * FROM audit_logs WHERE table_name = 'transactions' AND record_id = ? ORDER BY id ASC"
