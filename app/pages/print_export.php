@@ -1700,6 +1700,9 @@ function export_transactions_xlsx(PDO $pdo): void
     $params = [':module' => $module, ':property_id' => current_property_id()];
     if ($search !== '')    { $where[] = '(c.company_name LIKE :search OR c.brand_name LIKE :search OR t.master_code LIKE :search)'; $params[':search'] = '%' . $search . '%'; }
     if ($filterPic !== '') { $where[] = 't.pic_name = :pic'; $params[':pic'] = $filterPic; }
+    // Role 'sales': hanya transaksi miliknya, sama dengan Daftar Transaksi.
+    [$scopeSql, $scopeP] = current_sales_scope_sql_named($pdo, current_property_id());
+    if ($scopeSql !== '') { $where[] = substr($scopeSql, 5); $params = array_merge($params, $scopeP); }
     if ($dateFrom !== '')  { $where[] = 't.start_date >= :date_from'; $params[':date_from'] = $dateFrom; }
     if ($dateTo !== '')    { $where[] = 't.end_date <= :date_to'; $params[':date_to'] = $dateTo; }
 
