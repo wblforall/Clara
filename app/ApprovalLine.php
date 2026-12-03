@@ -223,7 +223,11 @@ final class ApprovalLine
             )->execute([
                 $pid, $skpId, $stepNo, $roleName, $action,
                 (int) ($_SESSION['user']['id'] ?? 0) ?: null,
-                clara_pelaku(),
+                // Jejak yang IKUT TERCETAK di surat menyebut pemegang jabatan
+                // tahap ini, bukan operator yang menekan tombolnya atas namanya.
+                // Siapa yang sesungguhnya menekan tetap tersimpan dua kolom di
+                // kiri (approver_user_id) dan utuh di audit_logs.
+                clara_pelaku('system', $roleName),
                 $note !== '' ? mb_substr($note, 0, 500) : null,
             ]);
         } catch (Throwable $e) {

@@ -687,29 +687,110 @@ function clara_isi_berkas_sah(string $tmp, string $ext): bool
  * Nama pelaku untuk JEJAK dokumen — siapa yang membuat, mengubah, memaraf,
  * menolak, menyetujui, atau menghapus.
  *
- * Super Admin mengerjakan banyak hal atas nama orang lain. Di jejak dokumen
- * namanya dulu tercatat polos, persis seperti pemeriksa sungguhan, sehingga
- * "adil menolak" tidak bisa dibedakan dari "Asst. Manager menolak". Jabatannya
- * ikut ditulis supaya siapa pun yang membacanya tahu itu tindakan Super Admin.
+ * Surat Penawaran, SKP, dan Pengajuan Hapus Data dibaca orang lain: client,
+ * Finance, auditor. Yang pantas tertulis di situ adalah orang yang memang
+ * BERTANGGUNG JAWAB atas langkah itu — Manager yang menyetujui, Asst. Manager
+ * yang memaraf, PIC yang memiliki datanya — bukan nama operator yang kebetulan
+ * menekan tombolnya atas nama mereka.
  *
- * Mode "Lihat sebagai" juga disebut: yang tercatat nama orang yang dipinjam
- * sudut pandangnya, dan tanpa keterangan ini tindakan Super Admin akan tertulis
- * sepenuhnya atas nama orang itu.
+ * Maka: orang yang terdaftar di Master PIC selalu tercatat atas namanya sendiri.
+ * Operator yang TIDAK terdaftar (Super Admin, akun IT) tidak menitipkan namanya
+ * ke dokumen — yang tertulis adalah yang bersangkutan, dibaca dari Alur
+ * Approval dan Master PIC, sehingga ikut benar sendiri bila orangnya berganti.
+ *
+ * Ini BUKAN penghapusan jejak. Siapa yang sesungguhnya menekan tombolnya tetap
+ * tercatat utuh di audit_logs — lengkap dengan id, email, peran, rute, dan IP —
+ * karena audit() membaca sesi langsung dan tidak lewat fungsi ini.
+ *
+ * $jabatan  jabatan yang sedang dijalankan ("Manager", "Asst. Manager").
+ * $picName  nama PIC pemilik data, untuk langkah yang melekat pada pemiliknya
+ *           (mis. mengajukan penghapusan dokumennya sendiri).
  *
  * BUKAN untuk mencocokkan kepemilikan ("apakah dokumen ini milik saya").
- * Pencocokan memakai nama polos dari sesi; menambahkan jabatan di situ membuat
- * orang kehilangan akses ke dokumennya sendiri.
+ * Pencocokan memakai nama polos dari sesi.
  */
-function clara_pelaku(string $bilaKosong = 'system'): string
+function clara_pelaku(string $bilaKosong = 'system', ?string $jabatan = null, ?string $picName = null): string
 {
     $nama = trim((string) ($_SESSION['user']['name'] ?? ''));
     if ($nama === '') return $bilaKosong;
-    $asli = class_exists('ViewAs') ? ViewAs::asli() : null;
-    if ($asli) {
-        $oleh = trim((string) ($asli['name'] ?? ''));
-        return $oleh !== '' ? $nama . ' (lewat ' . $oleh . ')' : $nama;
+
+    // Hanya akun OPERATOR yang digantikan: Super Admin, dan sesi "Lihat
+    // sebagai". Akun lain — Legal, Admin, Finance — menandatangani pekerjaannya
+    // sendiri dan namanya memang harus tertulis apa adanya, juga bila mereka
+    // tidak terdaftar di Master PIC.
+    $viewAs = class_exists('ViewAs') && ViewAs::asli();
+    if (!$viewAs && current_role() !== 'superadmin') return $nama;
+
+    // Super Admin yang kebetulan juga terdaftar sebagai pelaku di Master PIC
+    // (mis. Manager yang diberi hak penuh) tetap tercatat atas namanya sendiri.
+    if (!$viewAs && clara_pelaku_terdaftar()) return $nama;
+
+    return clara_atas_nama($jabatan, $picName) ?: $nama;
+}
+
+/**
+ * Benar bila orang yang sedang masuk punya baris Master PIC yang aktif — yakni
+ * dia memang salah satu pelaku yang sah dalam alur, bukan operator sistem.
+ */
+function clara_pelaku_terdaftar(): bool
+{
+    static $ingat = [];
+    $uid = (int) ($_SESSION['user']['id'] ?? 0);
+    if ($uid <= 0) return false;
+    if (array_key_exists($uid, $ingat)) return $ingat[$uid];
+    try {
+        $st = Database::connect()->prepare(
+            "SELECT 1 FROM master_pic WHERE user_id = ? AND status = 'active' LIMIT 1");
+        $st->execute([$uid]);
+        return $ingat[$uid] = (bool) $st->fetchColumn();
+    } catch (Throwable $e) {
+        return $ingat[$uid] = false;   // basis data tak terbaca → jangan mengarang nama
     }
-    return current_role() === 'superadmin' ? $nama . ' (superadmin)' : $nama;
+}
+
+/**
+ * Siapa "yang bersangkutan" saat operator mengerjakan atas nama orang lain.
+ *
+ * Alur Approval dibaca lebih dulu karena di situlah orangnya benar-benar
+ * ditunjuk per properti — dan penunjukan itu bisa berbeda dari jabatan di
+ * Master PIC. Mengembalikan '' bila tidak ada yang bisa ditunjuk; pemanggilnya
+ * yang memutuskan apa yang dipakai sebagai gantinya.
+ */
+function clara_atas_nama(?string $jabatan = null, ?string $picName = null, int $pid = 0): string
+{
+    $jabatan = trim((string) $jabatan);
+    $picName = trim((string) $picName);
+    if ($pid <= 0) $pid = current_property_id();
+
+    try {
+        $pdo  = Database::connect();
+        $alur = $pdo->prepare("SELECT pic_name FROM skp_approval_flow
+                                WHERE property_id = ? AND is_active = 1 AND role_name = ?
+                                  AND COALESCE(pic_name,'') <> '' LIMIT 1");
+
+        if ($jabatan !== '') {
+            $alur->execute([$pid, $jabatan]);
+            $n = trim((string) ($alur->fetchColumn() ?: ''));
+            if ($n !== '') return $n;
+
+            $st = $pdo->prepare("SELECT name FROM master_pic
+                                  WHERE status = 'active' AND role_name = ?
+                               ORDER BY (property_id = ?) DESC, property_id, id LIMIT 1");
+            $st->execute([$jabatan, $pid]);
+            $n = trim((string) ($st->fetchColumn() ?: ''));
+            if ($n !== '') return $n;
+        }
+
+        if ($picName !== '') return $picName;
+
+        // Tanpa petunjuk apa pun, jejak dokumen mengikuti Asst. Manager properti
+        // ini — konvensi yang sama dipakai scripts/ganti_nama_pelaku.php untuk
+        // merapikan data lama, supaya yang lama dan yang baru tidak berselisih.
+        $alur->execute([$pid, 'Asst. Manager']);
+        return trim((string) ($alur->fetchColumn() ?: ''));
+    } catch (Throwable $e) {
+        return '';
+    }
 }
 
 /**

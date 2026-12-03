@@ -3666,7 +3666,8 @@ function _skp_create_transaction(PDO $pdo, array $skp, array $src, int $pid, ?ar
         'referrer_name'    => $src['referrer_name'] ?? null,
         'remarks'          => 'Dari ' . skp_doc_short((string) ($skp['doc_type'] ?? 'skp')) . ' ' . ($skp['skp_no'] ?? '') . ($noteAdd ? ' · ' . $noteAdd : ''),
         'invoice_no'       => null,
-        'created_by'       => clara_pelaku(),
+        'created_by'       => clara_pelaku('system', null,
+                                (string) ($item['pic_name'] ?? $src['pic_name'] ?? '')),
     ];
     $cols = array_keys($trx);
     $ph   = array_map(fn($c) => ':' . $c, $cols);
@@ -4031,7 +4032,10 @@ function skp_approve(PDO $pdo): void
              snapshot_json=?, sign_token=?, sign_token_expires_at=' . sign_token_expiry_sql() . '
              WHERE id=? AND property_id=? AND status=\'submitted\''
         );
-        $updApp->execute([$skpNo, clara_pelaku('manager'), json_encode($snapshot, JSON_UNESCAPED_UNICODE), $signToken, $id, $pid]);
+        // "Disetujui oleh" tercetak di surat: yang disebut adalah pemegang
+        // jabatan penyetuju akhir, bukan operator yang menjalankan atas namanya.
+        $namaSetuju = clara_pelaku('manager', (string) ($tahapAkhir['role_name'] ?? 'Manager'));
+        $updApp->execute([$skpNo, $namaSetuju, json_encode($snapshot, JSON_UNESCAPED_UNICODE), $signToken, $id, $pid]);
         if ($updApp->rowCount() === 0) {
             $pdo->rollBack();
             flash('Dokumen ini baru saja disetujui orang lain — silakan muat ulang halamannya.');
@@ -4432,7 +4436,8 @@ function skp_revision_request(PDO $pdo): void
                    (property_id, skp_id, alasan, status, requested_by, requested_user_id)
                    VALUES (?,?,?,\'pending\',?,?)')
         ->execute([$pid, $id, mb_substr($alasan, 0, 500),
-                   clara_pelaku(), (int) ($_SESSION['user']['id'] ?? 0) ?: null]);
+                   clara_pelaku('system', null, (string) ($src['pic_name'] ?? '')),
+                   (int) ($_SESSION['user']['id'] ?? 0) ?: null]);
 
     audit($pdo, 'skp_revisi_ajukan', 'skp_documents', (string) $id, ['alasan' => $alasan]);
     flash('Permintaan revisi dikirim' . ($tahap ? ' ke ' . $tahap['label'] : '')
@@ -4477,13 +4482,15 @@ function skp_revision_decide(PDO $pdo): void
         redirect_to('skp_form', ['id' => $id]);
     }
 
-    $jab = ApprovalLine::jabatan($pdo, $pid);
+    $tahapRev = ApprovalLine::revisiTahap($pdo, $pid, (string) ($skp['doc_type'] ?? 'skp'));
+    $jab = ApprovalLine::jabatan($pdo, $pid) ?: (string) ($tahapRev['role_name'] ?? '');
     $pdo->beginTransaction();
     try {
         $upd = $pdo->prepare("UPDATE skp_revision_requests
                                  SET status = ?, decided_by = ?, decided_role = ?, decided_at = NOW(), decision_note = ?
                                WHERE id = ? AND status = 'pending'");
-        $upd->execute([$setuju ? 'approved' : 'rejected', clara_pelaku(),
+        $upd->execute([$setuju ? 'approved' : 'rejected',
+                       clara_pelaku('system', (string) ($tahapRev['role_name'] ?? ''), (string) ($tahapRev['pic_name'] ?? '')),
                        $jab ?: null, $note !== '' ? mb_substr($note, 0, 500) : null, (int) $minta['id']]);
         if ($upd->rowCount() === 0) {
             $pdo->rollBack();

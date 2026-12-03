@@ -1541,7 +1541,12 @@ function deletion_request_save(PDO $pdo): void
             $dok['doc_type'] ?: null, $dok['module'] ?: null,
             $dok['client_name'] ?: null, $dok['master_code'] ?: null,
             $periode, (float) ($dok['total_amount'] ?? 0), $dok['pic_name'] ?: null,
-            $alasan, $jenis, $batch, $uname, (int) ($_SESSION['user']['id'] ?? 0),
+            // Mengajukan penghapusan melekat pada PEMILIK datanya. Bila operator
+            // yang mengirimkannya atas nama PIC, yang tercatat tetap PIC itu;
+            // siapa yang menekan tombolnya tersimpan di audit_logs.
+            $alasan, $jenis, $batch,
+            clara_pelaku('system', null, (string) ($dok['pic_name'] ?? '')),
+            (int) ($_SESSION['user']['id'] ?? 0),
         ]);
         $ids[] = (int) $pdo->lastInsertId();
         $nilaiTotal += (float) ($dok['total_amount'] ?? 0);
@@ -1651,8 +1656,11 @@ function deletion_request_decide(PDO $pdo): void
     $id      = (int) post('id');
     $setuju  = post('putusan') === 'setuju';
     $catatan = trim((string) post('catatan'));
-    $uname   = clara_pelaku();
-    $jab     = ApprovalLine::jabatan($pdo, $pid);
+    // Memutus & menghapus adalah wewenang PEMUTUS yang disetel di Master Data.
+    // Dialah yang tertulis di riwayat, juga ketika operator menjalankannya.
+    $pemutus = _dr_pemutus($pdo, $pid);
+    $uname   = clara_pelaku('system', (string) ($pemutus['role_name'] ?? ''), (string) ($pemutus['pic_name'] ?? ''));
+    $jab     = ApprovalLine::jabatan($pdo, $pid) ?: (string) ($pemutus['role_name'] ?? '');
 
     $st = $pdo->prepare("SELECT * FROM deletion_requests WHERE id = ? AND property_id = ? AND status = 'menunggu'");
     $st->execute([$id, $pid]);
@@ -1763,7 +1771,8 @@ function deletion_request_restore(PDO $pdo): void
     verify_csrf();
     $pid   = current_property_id();
     $id    = (int) post('id');
-    $uname = clara_pelaku();
+    $pem   = _dr_pemutus($pdo, $pid);
+    $uname = clara_pelaku('system', (string) ($pem['role_name'] ?? ''), (string) ($pem['pic_name'] ?? ''));
     $nota  = trim((string) post('catatan'));
 
     if (!can('manage_deleted') && !_dr_boleh_putus($pdo, $pid)) {
@@ -1893,7 +1902,8 @@ function deletion_request_execute(PDO $pdo): void
     verify_csrf();
     $pid   = current_property_id();
     $id    = (int) post('id');
-    $uname = clara_pelaku();
+    $pem   = _dr_pemutus($pdo, $pid);
+    $uname = clara_pelaku('system', (string) ($pem['role_name'] ?? ''), (string) ($pem['pic_name'] ?? ''));
 
     $st = $pdo->prepare("SELECT * FROM deletion_requests WHERE id = ? AND property_id = ? AND status = 'disetujui'");
     $st->execute([$id, $pid]);

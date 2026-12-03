@@ -3666,7 +3666,9 @@ function offer_save(PDO $pdo): void
     verify_csrf();
     $pid = current_property_id();
     $id  = (int) post('id');
-    $uname = clara_pelaku();
+    // Penawaran adalah milik PIC-nya: dialah yang tercatat membuat dan mengubah,
+    // juga ketika operator yang mengetikkannya atas namanya.
+    $uname = clara_pelaku('system', null, trim((string) post('pic_name')));
 
     $module   = in_array(post('module'), ['cl', 'media', 'gudang'], true) ? post('module') : 'cl';
     $isBundleAwal = post('is_bundle') === '1';
@@ -4103,14 +4105,18 @@ function offer_close(PDO $pdo): void
     $note = trim((string) post('status_note'));
     if (!array_key_exists($cat, offer_lost_categories())) { flash('Pilih alasan penawaran ditutup.'); redirect_to('offer_view', ['id' => $id]); }
     if ($note === '') { flash('Catatan alasan wajib diisi agar bisa dianalisa.'); redirect_to('offer_view', ['id' => $id]); }
-    $cur = $pdo->prepare('SELECT status FROM offers WHERE id=? AND property_id=?');
+    $cur = $pdo->prepare('SELECT status, pic_name FROM offers WHERE id=? AND property_id=?');
     $cur->execute([$id, $pid]);
-    $st = $cur->fetchColumn();
+    $awal = $cur->fetch(PDO::FETCH_ASSOC);
+    $st   = $awal === false ? false : (string) $awal['status'];
     if ($st === false || in_array($st, ['deal', 'cancelled'], true)) { flash('Status terkunci.'); redirect_to('offer_view', ['id' => $id]); }
     $pdo->prepare(
         "UPDATE offers SET status='cancelled', cancelled_at=CURRENT_TIMESTAMP,
                 lost_category=?, status_note=?, closed_by=? WHERE id=? AND property_id=?"
-    )->execute([$cat, $note, clara_pelaku(), $id, $pid]);
+    )->execute([$cat, $note,
+        // Menutup penawaran adalah keputusan PIC-nya; operator yang menjalankan
+        // atas namanya tidak ikut tertulis di sini.
+        clara_pelaku('system', null, (string) ($awal['pic_name'] ?? '')), $id, $pid]);
     audit($pdo, 'close', 'offers', (string) $id, ['lost_category' => $cat, 'note' => $note]);
     flash('Penawaran ditutup (tidak deal) dengan alasan: ' . offer_lost_label($cat) . '.');
     redirect_to('offer_view', ['id' => $id]);

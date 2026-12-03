@@ -34,9 +34,10 @@
  *   sign_name,          penanda tangan, nama perusahaan. Menggantinya akan
  *   requester_name      memindahkan income dan mengubah isi surat.
  *
- * Untuk tindakan BARU, kodenya sudah menulis "Adil (superadmin)" sendiri
- * (lihat clara_pelaku() di app/helpers.php) — jadi tindakan Super Admin ke depan
- * tidak lagi menyamar, dan skrip ini tidak perlu dijalankan berulang.
+ * Untuk tindakan BARU, clara_pelaku() di app/helpers.php sudah menuliskan nama
+ * yang bersangkutan sejak awal — Super Admin tidak lagi menitipkan namanya ke
+ * dokumen — sehingga skrip ini hanya perlu dijalankan untuk membereskan data
+ * yang terlanjur ada.
  *
  * Tanpa --terapkan hanya MELIHAT.
  *
@@ -44,6 +45,15 @@
  *   php scripts/ganti_nama_pelaku.php
  *   php scripts/ganti_nama_pelaku.php --prop=1
  *   php scripts/ganti_nama_pelaku.php --terapkan
+ *
+ *   --termasuk-bertanda  ikut mengganti baris BERTANDA — "Adil (superadmin)"
+ *                      dan "X (lewat Adil)" — yang dulu sengaja dilewati.
+ *                      Namanya diganti seluruhnya, jadi "Adil (superadmin)"
+ *                      menjadi "Ocha", bukan "Ocha (superadmin)". Salinan beku
+ *                      surat (jejak paraf yang tercetak di PDF) ikut dibetulkan;
+ *                      tanpa itu suratnya tetap menyebut nama lama. Kolom
+ *                      kepemilikan — dibuat/diubah/diajukan/ditutup — mengikuti
+ *                      PIC baris itu sendiri, bukan pemeriksa.
  *
  *   --perbaiki-hapus   membetulkan jejak Pengajuan Hapus Data yang terlanjur
  *                      dipindah ke Asst. Manager oleh versi awal skrip ini.
@@ -60,9 +70,10 @@ require_once $root . '/app/env.php';
 require_once $root . '/app/Database.php';
 require_once $root . '/app/helpers.php';
 
-$opt       = array_merge(['prop' => ''], getopt('', ['prop:', 'terapkan', 'perbaiki-hapus']));
+$opt       = array_merge(['prop' => ''], getopt('', ['prop:', 'terapkan', 'perbaiki-hapus', 'termasuk-bertanda']));
 $terapkan  = array_key_exists('terapkan', $opt);
 $perbaiki  = array_key_exists('perbaiki-hapus', $opt);
+$bertanda  = array_key_exists('termasuk-bertanda', $opt);
 
 /**
  * Nama-nama yang berarti "Super Admin ini".
@@ -76,6 +87,16 @@ $perbaiki  = array_key_exists('perbaiki-hapus', $opt);
  * kehilangan keterangannya.
  */
 $ALIAS = ['adil', 'saadilaeffendi@gmail.com'];
+
+/**
+ * Kolom KEPEMILIKAN: membuat, mengubah, mengajukan, menutup. Tindakan pemilik
+ * datanya, jadi yang tercatat adalah PIC baris itu sendiri. Sisanya — menyetujui,
+ * memaraf, memutus, menghapus — adalah KEWENANGAN, dan mengikuti pemegang jabatan.
+ */
+const PUNYA_PIC = ['created_by', 'updated_by', 'requested_by', 'closed_by', 'renewal_updated_by'];
+
+/** Tabel yang memang punya kolom pic_name untuk dirujuk. */
+const TABEL_PIC = ['deletion_requests', 'offers', 'transactions', 'skp_documents'];
 
 /**
  * Keterangan yang justru DITARUH oleh clara_pelaku() untuk menandai tindakan
@@ -208,6 +229,105 @@ try {
                     $u->execute(array_merge([$nama, $alias], $args));
                 }
             }
+        }
+    }
+
+    // ── Baris BERTANDA: "Adil (superadmin)" dan "X (lewat Adil)" ──────────
+    //
+    // Tanda itu dipasang oleh clara_pelaku() versi lama supaya tindakan Super
+    // Admin tidak menyamar. Sekarang aturannya berbeda: Surat Penawaran, SKP,
+    // dan Pengajuan Hapus Data menyebut orang yang BERTANGGUNG JAWAB, dan siapa
+    // yang menekan tombolnya tetap utuh di audit_logs. Di sini namanya diganti
+    // seluruhnya, bukan ditambal di depan — "Adil (superadmin)" menjadi "Ocha",
+    // bukan "Ocha (superadmin)".
+    if ($bertanda) {
+        foreach ($PETA as $cfg) {
+            $tabel = $cfg['tabel'];
+            $join  = $cfg['join'] ?? '';
+            $peta  = $cfg['tujuan'] === 'hapus' ? $tujuanHapus : $tujuanDok;
+            foreach ($cfg['kolom'] as $kol) {
+                foreach ($peta as $pid => $nama) {
+                    if ($opt['prop'] !== '' && (int) $opt['prop'] !== $pid) continue;
+                    foreach ($ALIAS as $alias) {
+                        $syarat = ["{$cfg['prop']} = ?", '(' . implode(' OR ', array_map(
+                            fn($t) => "t.`$kol` LIKE ?", $JANGAN)) . ')'];
+                        $args = [$pid];
+                        foreach ($JANGAN as $tanda) $args[] = $alias . $tanda . '%';
+                        $where = implode(' AND ', $syarat);
+
+                        $q = $pdo->prepare("SELECT COUNT(*) FROM `$tabel` t $join WHERE $where");
+                        $q->execute($args);
+                        $n = (int) $q->fetchColumn();
+                        if ($n === 0) continue;
+
+                        // Kolom KEPEMILIKAN mengikuti PIC baris itu sendiri —
+                        // membuat/mengubah/mengajukan adalah tindakan pemilik
+                        // datanya, bukan tindakan pemeriksa. Kolom KEWENANGAN
+                        // (menyetujui, memutus, menghapus) tetap ke pemegang
+                        // jabatannya. Aturan yang sama dipakai kode barunya.
+                        $ikutPic = in_array($kol, PUNYA_PIC, true)
+                                && in_array($tabel, TABEL_PIC, true);
+                        $nPic = 0;
+                        if ($ikutPic) {
+                            $q2 = $pdo->prepare("SELECT COUNT(*) FROM `$tabel` t $join
+                                                  WHERE $where AND COALESCE(t.`pic_name`,'') <> ''");
+                            $q2->execute($args);
+                            $nPic = (int) $q2->fetchColumn();
+                        }
+                        if ($nPic > 0) {
+                            printf("  %-22s %-20s prop %d : %4d baris : %s (bertanda) -> PIC baris itu\n",
+                                $tabel, $kol, $pid, $nPic, $alias);
+                        }
+                        if ($n - $nPic > 0) {
+                            printf("  %-22s %-20s prop %d : %4d baris : %s (bertanda) -> %s\n",
+                                $tabel, $kol, $pid, $n - $nPic, $alias, $nama);
+                        }
+                        $total += $n;
+                        if (!$terapkan) continue;
+
+                        if ($nPic > 0) {
+                            $pdo->prepare("UPDATE `$tabel` t $join SET t.`$kol` = t.`pic_name`
+                                            WHERE $where AND COALESCE(t.`pic_name`,'') <> ''")->execute($args);
+                        }
+                        $sisa = $ikutPic ? " AND COALESCE(t.`pic_name`,'') = ''" : '';
+                        $u = $pdo->prepare("UPDATE `$tabel` t $join SET t.`$kol` = ? WHERE $where$sisa");
+                        $u->execute(array_merge([$nama], $args));
+                    }
+                }
+            }
+        }
+
+        // Salinan beku surat menyimpan jejak parafnya sendiri, dan ITULAH yang
+        // tercetak di PDF dokumen yang sudah disetujui. Membetulkan tabel jejak
+        // saja tidak cukup — suratnya akan tetap menyebut nama lama.
+        $ds = $pdo->query("SELECT id, property_id, skp_no, snapshot_json FROM skp_documents
+                            WHERE snapshot_json IS NOT NULL AND snapshot_json <> ''");
+        $us = $pdo->prepare('UPDATE skp_documents SET snapshot_json = ? WHERE id = ?');
+        foreach ($ds as $d) {
+            $pid = (int) $d['property_id'];
+            if ($opt['prop'] !== '' && (int) $opt['prop'] !== $pid) continue;
+            $snap = json_decode((string) $d['snapshot_json'], true);
+            if (!is_array($snap) || empty($snap['paraf']) || !is_array($snap['paraf'])) continue;
+
+            $ubah = false;
+            foreach ($snap['paraf'] as $i => $pf) {
+                $nm = trim((string) ($pf['nama'] ?? ''));
+                $cocok = false;
+                foreach ($ALIAS as $alias) {
+                    if (strcasecmp($nm, $alias) === 0 || stripos($nm, $alias . ' (') === 0) { $cocok = true; break; }
+                }
+                if (!$cocok) continue;
+                $jab  = trim((string) ($pf['role_name'] ?? ''));
+                $baru = $jab !== '' ? $pemegang($pdo, $pid, $jab) : '';
+                if ($baru === '') $baru = $tujuanDok[$pid] ?? '';
+                if ($baru === '' || $baru === $nm) continue;
+                printf("  %-22s %-20s prop %d :      surat %s : %s -> %s\n",
+                    'skp_documents', 'snapshot paraf', $pid, $d['skp_no'] ?: ('#' . $d['id']), $nm, $baru);
+                $snap['paraf'][$i]['nama'] = $baru;
+                $ubah = true;
+                $total++;
+            }
+            if ($ubah && $terapkan) $us->execute([json_encode($snap, JSON_UNESCAPED_UNICODE), (int) $d['id']]);
         }
     }
 
