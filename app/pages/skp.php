@@ -1082,6 +1082,7 @@ function skp_form(PDO $pdo): void
             'pricing_type' => (string) ($src['pricing_type'] ?? ''),
             // Bentuk Rincian Pembayaran Sewa + bahan hitungnya. Lihat migrasi 114.
             'rincian_gaya'   => (string) ($skp['rincian_gaya'] ?? ''),
+            'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
             'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
             'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
             'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),
@@ -1691,6 +1692,25 @@ function skp_form(PDO $pdo): void
                         <?php endfor; ?>
                     </select>
                     <div class="help">2 periode = pembayaran pertama meliputi periode <strong>pertama &amp; terakhir</strong>, sisanya per bulan.</div>
+                </div>
+                <?php /* Baris yang tidak disepakati. Lihat migrasi 116: sewa
+                         borongan tidak punya harga per bulan, tapi sistem
+                         menurunkannya sendiri dari nilai dibagi lama sewa; nol
+                         deposit dan Grand Total yang sama dengan baris di
+                         atasnya juga hanya mengulang. Dipilih per dokumen —
+                         banyak kontrak justru memang punya ketiganya. */ ?>
+                <?php $ringkasDoc = !empty($skp['rincian_ringkas']); ?>
+                <div class="wide">
+                    <label style="display:flex;gap:6px;align-items:flex-start;font-weight:600">
+                        <input type="checkbox" name="rincian_ringkas" value="1" <?= $ringkasDoc ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
+                        <span>Sembunyikan baris yang tidak disepakati</span>
+                    </label>
+                    <div class="help">
+                        Untuk sewa <strong>borongan</strong>: baris <em>Biaya Sewa / Bulan</em> dan keterangan
+                        <em>prorate</em> tidak dicetak (angkanya diturunkan sendiri oleh sistem, bukan hasil
+                        kesepakatan). <em>Jaminan Area Rp 0</em> dan <em>Grand Total</em> yang nilainya sama
+                        persis dengan baris di atasnya juga tidak dicetak. Tidak ada nominal yang berubah.
+                    </div>
                 </div>
             </div>
             <script>
@@ -3276,6 +3296,10 @@ function _skp_fields_dari_post(string $docType): array
         // Berapa periode dibayar di muka. 2 = periode pertama & terakhir,
         // kebiasaan di surat kertas. 0 = jadwalnya tidak dicetak.
         'dp_periode'    => (int) post('dp_periode', 0) > 0 ? min(24, (int) post('dp_periode')) : null,
+        // Sembunyikan baris rincian yang tidak disepakati (migrasi 116): harga
+        // per bulan yang diturunkan sendiri dari sewa borongan, Jaminan Area
+        // Rp 0, dan Grand Total yang mengulang baris di atasnya.
+        'rincian_ringkas' => post('rincian_ringkas') ? 1 : 0,
         // Harga bersih tanpa PPN untuk penyewa yang pajaknya di luar sistem.
         'ppn_flag'      => post('ppn_flag') ? 1 : 0,
         // Service Charge bulanan (kosong = tidak dikenakan).
@@ -3912,6 +3936,9 @@ function skp_approve(PDO $pdo): void
         // ke client tidak boleh berubah bentuk hanya karena pilihannya diubah
         // belakangan. Dokumen lama tidak punya kunci ini → tetap bentuk lama.
         'rincian_gaya'   => (string) ($skp['rincian_gaya'] ?? ''),
+        // Ikut DIBEKUKAN: surat yang sudah diserahkan ke client tidak boleh
+        // berubah bentuk hanya karena centangnya diubah belakangan.
+        'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
         'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
         'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
         'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),

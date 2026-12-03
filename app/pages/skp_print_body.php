@@ -749,6 +749,11 @@ $skpUkuranTtd = $skpDocType === 'sks'
         endif;
         ?>
     <?php else: ?>
+        <?php /* Centang per dokumen (migrasi 116): baris yang nilainya tidak
+                 pernah disepakati, nol, atau mengulang baris di atasnya tidak
+                 dicetak. Mati sebagai bawaan — surat lain tetap apa adanya.
+                 Dokumen yang sudah terbit membawa centangnya di snapshot. */ ?>
+        <?php $ringkasRin = !empty($d['rincian_ringkas']); ?>
         <tr><td class="lbl">A. Biaya Sewa Area</td><td class="amt"></td></tr>
         <?php
         /*
@@ -809,14 +814,12 @@ $skpUkuranTtd = $skpDocType === 'sks'
             if (array_key_exists('sewa_per_bulan', (array) $d)) {
                 $perBulanSkp = (float) $d['sewa_per_bulan'];
             }
-            /* Kontrak berharga BORONGAN (lump sum) tidak punya harga per bulan.
-               Angka sebulan yang diturunkan dari nilai borongan dibagi lama sewa
-               bukan harga yang pernah disepakati siapa pun — pameran 35 hari
-               seharga Rp 200 juta tercetak "Biaya Sewa / Bulan Rp 177.142.857",
-               dan client menanyakan angka yang tidak ada di kesepakatan. Berlaku
-               juga untuk surat yang sudah terbit: nilainya memang tidak pernah
-               benar, jadi tidak dibekukan apa adanya. */
-            if ($ptSkp === 'fixed') $perBulanSkp = 0.0;
+            /* Dokumen yang DICENTANG "sembunyikan baris yang tidak disepakati"
+               (migrasi 116) tidak mencetak harga sebulan yang diturunkan sendiri
+               dari nilai borongan dibagi lama sewa — angka itu tidak ada di
+               kesepakatan mana pun. Surat lain tidak tersentuh: centangnya mati
+               sebagai bawaan. */
+            if ($ringkasRin) $perBulanSkp = 0.0;
             /* Tarifnya boleh dikosongkan di formulir — sales yang menyepakati
                harga borongan sering mengetik totalnya saja. Angka sebulan lalu
                diturunkan dari nilai sewanya sendiri, bukan dihilangkan. */
@@ -836,9 +839,9 @@ $skpUkuranTtd = $skpDocType === 'sks'
                     ? clara_prorata_hari($ptSkp, (string) ($d['start_date'] ?? ''),
                                          (string) ($d['end_date'] ?? ''))
                     : 0);
-            // Nilai borongan tidak diprorata — keterangan "prorate 35 hari" pada
-            // lump sum menyiratkan perhitungan harian yang tidak pernah dipakai.
-            if ($ptSkp === 'fixed') $hariProSkp = 0;
+            // Ikut centang yang sama: "prorate 35 hari" pada nilai borongan
+            // menyiratkan hitungan harian yang tidak pernah dipakai.
+            if ($ringkasRin) $hariProSkp = 0;
 
             if ($perBulanSkp > 0) {
                 $barisA[] = [
@@ -892,17 +895,18 @@ $skpUkuranTtd = $skpDocType === 'sks'
         ?>
         <?php /* Deposit yang sudah disetor di kontrak sebelumnya tetap dicantumkan
                  sebagai catatan (hijau), tapi tidak ditagih ulang di Grand Total.
-                 Nol berarti tidak ada jaminan area yang disepakati sama sekali;
-                 "Jaminan Area Rp 0" hanya memancing pertanyaan dari client, jadi
-                 barisnya tidak dicetak. Huruf bagiannya dibagikan BERJALAN supaya
-                 tidak pernah meloncat saat salah satu bagian tidak ada. */ ?>
+                 Pada dokumen yang dicentang ringkas, nol berarti tidak ada
+                 jaminan area yang disepakati sama sekali — "Jaminan Area Rp 0"
+                 cuma memancing pertanyaan client, jadi barisnya tidak dicetak.
+                 Huruf bagiannya dibagikan BERJALAN supaya tidak pernah meloncat
+                 saat salah satu bagian tidak ada. */ ?>
         <?php
         $depLunas  = !empty($a['deposit_paid']);
         $adaDep    = (float) ($a['deposit'] ?? 0) > 0 || $depLunas;
         $hurufRin  = 1; // A sudah dipakai "Biaya Sewa Area"
         $bagianRin = function () use (&$hurufRin) { return chr(65 + $hurufRin++) . '. '; };
         ?>
-        <?php if ($adaDep): ?>
+        <?php if ($adaDep || !$ringkasRin): ?>
         <tr><td class="lbl"<?= $depLunas ? ' style="color:#166534"' : '' ?>><?= $bagianRin() ?>Jaminan Area (Security Deposit)</td>
             <td class="amt"<?= $depLunas ? ' style="color:#166534;font-weight:bold"' : '' ?>><?= $rp($a['deposit'] ?? 0) ?><?= $depLunas ? ' (Sudah Dibayarkan)' : '' ?></td></tr>
         <?php endif; ?>
@@ -932,11 +936,12 @@ $skpUkuranTtd = $skpDocType === 'sks'
                  sewa tanpa deposit dan tanpa service charge, angkanya sama persis
                  dengan baris terakhir di atasnya, dan surat menyebut nominal yang
                  sama dua kali dengan dua nama — client membacanya sebagai dua
-                 tagihan. Yang begitu tidak dicetak. */ ?>
+                 tagihan. Yang begitu tidak dicetak, tapi HANYA pada dokumen yang
+                 dicentang ringkas. */ ?>
         <?php
         $subAkhirRin = (float) ($kenaPpn ? ($a['after_ppn'] ?? 0) : ($a['total'] ?? 0));
         $grandRin    = (float) ($a['grand_total'] ?? 0);
-        $tampilGrand = $adaSc || abs($grandRin - $subAkhirRin) > 0.5;
+        $tampilGrand = !$ringkasRin || $adaSc || abs($grandRin - $subAkhirRin) > 0.5;
         ?>
         <?php if ($tampilGrand): ?>
         <tr class="grand"><td class="lbl"><?= $bagianRin() ?><?= $adaSc ? 'Total Biaya Sewa + SC' . ($kenaPpn ? ' Inc. PPN' : '') : 'Grand Total Biaya Area' ?><?= $depLunas ? ' <span class="muted">(di luar Security Deposit)</span>' : '' ?></td><td class="amt"><?= $rp($grandRin) ?></td></tr>
