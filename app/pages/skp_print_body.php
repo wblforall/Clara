@@ -814,12 +814,6 @@ $skpUkuranTtd = $skpDocType === 'sks'
             if (array_key_exists('sewa_per_bulan', (array) $d)) {
                 $perBulanSkp = (float) $d['sewa_per_bulan'];
             }
-            /* Dokumen yang DICENTANG "sembunyikan baris yang tidak disepakati"
-               (migrasi 116) tidak mencetak harga sebulan yang diturunkan sendiri
-               dari nilai borongan dibagi lama sewa — angka itu tidak ada di
-               kesepakatan mana pun. Surat lain tidak tersentuh: centangnya mati
-               sebagai bawaan. */
-            if ($ringkasRin) $perBulanSkp = 0.0;
             /* Tarifnya boleh dikosongkan di formulir — sales yang menyepakati
                harga borongan sering mengetik totalnya saja. Angka sebulan lalu
                diturunkan dari nilai sewanya sendiri, bukan dihilangkan. */
@@ -830,6 +824,15 @@ $skpUkuranTtd = $skpDocType === 'sks'
                     (string) ($d['start_date'] ?? ''), (string) ($d['end_date'] ?? '')
                 );
             }
+            /* Dokumen yang DICENTANG "sembunyikan baris yang tidak disepakati"
+               (migrasi 116) tidak mencetak harga sebulan yang diturunkan sendiri
+               dari nilai borongan dibagi lama sewa — angka itu tidak ada di
+               kesepakatan mana pun. Surat lain tidak tersentuh: centangnya mati
+               sebagai bawaan.
+               WAJIB SETELAH penurunan di atas: dokumen yang belum bernomor
+               menghitung ulang angka sebulannya di sana, sehingga baris yang
+               baru saja dinolkan terisi lagi. */
+            if ($ringkasRin) $perBulanSkp = 0.0;
             /* Berapa hari yang jadi dasar prorata. Dibekukan di snapshot sejak
                sekarang; dokumen yang terbit sebelum kunci ini ada dicetak ulang
                persis seperti saat diserahkan ke client — tanpa keterangan ini. */
