@@ -174,7 +174,7 @@ function exec_dashboard(PDO $pdo): void
                     <span style="background:#ede9fe;color:#6d28d9;font-size:10px;font-weight:800;letter-spacing:.06em;padding:2px 8px;border-radius:99px">DITULIS AI</span>
                     <?php if ($narasi): ?>
                     <span title="Engine AI yang menulis analisa ini (id: <?= h($narasi['model']) ?>)" style="background:#f1f5f9;color:#334155;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;border:1px solid #e2e8f0">⚙ <?= h(AiNarasi::namaTampil((string) $narasi['model'])) ?> · <?= h($narasi['penyedia'] ?? 'Anthropic') ?></span>
-                    <span title="Tanggal analisa ini ditulis" style="background:<?= $statusNarasi['basi'] ? '#fef3c7' : '#f1f5f9' ?>;color:<?= $statusNarasi['basi'] ? '#92400e' : '#334155' ?>;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;border:1px solid <?= $statusNarasi['basi'] ? '#fcd34d' : '#e2e8f0' ?>">Analisa per <?= h(date('d M Y H:i', strtotime($narasi['dibuat_pada']))) ?></span>
+                    <span title="Tanggal analisa ini ditulis" style="background:<?= $statusNarasi['basi'] ? '#fef3c7' : '#f1f5f9' ?>;color:<?= $statusNarasi['basi'] ? '#92400e' : '#334155' ?>;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;border:1px solid <?= $statusNarasi['basi'] ? '#fcd34d' : '#e2e8f0' ?>">Analisa per <?= h(_exec_tgl_id((string) $narasi['dibuat_pada'])) ?></span>
                     <?php endif; ?>
                     <?php if ($aiSiap && can('view_exec_summary')): ?>
                     <form method="post" action="?r=exec_narasi_ai" style="margin-left:auto">
@@ -190,7 +190,7 @@ function exec_dashboard(PDO $pdo): void
                     <?= _exec_penanda_basi($narasi, $statusNarasi, $aiSiap && can('view_exec_summary')) ?>
                     <div style="font-size:13.5px;line-height:1.7;color:var(--ink,#0f172a)<?= $statusNarasi['basi'] ? ';opacity:.7' : '' ?>"><?= nl2br(h($narasi['teks'])) ?></div>
                     <div style="margin-top:10px;font-size:11px;color:var(--muted,#64748b)">
-                        Dihasilkan <?= h(date('d M Y H:i', strtotime($narasi['dibuat_pada']))) ?> oleh engine <b><?= h(AiNarasi::namaTampil((string) $narasi['model'])) ?></b> (<?= h($narasi['model']) ?>, <?= h($narasi['penyedia'] ?? 'Anthropic') ?>) ·
+                        Dihasilkan <?= h(_exec_tgl_id((string) $narasi['dibuat_pada'])) ?> oleh engine <b><?= h(AiNarasi::namaTampil((string) $narasi['model'])) ?></b> (<?= h($narasi['model']) ?>, <?= h($narasi['penyedia'] ?? 'Anthropic') ?>) ·
                         dasar: angka pada halaman ini dan bulan sebelumnya. AI hanya menjelaskan angka, bukan menghitung; periksa sebelum dikutip.
                         Bila data diperbarui, tekan <b>Perbarui Analisa AI</b>.
                     </div>
@@ -925,7 +925,7 @@ function _exec_status_narasi(PDO $pdo, array $narasi, string $period, ?array $pr
 function _exec_penanda_basi(array $narasi, array $status, bool $bisaPerbarui): string
 {
     if (!$status['basi']) return '';
-    $tgl = date('d M Y H:i', strtotime((string) $narasi['dibuat_pada']));
+    $tgl = _exec_tgl_id((string) $narasi['dibuat_pada']);
     $umur = $status['umur_hari'] > 0 ? ' (' . $status['umur_hari'] . ' hari lalu)' : '';
     $saran = $bisaPerbarui ? ' Tekan <b>Perbarui Analisa AI</b> untuk menulis ulang.' : '';
     return '<div class="ai-basi" role="status" style="margin:0 0 10px;padding:8px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;color:#92400e;font-size:12.5px;line-height:1.5">'
@@ -934,3 +934,10 @@ function _exec_penanda_basi(array $narasi, array $status, bool $bisaPerbarui): s
         . '</div>';
 }
 
+/** '2026-10-16 00:56:35' -> '16 Okt 2026 00:56' (nama bulan Indonesia, bukan 'Oct'). */
+function _exec_tgl_id(string $waktu): string
+{
+    $ts = strtotime($waktu);
+    if ($ts === false) return $waktu;
+    return date('d ', $ts) . pembayaran_nama_bulan(date('Y-m', $ts)) . date(' H:i', $ts);
+}
