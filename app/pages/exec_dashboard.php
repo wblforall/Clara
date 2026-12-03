@@ -83,8 +83,9 @@ function exec_dashboard(PDO $pdo): void
 
     $narasi = AiNarasi::ambil($pdo, AiNarasi::JENIS_EXEC, $period);
     $aiSiap = AiNarasi::terkonfigurasi();
+    $statusNarasi = $narasi ? _exec_status_narasi($pdo, $narasi, $period, $propData) : null;
 
-    layout('Executive Summary', function () use ($period, $periodLabel, $periodDays, $propData, $combined, $allPeriods, $monthNames, $dailyOccByProp, $narasi, $aiSiap) {
+    layout('Executive Summary', function () use ($period, $periodLabel, $periodDays, $propData, $combined, $allPeriods, $monthNames, $dailyOccByProp, $narasi, $aiSiap, $statusNarasi) {
         ?>
         <style>
             .exec-toolbar { position:sticky;top:0;z-index:50;background:var(--bg,#f8fafc);box-shadow:0 1px 0 var(--line,#e2e8f0);padding:10px 20px;display:flex;align-items:center;gap:16px;flex-wrap:wrap; }
@@ -173,6 +174,7 @@ function exec_dashboard(PDO $pdo): void
                     <span style="background:#ede9fe;color:#6d28d9;font-size:10px;font-weight:800;letter-spacing:.06em;padding:2px 8px;border-radius:99px">DITULIS AI</span>
                     <?php if ($narasi): ?>
                     <span title="Engine AI yang menulis analisa ini (id: <?= h($narasi['model']) ?>)" style="background:#f1f5f9;color:#334155;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;border:1px solid #e2e8f0">⚙ <?= h(AiNarasi::namaTampil((string) $narasi['model'])) ?> · <?= h($narasi['penyedia'] ?? 'Anthropic') ?></span>
+                    <span title="Tanggal analisa ini ditulis" style="background:<?= $statusNarasi['basi'] ? '#fef3c7' : '#f1f5f9' ?>;color:<?= $statusNarasi['basi'] ? '#92400e' : '#334155' ?>;font-size:11px;font-weight:700;padding:2px 9px;border-radius:99px;border:1px solid <?= $statusNarasi['basi'] ? '#fcd34d' : '#e2e8f0' ?>">Analisa per <?= h(date('d M Y H:i', strtotime($narasi['dibuat_pada']))) ?></span>
                     <?php endif; ?>
                     <?php if ($aiSiap && can('view_exec_summary')): ?>
                     <form method="post" action="?r=exec_narasi_ai" style="margin-left:auto">
@@ -185,7 +187,8 @@ function exec_dashboard(PDO $pdo): void
                     <?php endif; ?>
                 </div>
                 <?php if ($narasi): ?>
-                    <div style="font-size:13.5px;line-height:1.7;color:var(--ink,#0f172a)"><?= nl2br(h($narasi['teks'])) ?></div>
+                    <?= _exec_penanda_basi($narasi, $statusNarasi, $aiSiap && can('view_exec_summary')) ?>
+                    <div style="font-size:13.5px;line-height:1.7;color:var(--ink,#0f172a)<?= $statusNarasi['basi'] ? ';opacity:.7' : '' ?>"><?= nl2br(h($narasi['teks'])) ?></div>
                     <div style="margin-top:10px;font-size:11px;color:var(--muted,#64748b)">
                         Dihasilkan <?= h(date('d M Y H:i', strtotime($narasi['dibuat_pada']))) ?> oleh engine <b><?= h(AiNarasi::namaTampil((string) $narasi['model'])) ?></b> (<?= h($narasi['model']) ?>, <?= h($narasi['penyedia'] ?? 'Anthropic') ?>) ·
                         dasar: angka pada halaman ini dan bulan sebelumnya. AI hanya menjelaskan angka, bukan menghitung; periksa sebelum dikutip.
@@ -842,20 +845,7 @@ function exec_narasi_ai(PDO $pdo): void
         redirect_to('exec_dashboard', $balik);
     }
 
-    $properties = $pdo->query("SELECT id, name FROM properties WHERE status='active' ORDER BY id")->fetchAll();
-    $kumpul = function (string $per) use ($pdo, $properties): array {
-        $hari = (int) date('t', strtotime($per . '-01'));
-        $out = [];
-        foreach ($properties as $prop) {
-            $pid = (int) $prop['id'];
-            $out[$pid] = _exec_fetch_prop_data($pdo, $pid, $per, $hari);
-            $out[$pid]['name'] = $prop['name'];
-        }
-        return $out;
-    };
-
-    $prevPeriod = date('Y-m', strtotime($period . '-01 -1 month'));
-    $fakta = AiNarasi::faktaExec($period, $kumpul($period), $prevPeriod, $kumpul($prevPeriod));
+    $fakta = _exec_fakta_ai($pdo, $period);
     $hash  = AiNarasi::hash($fakta);
 
     $ada = AiNarasi::ambil($pdo, AiNarasi::JENIS_EXEC, $period);
@@ -880,3 +870,67 @@ function exec_narasi_ai(PDO $pdo): void
     flash('Analisa AI untuk ' . $label . ' dibuat.');
     redirect_to('exec_dashboard', $balik);
 }
+
+/**
+ * Fakta (angka) yang menjadi dasar Analisa AI Executive Summary satu periode:
+ * periode itu + bulan sebelumnya. Dipakai saat MEMBUAT analisa dan saat
+ * MEMERIKSA apakah analisa tersimpan masih sesuai angka sekarang -- harus
+ * satu sumber, kalau tidak hash-nya tidak pernah cocok.
+ *
+ * @param array<int,array>|null $propNow data periode ini yang sudah dihitung
+ *        pemanggil (hemat query); null = dihitung di sini.
+ */
+function _exec_fakta_ai(PDO $pdo, string $period, ?array $propNow = null): array
+{
+    $properties = $pdo->query("SELECT id, name FROM properties WHERE status='active' ORDER BY id")->fetchAll();
+    $kumpul = function (string $per) use ($pdo, $properties): array {
+        $hari = (int) date('t', strtotime($per . '-01'));
+        $out = [];
+        foreach ($properties as $prop) {
+            $pid = (int) $prop['id'];
+            $out[$pid] = _exec_fetch_prop_data($pdo, $pid, $per, $hari);
+            $out[$pid]['name'] = $prop['name'];
+        }
+        return $out;
+    };
+
+    $prevPeriod = date('Y-m', strtotime($period . '-01 -1 month'));
+    return AiNarasi::faktaExec($period, $propNow ?? $kumpul($period), $prevPeriod, $kumpul($prevPeriod));
+}
+
+/**
+ * Apakah Analisa AI tersimpan sudah BASI -- angka dasarnya berubah sejak
+ * analisa ditulis. Analisa tidak ikut diperbarui otomatis (memanggil AI
+ * berbayar), jadi tanpa penanda ini Executive Summary bisa menampilkan
+ * "capaian 52,4%" di atas kartu yang sudah 103%.
+ *
+ * Dibandingkan lewat fakta_hash yang disimpan bersama analisa. Analisa lama
+ * tanpa hash dianggap basi (tidak bisa dibuktikan masih sesuai).
+ * Tidak memanggil AI.
+ *
+ * @return array{basi:bool, umur_hari:int}
+ */
+function _exec_status_narasi(PDO $pdo, array $narasi, string $period, ?array $propNow = null): array
+{
+    $umur = (int) floor((time() - (int) strtotime((string) $narasi['dibuat_pada'])) / 86400);
+    $simpan = (string) ($narasi['fakta_hash'] ?? '');
+    if ($simpan === '') {
+        return ['basi' => true, 'umur_hari' => max(0, $umur)];
+    }
+    $sekarang = AiNarasi::hash(_exec_fakta_ai($pdo, $period, $propNow));
+    return ['basi' => !hash_equals($simpan, $sekarang), 'umur_hari' => max(0, $umur)];
+}
+
+/** Penanda basi (HTML) untuk ditaruh di atas teks analisa; '' bila masih sesuai. */
+function _exec_penanda_basi(array $narasi, array $status, bool $bisaPerbarui): string
+{
+    if (!$status['basi']) return '';
+    $tgl = date('d M Y H:i', strtotime((string) $narasi['dibuat_pada']));
+    $umur = $status['umur_hari'] > 0 ? ' (' . $status['umur_hari'] . ' hari lalu)' : '';
+    $saran = $bisaPerbarui ? ' Tekan <b>Perbarui Analisa AI</b> untuk menulis ulang.' : '';
+    return '<div class="ai-basi" role="status" style="margin:0 0 10px;padding:8px 12px;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;color:#92400e;font-size:12.5px;line-height:1.5">'
+        . '⚠ <b>Angka sudah berubah sejak analisa ini.</b> Analisa ditulis ' . h($tgl) . h($umur)
+        . ' — angka dan persentase di dalamnya bisa berbeda dari kartu di halaman ini.' . $saran
+        . '</div>';
+}
+

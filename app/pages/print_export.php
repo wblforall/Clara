@@ -1098,11 +1098,15 @@ $combPotAch = $combProjection > 0 ? $combActual / $combProjection : 0;
         </div>
     </div>
 </div>
-<?php $analisaAi = AiNarasi::ambil($pdo, AiNarasi::JENIS_EXEC, $period); if ($analisaAi): ?>
+<?php $analisaAi = AiNarasi::ambil($pdo, AiNarasi::JENIS_EXEC, $period); if ($analisaAi):
+    // Penanda basi ikut tercetak: laporan cetak justru yang paling jauh beredar.
+    require_once APP_ROOT . '/app/pages/exec_dashboard.php';
+    $statusAi = _exec_status_narasi($pdo, $analisaAi, $period); ?>
 <!-- ANALISA AI (hanya bila sudah dibuat di halaman Exec Summary) -->
 <div class="section">
     <div class="section-title">Analisa AI</div>
     <div class="ai-box">
+        <?= _exec_penanda_basi($analisaAi, $statusAi, false) ?>
         <div><?= nl2br(h($analisaAi['teks'])) ?></div>
         <div class="ai-meta">Ditulis AI oleh engine <?= h(AiNarasi::namaTampil((string) $analisaAi['model'])) ?> (<?= h($analisaAi['model']) ?>, <?= h($analisaAi['penyedia'] ?? 'Anthropic') ?>) · <?= h(date('d/m/Y H:i', strtotime($analisaAi['dibuat_pada']))) ?>. AI hanya menjelaskan angka pada laporan ini dan bukan perhitungan resmi; periksa sebelum dikutip.</div>
     </div>
