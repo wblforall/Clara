@@ -809,6 +809,14 @@ $skpUkuranTtd = $skpDocType === 'sks'
             if (array_key_exists('sewa_per_bulan', (array) $d)) {
                 $perBulanSkp = (float) $d['sewa_per_bulan'];
             }
+            /* Kontrak berharga BORONGAN (lump sum) tidak punya harga per bulan.
+               Angka sebulan yang diturunkan dari nilai borongan dibagi lama sewa
+               bukan harga yang pernah disepakati siapa pun — pameran 35 hari
+               seharga Rp 200 juta tercetak "Biaya Sewa / Bulan Rp 177.142.857",
+               dan client menanyakan angka yang tidak ada di kesepakatan. Berlaku
+               juga untuk surat yang sudah terbit: nilainya memang tidak pernah
+               benar, jadi tidak dibekukan apa adanya. */
+            if ($ptSkp === 'fixed') $perBulanSkp = 0.0;
             /* Tarifnya boleh dikosongkan di formulir — sales yang menyepakati
                harga borongan sering mengetik totalnya saja. Angka sebulan lalu
                diturunkan dari nilai sewanya sendiri, bukan dihilangkan. */
@@ -828,6 +836,9 @@ $skpUkuranTtd = $skpDocType === 'sks'
                     ? clara_prorata_hari($ptSkp, (string) ($d['start_date'] ?? ''),
                                          (string) ($d['end_date'] ?? ''))
                     : 0);
+            // Nilai borongan tidak diprorata — keterangan "prorate 35 hari" pada
+            // lump sum menyiratkan perhitungan harian yang tidak pernah dipakai.
+            if ($ptSkp === 'fixed') $hariProSkp = 0;
 
             if ($perBulanSkp > 0) {
                 $barisA[] = [
@@ -880,12 +891,23 @@ $skpUkuranTtd = $skpDocType === 'sks'
         }
         ?>
         <?php /* Deposit yang sudah disetor di kontrak sebelumnya tetap dicantumkan
-                 sebagai catatan (hijau), tapi tidak ditagih ulang di Grand Total. */ ?>
-        <?php $depLunas = !empty($a['deposit_paid']); ?>
-        <tr><td class="lbl"<?= $depLunas ? ' style="color:#166534"' : '' ?>>B. Jaminan Area (Security Deposit)</td>
+                 sebagai catatan (hijau), tapi tidak ditagih ulang di Grand Total.
+                 Nol berarti tidak ada jaminan area yang disepakati sama sekali;
+                 "Jaminan Area Rp 0" hanya memancing pertanyaan dari client, jadi
+                 barisnya tidak dicetak. Huruf bagiannya dibagikan BERJALAN supaya
+                 tidak pernah meloncat saat salah satu bagian tidak ada. */ ?>
+        <?php
+        $depLunas  = !empty($a['deposit_paid']);
+        $adaDep    = (float) ($a['deposit'] ?? 0) > 0 || $depLunas;
+        $hurufRin  = 1; // A sudah dipakai "Biaya Sewa Area"
+        $bagianRin = function () use (&$hurufRin) { return chr(65 + $hurufRin++) . '. '; };
+        ?>
+        <?php if ($adaDep): ?>
+        <tr><td class="lbl"<?= $depLunas ? ' style="color:#166534"' : '' ?>><?= $bagianRin() ?>Jaminan Area (Security Deposit)</td>
             <td class="amt"<?= $depLunas ? ' style="color:#166534;font-weight:bold"' : '' ?>><?= $rp($a['deposit'] ?? 0) ?><?= $depLunas ? ' (Sudah Dibayarkan)' : '' ?></td></tr>
+        <?php endif; ?>
         <?php /* Service Charge ditagih per bulan — tercetak sebagai blok sendiri
-                 (poin C) mengikuti format surat yang dipakai selama ini. */ ?>
+                 mengikuti format surat yang dipakai selama ini. */ ?>
         <?php /* Jadwal harga bertahap: tiap tahap tercetak agar perubahan harga
                  di tahun berikutnya tercantum sejak dokumen pertama. */ ?>
         <?php $tahapDoc = $d['tahap_harga'] ?? []; ?>
@@ -898,7 +920,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
         <?php endif; ?>
         <?php $adaSc = (float) ($a['sc_bulanan'] ?? 0) > 0; ?>
         <?php if ($adaSc): $abjad = 0; ?>
-        <tr><td class="lbl">C. Service Charge</td><td class="amt"></td></tr>
+        <tr><td class="lbl"><?= $bagianRin() ?>Service Charge</td><td class="amt"></td></tr>
         <tr><td class="lbl">&nbsp;&nbsp;&nbsp;<?= $ab() ?>Biaya SC / bulan</td><td class="amt"><?= $rp($a['sc_bulanan']) ?></td></tr>
         <?php if ($kenaPpn): ?>
         <tr><td class="lbl">&nbsp;&nbsp;&nbsp;<?= $ab() ?>PPN 12% <span class="muted">(nilai × 11/12 × 12%)</span></td><td class="amt"><?= $rp($a['sc_ppn_bulan'] ?? 0) ?></td></tr>
@@ -906,7 +928,19 @@ $skpUkuranTtd = $skpDocType === 'sks'
         <?php endif; ?>
         <tr><td class="lbl">&nbsp;&nbsp;&nbsp;<?= $ab() ?>Total Biaya SC <?= (int) ($a['sc_bulan'] ?? 1) ?> bulan<?= $kenaPpn ? ' + PPN' : '' ?></td><td class="amt"><?= $rp($a['sc_total'] ?? 0) ?></td></tr>
         <?php endif; ?>
-        <tr class="grand"><td class="lbl"><?= $adaSc ? 'D. Total Biaya Sewa + SC' . ($kenaPpn ? ' Inc. PPN' : '') : 'C. Grand Total Biaya Area' ?><?= $depLunas ? ' <span class="muted">(di luar Security Deposit)</span>' : '' ?></td><td class="amt"><?= $rp($a['grand_total'] ?? 0) ?></td></tr>
+        <?php /* Grand Total hanya berguna bila memang MENJUMLAHKAN sesuatu. Pada
+                 sewa tanpa deposit dan tanpa service charge, angkanya sama persis
+                 dengan baris terakhir di atasnya, dan surat menyebut nominal yang
+                 sama dua kali dengan dua nama — client membacanya sebagai dua
+                 tagihan. Yang begitu tidak dicetak. */ ?>
+        <?php
+        $subAkhirRin = (float) ($kenaPpn ? ($a['after_ppn'] ?? 0) : ($a['total'] ?? 0));
+        $grandRin    = (float) ($a['grand_total'] ?? 0);
+        $tampilGrand = $adaSc || abs($grandRin - $subAkhirRin) > 0.5;
+        ?>
+        <?php if ($tampilGrand): ?>
+        <tr class="grand"><td class="lbl"><?= $bagianRin() ?><?= $adaSc ? 'Total Biaya Sewa + SC' . ($kenaPpn ? ' Inc. PPN' : '') : 'Grand Total Biaya Area' ?><?= $depLunas ? ' <span class="muted">(di luar Security Deposit)</span>' : '' ?></td><td class="amt"><?= $rp($grandRin) ?></td></tr>
+        <?php endif; ?>
     <?php endif; /* bentuk rincian */ ?>
     </table>
     <?php if ($kenaPpn): ?><div class="muted" style="font-size:9px;margin-top:3px">*PPN 12% sesuai PMK Nomor 131 Tahun 2024.</div><?php endif; ?>

@@ -1601,6 +1601,9 @@ function clara_pilihan_harga(): array
 function clara_sewa_sebulan(string $pricingType, float $tarif, float $luas, float $sewa,
                             string $mulai, string $akhir): float
 {
+    // Harga borongan tidak punya harga sebulan. Membaginya dengan lama sewa
+    // menghasilkan angka yang tidak pernah disepakati siapa pun.
+    if ($pricingType === 'fixed') return 0.0;
     $bulanan = in_array($pricingType, ['monthly', 'monthly_area'], true);
     if ($bulanan) {
         $perBulan = $pricingType === 'monthly_area' ? $tarif * $luas : $tarif;
@@ -1620,6 +1623,9 @@ function clara_sewa_sebulan(string $pricingType, float $tarif, float $luas, floa
  */
 function clara_prorata_hari(string $pricingType, string $mulai, string $akhir): int
 {
+    // Nilai borongan disepakati utuh untuk seluruh masa sewa — tidak ada
+    // prorata di dalamnya, jadi tidak ada dasar hari yang perlu disebut.
+    if ($pricingType === 'fixed') return 0;
     $faktor = clara_bulan_prorata($mulai, $akhir);
     // Sama dengan clara_sewa_sebulan(): sewa pendek tidak punya dasar prorata
     // bulanan, jadi keterangannya pun tidak dicetak.
