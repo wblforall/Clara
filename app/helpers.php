@@ -839,6 +839,28 @@ function current_sales_scope_sql(PDO $pdo, int $pid, string|array $picCol = 'pic
     return [' AND (' . implode(' OR ', $or) . ')', $params];
 }
 
+/**
+ * Sama dengan current_sales_scope_sql, tetapi dengan parameter BERNAMA untuk
+ * query yang sudah memakai :nama (PDO tidak boleh mencampur ? dan :nama).
+ * Dipakai Daftar Transaksi & Export Excel-nya: role 'sales' hanya melihat
+ * transaksi dengan PIC dirinya atau yang ia buat; role lain tanpa batas.
+ *
+ * @return array{0:string,1:array<string,string>} [' AND (...)' | '', params]
+ */
+function current_sales_scope_sql_named(PDO $pdo, int $pid, string $picCol = 't.pic_name', string $byCol = 't.created_by'): array
+{
+    $scope = current_sales_scope($pdo, $pid);
+    if (!$scope) return ['', []];
+    if ($scope['pic'] === '') {
+        // PIC tertaut kosong: jangan cocokkan pic_name = '' (temuan review #14).
+        return [" AND $byCol = :scope_by", [':scope_by' => $scope['uname']]];
+    }
+    return [
+        " AND ($picCol = :scope_pic OR $byCol = :scope_by)",
+        [':scope_pic' => $scope['pic'], ':scope_by' => $scope['uname']],
+    ];
+}
+
 function permission_matrix(?array $set = null): array
 {
     static $matrix = [];

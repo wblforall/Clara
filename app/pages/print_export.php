@@ -1098,11 +1098,15 @@ $combPotAch = $combProjection > 0 ? $combActual / $combProjection : 0;
         </div>
     </div>
 </div>
-<?php $analisaAi = AiNarasi::ambil($pdo, AiNarasi::JENIS_EXEC, $period); if ($analisaAi): ?>
+<?php $analisaAi = AiNarasi::ambil($pdo, AiNarasi::JENIS_EXEC, $period); if ($analisaAi):
+    // Penanda basi ikut tercetak: laporan cetak justru yang paling jauh beredar.
+    require_once APP_ROOT . '/app/pages/exec_dashboard.php';
+    $statusAi = _exec_status_narasi($pdo, $analisaAi, $period); ?>
 <!-- ANALISA AI (hanya bila sudah dibuat di halaman Exec Summary) -->
 <div class="section">
     <div class="section-title">Analisa AI</div>
     <div class="ai-box">
+        <?= _exec_penanda_basi($analisaAi, $statusAi, false) ?>
         <div><?= nl2br(h($analisaAi['teks'])) ?></div>
         <div class="ai-meta">Ditulis AI oleh engine <?= h(AiNarasi::namaTampil((string) $analisaAi['model'])) ?> (<?= h($analisaAi['model']) ?>, <?= h($analisaAi['penyedia'] ?? 'Anthropic') ?>) · <?= h(date('d/m/Y H:i', strtotime($analisaAi['dibuat_pada']))) ?>. AI hanya menjelaskan angka pada laporan ini dan bukan perhitungan resmi; periksa sebelum dikutip.</div>
     </div>
@@ -1696,6 +1700,9 @@ function export_transactions_xlsx(PDO $pdo): void
     $params = [':module' => $module, ':property_id' => current_property_id()];
     if ($search !== '')    { $where[] = '(c.company_name LIKE :search OR c.brand_name LIKE :search OR t.master_code LIKE :search)'; $params[':search'] = '%' . $search . '%'; }
     if ($filterPic !== '') { $where[] = 't.pic_name = :pic'; $params[':pic'] = $filterPic; }
+    // Role 'sales': hanya transaksi miliknya, sama dengan Daftar Transaksi.
+    [$scopeSql, $scopeP] = current_sales_scope_sql_named($pdo, current_property_id());
+    if ($scopeSql !== '') { $where[] = substr($scopeSql, 5); $params = array_merge($params, $scopeP); }
     if ($dateFrom !== '')  { $where[] = 't.start_date >= :date_from'; $params[':date_from'] = $dateFrom; }
     if ($dateTo !== '')    { $where[] = 't.end_date <= :date_to'; $params[':date_to'] = $dateTo; }
 

@@ -463,8 +463,9 @@ function mobile_exec_page(PDO $pdo): void
 
     $analisaAi = AiNarasi::ambil($pdo, AiNarasi::JENIS_EXEC, $period);
     $aiSiap    = AiNarasi::terkonfigurasi();
+    $statusAi  = $analisaAi ? _exec_status_narasi($pdo, $analisaAi, $period, $propData) : null;
 
-    layout('Executive Summary', function () use ($period, $periodDays, $combined, $propData, $segAct, $segProj, $newClients, $achPct, $recPct, $gap, $analisaAi, $aiSiap) {
+    layout('Executive Summary', function () use ($period, $periodDays, $combined, $propData, $segAct, $segProj, $newClients, $achPct, $recPct, $gap, $analisaAi, $aiSiap, $statusAi) {
         _m_home_styles();
         ?>
         <style>
@@ -488,7 +489,8 @@ function mobile_exec_page(PDO $pdo): void
         <div class="m-sec-title">Analisa AI</div>
         <div class="m-card" style="border-left:3px solid #7c3aed">
             <?php if ($analisaAi): ?>
-                <div style="font-size:13px;line-height:1.65;color:var(--ink)"><?= nl2br(h($analisaAi['teks'])) ?></div>
+                <?= _exec_penanda_basi($analisaAi, $statusAi, $aiSiap) ?>
+                <div style="font-size:13px;line-height:1.65;color:var(--ink)<?= $statusAi['basi'] ? ';opacity:.7' : '' ?>"><?= nl2br(h($analisaAi['teks'])) ?></div>
                 <div style="margin-top:9px;font-size:10.5px;line-height:1.45;color:var(--muted)">
                     Ditulis AI · <b><?= h(AiNarasi::namaTampil((string) $analisaAi['model'])) ?></b> (<?= h($analisaAi['penyedia'] ?? 'Anthropic') ?>) ·
                     <?= h(date('d/m/Y H:i', strtotime($analisaAi['dibuat_pada']))) ?>. Periksa sebelum dikutip.

@@ -32,6 +32,15 @@ function transactions_page(PDO $pdo): void
     $where  = ['t.module = :module', 't.deleted_at IS NULL', 't.property_id = :property_id'];
     $params = [':module' => $module, ':property_id' => current_property_id()];
 
+    // Role 'sales' hanya melihat transaksi miliknya (PIC = dirinya, atau yang
+    // ia buat) -- sama dengan Penawaran, SKP, dan laporan. Disaring di server:
+    // menyembunyikan baris di tampilan saja tidak menutup ?pic=/export/URL.
+    [$scopeSql, $scopeP] = current_sales_scope_sql_named($pdo, current_property_id());
+    if ($scopeSql !== '') {
+        $where[] = substr($scopeSql, 5);            // buang prefiks ' AND '
+        $params  = array_merge($params, $scopeP);
+    }
+
     // Daftar ini DIMAKSUDKAN sejajar dengan perhitungan income, dan sebagian
     // besar memang begitu — tetapi belum sepenuhnya, jadi jangan dibaca sebagai
     // jaminan. Laporan (app/pages/laporan.php) hanya membuang baris yang
@@ -143,18 +152,26 @@ function transactions_page(PDO $pdo): void
     $picsStmt = $pdo->prepare("SELECT name FROM master_pic WHERE status='active' AND property_id = ? ORDER BY name");
     $picsStmt->execute([current_property_id()]);
     $pics = $picsStmt->fetchAll();
+    // Sales hanya punya datanya sendiri: pilihan PIC lain cuma menghasilkan
+    // daftar kosong, jadi tidak ditawarkan.
+    if (($scopeSaya = current_sales_scope($pdo, current_property_id())) !== null) {
+        $pics = array_values(array_filter($pics, fn($p) => $p['name'] === $scopeSaya['pic']));
+    }
     $moduleLabel = ['cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'];
     $isFiltered  = $search !== '' || $filterPic !== '' || $dateFrom !== '' || $dateTo !== '';
 
     // Berapa transaksi modul ini yang nilainya tidak masuk laporan mana pun.
     $belumN = ['n' => 0, 'nilai' => 0.0];
     try {
+        // Ikut dibatasi per-sales: angka ringkasan tidak boleh membocorkan
+        // jumlah/nilai transaksi milik sales lain.
+        [$bSql, $bP] = current_sales_scope_sql($pdo, current_property_id(), 't.pic_name', 't.created_by');
         $bq = $pdo->prepare("SELECT COUNT(*) n, COALESCE(SUM(final_amount),0) nilai
                                FROM transactions t
                               WHERE t.module = ? AND t.property_id = ? AND t.deleted_at IS NULL
                                 AND t.status <> 'cancelled'
-                                AND NOT EXISTS (SELECT 1 FROM transaction_allocations a WHERE a.transaction_id = t.id)");
-        $bq->execute([$module, current_property_id()]);
+                                AND NOT EXISTS (SELECT 1 FROM transaction_allocations a WHERE a.transaction_id = t.id)" . $bSql);
+        $bq->execute(array_merge([$module, current_property_id()], $bP));
         $belumN = $bq->fetch(PDO::FETCH_ASSOC) ?: $belumN;
     } catch (Throwable $e) { /* ringkasan saja */ }
 
