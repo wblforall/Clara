@@ -619,7 +619,7 @@ function my_paraf_reset(PDO $pdo): void
     require_permission('approve_skp');
     // Reset dipanggil lewat tautan, jadi tokennya ikut di query — tetap
     // diperiksa supaya tidak bisa dipicu dari situs lain.
-    if (!hash_equals((string) ($_SESSION['csrf'] ?? ''), (string) getv('_csrf'))) {
+    if (!csrf_cocok((string) getv('_csrf'))) {
         flash('Sesi form sudah kedaluwarsa. Coba lagi.');
         redirect_to('my_paraf');
     }

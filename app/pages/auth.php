@@ -11,7 +11,7 @@ function login_page(PDO $pdo): void
         exit;
     };
     if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-        if ($isAjax && !hash_equals((string) ($_SESSION['csrf'] ?? ''), (string) ($_POST['_csrf'] ?? ''))) {
+        if ($isAjax && !csrf_cocok((string) ($_POST['_csrf'] ?? ''))) {
             // sama dengan verify_csrf(), tetapi membalas JSON agar flash tidak terkonsumsi respons fetch
             unset($_SESSION['csrf']);
             flash('Sesi form sudah kedaluwarsa. Silakan coba lagi.');

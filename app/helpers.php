@@ -1223,10 +1223,22 @@ function deletion_pending_count(PDO $pdo, int $pid): int
     }
 }
 
+/**
+ * Token kiriman cocok dengan token sesi. Token KOSONG di salah satu sisi
+ * selalu ditolak: setelah token sesi dihapus (mis. sesudah satu kegagalan),
+ * hash_equals('', '') bernilai true sehingga permintaan tanpa token lolos.
+ */
+function csrf_cocok(string $kiriman): bool
+{
+    $sesi = (string) ($_SESSION['csrf'] ?? '');
+    if ($sesi === '' || $kiriman === '') return false;
+    // hash_equals: perbandingan waktu-konstan (anti timing attack).
+    return hash_equals($sesi, $kiriman);
+}
+
 function verify_csrf(): void
 {
-    // hash_equals: perbandingan waktu-konstan (anti timing attack).
-    if (!hash_equals((string) ($_SESSION['csrf'] ?? ''), (string) ($_POST['_csrf'] ?? ''))) {
+    if (!csrf_cocok((string) ($_POST['_csrf'] ?? ''))) {
         unset($_SESSION['csrf']);
         flash('Sesi form sudah kedaluwarsa. Silakan coba lagi.');
         redirect_to('login');

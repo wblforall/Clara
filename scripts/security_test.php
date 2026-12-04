@@ -58,6 +58,14 @@ check("redirect HTTPS di .htaccess", (bool) preg_match('/RewriteCond\s+%\{HTTPS\
 echo "[6] RENDAH: CSRF pakai hash_equals\n";
 $hp = (string) @file_get_contents("$ROOT/app/helpers.php");
 check("verify_csrf pakai hash_equals", strpos($hp, 'hash_equals') !== false);
+// Token sesi terhapus + kiriman kosong dulu lolos karena hash_equals('', '') === true.
+$csrf = trim((string) shell_exec(escapeshellarg(PHP_BINARY) . ' -r ' . escapeshellarg(
+    'define("CLARA_ROOT", ' . var_export($ROOT, true) . '); require CLARA_ROOT . "/app/helpers.php";'
+    . ' $_SESSION = []; $a = csrf_cocok("") || csrf_cocok("x");'
+    . ' $_SESSION["csrf"] = "abc"; $b = csrf_cocok("") || csrf_cocok("abd"); $c = csrf_cocok("abc");'
+    . ' echo (!$a && !$b && $c) ? "ok" : "bocor";'
+) . ' 2>&1'));
+check("CSRF: token kosong/sesi kosong ditolak, token benar diterima", $csrf === 'ok', $csrf);
 
 echo "\n=== HASIL: $pass lulus, $fail gagal ===\n";
 if ($fail) { echo "MASIH MERAH: " . implode(', ', $fails) . "\n"; exit(1); }
