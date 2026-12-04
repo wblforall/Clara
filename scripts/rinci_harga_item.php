@@ -46,10 +46,16 @@ $item     = trim((string) ($arg['item'] ?? ''));
 $nilai    = isset($arg['nilai']) ? (float) preg_replace('/[^0-9]/', '', (string) $arg['nilai']) : -1.0;
 $satuan   = array_key_exists('satuan', $arg) ? trim((string) $arg['satuan']) : null;
 
-if ($docId <= 0 || $item === '' || $nilai < 0) {
+if ($docId <= 0) {
     fwrite(STDERR, "Pakai: --doc=578 --item=\"T Banner\" --nilai=135000 [--satuan=\"/Titik/Hari\"] [--bagian=media_promo]\n");
+    fwrite(STDERR, "Tanpa --item, isi dokumennya ditampilkan lebih dulu.\n");
     exit(2);
 }
+/* --item atau --nilai yang belum disebut bukan kesalahan: dokumennya ditampilkan
+   apa adanya dulu. Nama item di layar tidak selalu sama persis dengan yang
+   tersimpan ("T Banner" vs "T-Banner"), dan menebaknya dari surat PDF
+   membuang waktu yang tidak perlu. */
+$lihatSaja = ($item === '' || $nilai < 0);
 if (!in_array($bagian, ['media_promo', 'utilities', 'parkir'], true)) {
     fwrite(STDERR, "Bagian harus media_promo, utilities, atau parkir.\n");
     exit(2);
@@ -67,14 +73,21 @@ if (!$dok) { fwrite(STDERR, "Dokumen $docId tidak ditemukan.\n"); exit(1); }
 $rp    = fn($v) => 'Rp. ' . number_format((float) $v, 0, ',', '.');
 $nomor = ($dok['skp_no'] ?? '') ?: '(belum bernomor)';
 echo "Dokumen $docId — $nomor — status {$dok['status']}\n";
-echo "  Bagian $bagian, item \"$item\" -> " . $rp($nilai)
-   . ($satuan !== null ? " $satuan" : ' (satuan tidak diubah)') . "\n\n";
+echo $lihatSaja
+    ? "  (hanya melihat isi dokumen)\n\n"
+    : "  Bagian $bagian, item \"$item\" -> " . $rp($nilai)
+      . ($satuan !== null ? " $satuan" : ' (satuan tidak diubah)') . "\n\n";
 
 /** Mengubah daftar baris; mengembalikan [daftar baru, jumlah baris tersentuh]. */
-$ubah = function (array $baris) use ($item, $nilai, $satuan, $rp): array {
+/* "T Banner", "T-Banner", "t banner" — satu barang yang sama. Dicocokkan
+   setelah spasi, tanda hubung, dan titik dibuang, supaya ejaan di layar tidak
+   perlu ditebak huruf per huruf. */
+$kunci = fn(string $v): string => strtolower(preg_replace('/[^a-z0-9]+/i', '', $v));
+
+$ubah = function (array $baris) use ($item, $nilai, $satuan, $rp, $kunci): array {
     $n = 0;
     foreach ($baris as $i => $b) {
-        if (strcasecmp(trim((string) ($b['nama'] ?? '')), $item) !== 0) continue;
+        if ($kunci(trim((string) ($b['nama'] ?? ''))) !== $kunci($item)) continue;
         $lama = $b['biaya'] ?? '';
         $satLama = trim((string) ($b['satuan'] ?? ''));
         $baris[$i]['biaya'] = $nilai;
@@ -88,9 +101,44 @@ $ubah = function (array $baris) use ($item, $nilai, $satuan, $rp): array {
     return [$baris, $n];
 };
 
+/* Daftar isi bagian itu, dikelompokkan per nama item — ini yang dibaca orang
+   untuk tahu nama persisnya dan berapa titik yang terisi. */
+$daftar = function (array $baris) use ($rp): void {
+    $blok = [];
+    foreach ($baris as $b) {
+        $nama = trim((string) ($b['nama'] ?? ''));
+        if ($nama === '') continue;
+        $blok[$nama][] = $b;
+    }
+    if (!$blok) { echo "    (bagian ini kosong)\n"; return; }
+    foreach ($blok as $nama => $rows) {
+        $isi = [];
+        foreach ($rows as $b) {
+            $isi[] = (is_numeric($b['biaya'] ?? '') && (float) $b['biaya'] > 0)
+                ? $rp($b['biaya']) . ' ' . trim((string) ($b['satuan'] ?? '')) : '—';
+        }
+        printf("    %-20s %d titik : %s\n", mb_substr($nama, 0, 20), count($rows), implode('  |  ', $isi));
+    }
+};
+
 $sentuh = 0;
 
-$detail = json_decode((string) ($dok['detail_json'] ?? ''), true);
+$detail   = json_decode((string) ($dok['detail_json'] ?? ''), true);
+$snapAwal = json_decode((string) ($dok['snapshot_json'] ?? ''), true);
+if ($lihatSaja) {
+    foreach (['utilities', 'media_promo', 'parkir'] as $bg) {
+        $isiDoc  = is_array($detail) && is_array($detail[$bg] ?? null) ? $detail[$bg] : null;
+        $isiSnap = is_array($snapAwal['detail'][$bg] ?? null) ? $snapAwal['detail'][$bg] : null;
+        $isi = $isiSnap ?? $isiDoc;
+        if ($isi === null) continue;
+        echo "  $bg:\n";
+        $daftar($isi);
+    }
+    echo "\nSebutkan --item dan --nilai untuk mengubahnya, mis.\n"
+       . "  php scripts/rinci_harga_item.php --doc=$docId --item=\"T Banner\" --nilai=135000 --satuan=\"/Titik/Hari\"\n";
+    exit(0);
+}
+
 if (is_array($detail) && isset($detail[$bagian]) && is_array($detail[$bagian])) {
     echo "  isi dokumen:\n";
     [$detail[$bagian], $n] = $ubah($detail[$bagian]);
@@ -100,7 +148,7 @@ if (is_array($detail) && isset($detail[$bagian]) && is_array($detail[$bagian])) 
 
 /* Surat yang sudah disetujui dicetak dari salinan bekunya — harus ikut diubah,
    kalau tidak kolomnya berubah tapi suratnya tetap sama. */
-$snap = json_decode((string) ($dok['snapshot_json'] ?? ''), true);
+$snap = $snapAwal;
 $adaSnap = is_array($snap) && isset($snap['detail'][$bagian]) && is_array($snap['detail'][$bagian]);
 if ($adaSnap) {
     echo "  salinan beku surat:\n";
@@ -110,7 +158,8 @@ if ($adaSnap) {
 }
 
 if ($sentuh === 0) {
-    echo "\nTidak ada yang cocok — periksa ejaan --item.\n";
+    echo "\nTidak ada baris bernama \"$item\" di bagian $bagian.\n"
+       . "Jalankan tanpa --item untuk melihat nama yang benar-benar tersimpan.\n";
     exit(1);
 }
 
