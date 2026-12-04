@@ -307,7 +307,7 @@ function pembayaran_lengkapi_komponen(PDO $pdo, array $rows): array
     $tanda = fn(array $a) => implode(',', array_fill(0, count($a), '?'));
 
     $sql = "SELECT id, transaction_id, electricity_flag, electricity_amount, electricity_monthly,
-                   electricity_units, deposit_amount, deposit_paid, ppn_flag
+                   electricity_units, deposit_amount, deposit_paid, ppn_flag, ppn_bulat_bawah
               FROM skp_documents
              WHERE deleted_at IS NULL AND (transaction_id IN (" . $tanda($idTrx) . ")";
     $arg = $idTrx;
@@ -329,8 +329,12 @@ function pembayaran_lengkapi_komponen(PDO $pdo, array $rows): array
         $deposit = ($d && empty($d['deposit_paid'])) ? (float) $d['deposit_amount'] : 0.0;
         $sewa    = (float) $r['tagihan'];
         $kenaPpn = !$d || !empty($d['ppn_flag']);
-        // PPN sesuai PMK 131/2024: nilai x 11/12 x 12%.
-        $ppn     = $kenaPpn ? round(($sewa + $listrik) * 11 / 12 * 0.12) : 0.0;
+        // PPN sesuai PMK 131/2024: nilai x 11/12 x 12%. Pembulatannya mengikuti
+        // dokumennya (migrasi 117) supaya perkiraan tagihan di layar ini tidak
+        // berbeda satu rupiah dari angka yang tercetak di suratnya.
+        $keBawah = $d && !empty($d['ppn_bulat_bawah']);
+        $kasar   = ($sewa + $listrik) * 11 / 12 * 0.12;
+        $ppn     = $kenaPpn ? ($keBawah ? floor($kasar) : round($kasar)) : 0.0;
         $rows[$i] += [
             'k_sewa' => $sewa, 'k_ppn' => $ppn, 'k_listrik' => $listrik, 'k_deposit' => $deposit,
             'k_perkiraan' => $sewa + $ppn + $listrik + $deposit,

@@ -147,20 +147,25 @@ function _skp_tarif_publish_post(): float
     return ($publish > 0 && $diskon > 0 && $diskon < $publish) ? $publish : 0.0;
 }
 
-function _skp_amounts(float $total, float $ratePerM, float $deposit, float $listrik = 0.0, bool $depositLunas = false, bool $kenaPpn = true, float $scPerBulan = 0.0, int $scBulan = 1, float $tarifPublish = 0.0, bool $diskonAktif = false, float $pengaliStruktur = 0.0): array
+function _skp_amounts(float $total, float $ratePerM, float $deposit, float $listrik = 0.0, bool $depositLunas = false, bool $kenaPpn = true, float $scPerBulan = 0.0, int $scBulan = 1, float $tarifPublish = 0.0, bool $diskonAktif = false, float $pengaliStruktur = 0.0, bool $ppnKeBawah = false): array
 {
     // PPN dihitung per komponen (sewa & listrik) supaya bisa dirinci; jumlahnya
     // dipakai sebagai PPN total agar penjumlahan di dokumen selalu pas.
     $sewa       = $total - $listrik;
+    /* Pembulatan PPN mengikuti dokumennya (migrasi 117). Bawaannya ke angka
+       terdekat seperti selama ini; dokumen yang dicentang "PPN dibulatkan ke
+       bawah" memakai floor karena penyewanya menghitung begitu, dan selisih
+       satu rupiah di nota tetap harus dijelaskan ke finance. */
+    $bulatPpn   = $ppnKeBawah ? fn(float $v): float => floor($v) : fn(float $v): float => round($v);
     // Penyewa berharga bersih: PPN tidak dikenakan & barisnya tidak dicetak.
-    $ppnSewa    = $kenaPpn ? round($sewa * 11 / 12 * 0.12) : 0.0;
-    $ppnListrik = $kenaPpn ? round($listrik * 11 / 12 * 0.12) : 0.0;
+    $ppnSewa    = $kenaPpn ? $bulatPpn($sewa * 11 / 12 * 0.12) : 0.0;
+    $ppnListrik = $kenaPpn ? $bulatPpn($listrik * 11 / 12 * 0.12) : 0.0;
     $ppn        = $ppnSewa + $ppnListrik;
     $afterPpn   = $total + $ppn;
     // Service Charge ditagih per bulan: PPN-nya dihitung per bulan lalu
     // dikalikan jumlah bulan, supaya angka di kertas persis bisa dijumlah ulang.
     $scBulan    = max(1, $scBulan);
-    $scPpnBulan = $kenaPpn ? round($scPerBulan * 11 / 12 * 0.12) : 0.0;
+    $scPpnBulan = $kenaPpn ? $bulatPpn($scPerBulan * 11 / 12 * 0.12) : 0.0;
     $scPerBulanPpn = $scPerBulan + $scPpnBulan;
     $scTotal    = $scPerBulan > 0 ? $scPerBulanPpn * $scBulan : 0.0;
     /*
@@ -1006,7 +1011,7 @@ function skp_form(PDO $pdo): void
     $defPublish = (float) ($skp['tarif_publish'] ?? $src['tarif_publish'] ?? 0);
     $amt      = _skp_amounts($total + $listrikAll, (float) $src['unit_rate'], $defDeposit, $listrikAll, $defDepPaid, $defPpn,
         $defSc ? $defScRp : 0.0, $scBulan, $defDiskon ? $defPublish : 0.0, $defDiskon,
-        clara_pengali_harga($src));
+        clara_pengali_harga($src), !empty($skp['ppn_bulat_bawah']));
     $area     = (float) ($src['area_sqm'] ?: $src['unit_area']);
     // Isi khusus modul: tabel harga Gudang / daftar centang Form Utilities Media.
     // Teksnya (intro, peraturan, catatan kaki, daftar item) datang dari Template
@@ -1083,6 +1088,7 @@ function skp_form(PDO $pdo): void
             // Bentuk Rincian Pembayaran Sewa + bahan hitungnya. Lihat migrasi 114.
             'rincian_gaya'   => (string) ($skp['rincian_gaya'] ?? ''),
             'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
+            'ppn_bulat_bawah' => (int) ($skp['ppn_bulat_bawah'] ?? 0),
             'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
             'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
             'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),
@@ -1742,6 +1748,30 @@ function skp_form(PDO $pdo): void
                         <input type="checkbox" name="ppn_flag" id="skp_ppn" value="1" style="width:16px;height:16px;flex:none;margin:0" <?= $defPpn ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
                         <span><strong>Kenakan PPN 12%</strong> <span class="muted">&mdash; lepas centang bila harganya bersih; baris PPN tidak dicetak di dokumen</span></span>
                     </label>
+                    <?php /* Pembulatan PPN (migrasi 117). Sebagian penyewa menghitung
+                             PPN-nya dengan dibuang di belakang koma, sehingga nota
+                             mereka berbeda satu rupiah dari surat. Dipilih per
+                             dokumen; bawaannya pembulatan ke angka terdekat. */ ?>
+                    <label style="display:flex;align-items:center;gap:8px;margin-top:9px;cursor:pointer;font-weight:400">
+                        <input type="checkbox" name="ppn_bulat_bawah" id="skp_ppn_bawah" value="1" style="width:16px;height:16px;flex:none;margin:0" <?= !empty($skp['ppn_bulat_bawah']) ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
+                        <span><strong>PPN dibulatkan ke bawah</strong> <span class="muted">&mdash; angka di belakang koma dibuang, bukan dibulatkan ke angka terdekat (mis. 734.515,65 &rarr; 734.515)</span></span>
+                    </label>
+                    <script>
+                    /* Dipakai semua hitungan di layar formulir ini. Dibuat di sini,
+                       tepat di sebelah centangnya, supaya tidak ada tempat yang
+                       membulatkan dengan cara berbeda. */
+                    window.claraBulatPpn = function (v) {
+                        var c = document.getElementById('skp_ppn_bawah');
+                        return (c && c.checked) ? Math.floor(v) : Math.round(v);
+                    };
+                    (function () {
+                        var c = document.getElementById('skp_ppn_bawah');
+                        if (c) c.addEventListener('change', function () {
+                            var p = document.getElementById('skp_ppn');
+                            if (p) p.dispatchEvent(new Event('change', { bubbles: true }));
+                        });
+                    })();
+                    </script>
                     <?php /* Service Charge: ditagih per bulan, tercetak sebagai blok
                              tersendiri di dokumen. Bawaannya tidak dikenakan. */ ?>
                     <label style="display:flex;align-items:center;gap:8px;margin-top:9px;cursor:pointer;font-weight:400">
@@ -2365,7 +2395,7 @@ function skp_form(PDO $pdo): void
                 var dipakai = isiManual > 0 ? isiManual : n * t;
                 totVal.value = isiManual > 0 ? isiManual : 0;
                 unit.disabled = isiManual > 0;
-                var ppn = Math.round(dipakai * 11 / 12 * 0.12);
+                var ppn = window.claraBulatPpn(dipakai * 11 / 12 * 0.12);
                 if (unitInfo) unitInfo.textContent = isiManual > 0 ? 'Diabaikan — Total diisi sendiri.'
                     : (pilih > 0 ? 'Dipilih sendiri. Otomatisnya ' + satuanOtomatis() + ' ×.' : HARI + ' hari → ' + n + ' ×');
                 if (info) {
@@ -2462,7 +2492,10 @@ function skp_form(PDO $pdo): void
                 var total = sewa + lAll;
                 var elPpnOn = document.getElementById('skp_ppn');
                 var kenaPpn = !elPpnOn || elPpnOn.checked;
-                var ppn = kenaPpn ? (Math.round(sewa * 11 / 12 * 0.12) + Math.round(lAll * 11 / 12 * 0.12)) : 0;
+                // Pembulatan PPN ikut centang "PPN dibulatkan ke bawah" supaya
+                // angka di layar sama dengan yang nanti tercetak di surat.
+                var ppnBulat = window.claraBulatPpn;
+                var ppn = kenaPpn ? (ppnBulat(sewa * 11 / 12 * 0.12) + ppnBulat(lAll * 11 / 12 * 0.12)) : 0;
                 var dep = parseInt((document.querySelector('.skp-dep-val') || {}).value || 0, 10) || 0;
                 var scOn = document.getElementById('skp_sc'), scTx = document.getElementById('skp_sc_rp'),
                     scVal = document.getElementById('skp_sc_val'), scBox = document.getElementById('skp_sc_box'),
@@ -2472,7 +2505,7 @@ function skp_form(PDO $pdo): void
                     if (scBox) scBox.style.display = scOn.checked ? '' : 'none';
                     scPakai = scOn.checked ? (parseInt((scTx.value || '').replace(/\D/g, ''), 10) || 0) : 0;
                     if (scVal) scVal.value = scPakai;
-                    scPpn = kenaPpn ? Math.round(scPakai * 11 / 12 * 0.12) : 0;
+                    scPpn = kenaPpn ? ppnBulat(scPakai * 11 / 12 * 0.12) : 0;
                     scTotal = (scPakai + scPpn) * SC_BULAN;
                     if (scInfo) scInfo.innerHTML = scPakai <= 0 ? ''
                         : (kenaPpn ? ('PPN ' + rupiah(scPpn) + ' · ' + rupiah(scPakai + scPpn) + ' per bulan · ')
@@ -3300,6 +3333,8 @@ function _skp_fields_dari_post(string $docType): array
         // per bulan yang diturunkan sendiri dari sewa borongan, Jaminan Area
         // Rp 0, dan Grand Total yang mengulang baris di atasnya.
         'rincian_ringkas' => post('rincian_ringkas') ? 1 : 0,
+        // PPN dibulatkan ke bawah, bukan ke angka terdekat (migrasi 117).
+        'ppn_bulat_bawah' => post('ppn_bulat_bawah') ? 1 : 0,
         // Harga bersih tanpa PPN untuk penyewa yang pajaknya di luar sistem.
         'ppn_flag'      => post('ppn_flag') ? 1 : 0,
         // Service Charge bulanan (kosong = tidak dikenakan).
@@ -3894,7 +3929,8 @@ function skp_approve(PDO $pdo): void
         // dibekukan ke snapshot dan jadi isi dokumen selamanya.
         !empty($skp['diskon_aktif']) ? (float) $skp['tarif_publish'] : 0.0,
         !empty($skp['diskon_aktif']),
-        clara_pengali_harga($src));
+        clara_pengali_harga($src),
+        !empty($skp['ppn_bulat_bawah']));
     // Paket: lokasi & komponen utk ditampilkan di dokumen SKP.
     $bundleLoc = $bundleTampil ? ('Paket — ' . count($bundleRows) . ' lokasi') : '';
     // Lantai & luas tiap komponen ikut dibekukan: tanpanya pemeriksa cuma
@@ -3939,6 +3975,7 @@ function skp_approve(PDO $pdo): void
         // Ikut DIBEKUKAN: surat yang sudah diserahkan ke client tidak boleh
         // berubah bentuk hanya karena centangnya diubah belakangan.
         'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
+        'ppn_bulat_bawah' => (int) ($skp['ppn_bulat_bawah'] ?? 0),
         'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
         'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
         'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),

@@ -513,7 +513,11 @@ $skpUkuranTtd = $skpDocType === 'sks'
         $sewaTotal = (float) ($a['sewa'] ?? 0);
         $sewaBulan = (float) ($d['sewa_per_bulan'] ?? 0);
         if ($sewaBulan <= 0) $sewaBulan = round($sewaTotal / $bulanSewa);
-        $ppnSewaBulan = $kenaPpn ? round($sewaBulan * 11 / 12 * 0.12) : 0.0;
+        /* Pembulatan PPN ikut dokumennya (migrasi 117) — di sini pun, supaya
+           angka per bulan pada bentuk bulanan tidak berbeda dari totalnya. */
+        $ppnKeBawahDoc = !empty($d['ppn_bulat_bawah']);
+        $bulatPpnDoc   = $ppnKeBawahDoc ? fn(float $v): float => floor($v) : fn(float $v): float => round($v);
+        $ppnSewaBulan = $kenaPpn ? $bulatPpnDoc($sewaBulan * 11 / 12 * 0.12) : 0.0;
         $sewaBulanPpn = $sewaBulan + $ppnSewaBulan;
         $sewaTotalPpn = $sewaTotal + (float) ($a['ppn_sewa'] ?? 0);
 
@@ -527,7 +531,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
 
         $listrikTotal = (float) ($a['listrik'] ?? 0);
         $listrikBulan = $listrikTotal > 0 ? round($listrikTotal / $satuanListrik) : 0.0;
-        $ppnListrikBulan = $kenaPpn ? round($listrikBulan * 11 / 12 * 0.12) : 0.0;
+        $ppnListrikBulan = $kenaPpn ? $bulatPpnDoc($listrikBulan * 11 / 12 * 0.12) : 0.0;
         $listrikBulanPpn = $listrikBulan + $ppnListrikBulan;
         $listrikTotalPpn = $listrikTotal + (float) ($a['ppn_listrik'] ?? 0);
 
