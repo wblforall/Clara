@@ -803,12 +803,18 @@ function current_sales_scope(PDO $pdo, int $pid): ?array
     if (current_role() !== 'sales') return null;
     $uid   = (int) ($_SESSION['user']['id'] ?? 0);
     $uname = (string) ($_SESSION['user']['name'] ?? '');
+    // Diingat per permintaan: halaman daftar (Occupancy, Profil Client)
+    // memeriksa cakupan per baris lewat trx_dalam_cakupan_sales().
+    static $ingat = [];
+    $kunci = $uid . '|' . $pid;
+    if (isset($ingat[$kunci])) return ['pic' => $ingat[$kunci], 'uname' => $uname];
     $pic = '';
     if ($uid) {
         $st = $pdo->prepare("SELECT name FROM master_pic WHERE user_id = ? AND status = 'active' AND property_id = ? LIMIT 1");
         $st->execute([$uid, $pid]);
         $pic = (string) ($st->fetchColumn() ?: '');
     }
+    $ingat[$kunci] = $pic;
     return ['pic' => $pic, 'uname' => $uname];
 }
 

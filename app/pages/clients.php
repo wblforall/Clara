@@ -1157,7 +1157,7 @@ function client_profile_page(PDO $pdo): void
     // recurring kanonik (recurring_match_sql) agar konsisten dengan dashboard/
     // laporan — termasuk anchor_cycle berulang (unit+klien sama, bulan bersebelahan).
     $ts = $pdo->prepare(
-        'SELECT t.id, t.module, t.master_code, t.start_date, t.end_date, t.final_amount, t.pic_name,
+        'SELECT t.id, t.module, t.master_code, t.start_date, t.end_date, t.final_amount, t.pic_name, t.created_by,
                 t.billing_method, t.recurring_flag, t.pricing_type, t.status, t.invoice_no,
                 ' . recurring_match_sql('t') . ' AS is_recurring
          FROM transactions t
@@ -1166,6 +1166,12 @@ function client_profile_page(PDO $pdo): void
     );
     $ts->execute([$id, $pid]);
     $trx = $ts->fetchAll();
+    // Sales hanya boleh membuka rincian transaksi miliknya (PIC dirinya atau
+    // yang ia buat) -- riwayatnya tetap tampil, tombol Detail tidak.
+    foreach ($trx as &$t) {
+        $t['boleh_buka'] = trx_dalam_cakupan_sales($pdo, $t + ['property_id' => $pid]);
+    }
+    unset($t);
 
     // Apakah ada transaksi di properti lain yang boleh diakses?
     $otherProps = [];
@@ -1411,7 +1417,7 @@ function client_profile_page(PDO $pdo): void
                             <td style="white-space:nowrap"><?= money($t['final_amount']) ?></td>
                             <td><?= h($t['pic_name'] ?? '—') ?></td>
                             <td><?php if ($soon): ?><span class="badge" style="background:#fef3c7;color:#92400e">Berakhir &lt;30hr</span><?php elseif ($active): ?><span class="badge" style="background:#dcfce7;color:#166534">Aktif</span><?php else: ?><span class="badge" style="background:#f1f5f9;color:#64748b">Selesai</span><?php endif; ?></td>
-                            <td style="white-space:nowrap"><a class="btn light" href="?r=allocation_detail&id=<?= (int)$t['id'] ?>">Detail</a></td>
+                            <td style="white-space:nowrap"><?php if ($t['boleh_buka']): ?><a class="btn light" href="?r=allocation_detail&id=<?= (int)$t['id'] ?>">Detail</a><?php endif; ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

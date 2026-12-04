@@ -36,7 +36,7 @@ function daily_occupancy_page(PDO $pdo): void
         "SELECT m.code, m.floor, m.location_name, m.area_sqm,
                 t.id trx_id, t.start_date, t.end_date,
                 COALESCE(c.company_name, '-') company_name,
-                COALESCE(t.pic_name, '-') pic_name,
+                COALESCE(t.pic_name, '-') pic_name, t.pic_name pic_asli, t.created_by,
                 t.final_amount
          FROM transactions t
          JOIN master_cl_units m ON m.code=t.master_code AND m.property_id=t.property_id
@@ -74,7 +74,7 @@ function daily_occupancy_page(PDO $pdo): void
         "SELECT m.code, m.media_type, m.location, m.size,
                 t.id trx_id, t.start_date, t.end_date,
                 COALESCE(c.company_name, '-') company_name,
-                COALESCE(t.pic_name, '-') pic_name,
+                COALESCE(t.pic_name, '-') pic_name, t.pic_name pic_asli, t.created_by,
                 t.final_amount
          FROM transactions t
          JOIN master_media m ON m.code=t.master_code AND m.property_id=t.property_id
@@ -91,6 +91,16 @@ function daily_occupancy_page(PDO $pdo): void
     $clOccupied  = array_sum(array_column($clFloors,   'occupied'));
     $medTotal    = array_sum(array_column($mediaTypes, 'total'));
     $medOccupied = array_sum(array_column($mediaTypes, 'occupied'));
+
+    // Sales hanya boleh membuka rincian transaksi miliknya (PIC dirinya atau
+    // yang ia buat) -- baris milik sales lain tetap tampil, tanpa tautan.
+    foreach ([&$clDetail, &$mediaDetail] as &$daftar) {
+        foreach ($daftar as &$r) {
+            $r['boleh_buka'] = trx_dalam_cakupan_sales($pdo, ['property_id' => $pid, 'pic_name' => $r['pic_asli'], 'created_by' => $r['created_by']]);
+        }
+        unset($r);
+    }
+    unset($daftar);
 
     $clByFloor = [];
     foreach ($clDetail as $r)  { $clByFloor[$r['floor']][]      = $r; }
@@ -202,7 +212,7 @@ function daily_occupancy_page(PDO $pdo): void
                         <tbody>
                         <?php foreach ($clByFloor[$floor] as $u): ?>
                             <tr>
-                                <td><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= h($u['code']) ?></a></td>
+                                <td><?php if ($u['boleh_buka']): ?><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= h($u['code']) ?></a><?php else: ?><?= h($u['code']) ?><?php endif; ?></td>
                                 <td style="color:var(--muted)"><?= h($u['location_name']) ?></td>
                                 <td style="white-space:nowrap"><?= angka($u['area_sqm']) ?> m²</td>
                                 <td><?= h($u['company_name']) ?></td>
@@ -286,7 +296,7 @@ function daily_occupancy_page(PDO $pdo): void
                         <tbody>
                         <?php foreach ($medByType[$type] as $u): ?>
                             <tr>
-                                <td><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= h($u['code']) ?></a></td>
+                                <td><?php if ($u['boleh_buka']): ?><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= h($u['code']) ?></a><?php else: ?><?= h($u['code']) ?><?php endif; ?></td>
                                 <td style="color:var(--muted)"><?= h($u['location']) ?></td>
                                 <td style="white-space:nowrap"><?= h($u['size'] ?? '-') ?></td>
                                 <td><?= h($u['company_name']) ?></td>
