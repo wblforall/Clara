@@ -208,7 +208,9 @@ function transactions_page(PDO $pdo): void
                 <?php /* Modul yang sedang dibuka ikut terbawa — kalau tidak, orang
                          yang sedang menyisir Gudang disodori 500 pasang lintas modul. */ ?>
                 <a class="btn light" href="?r=transaction_overlaps<?= $module ? '&module=' . h($module) : '' ?>" style="color:#92400e;border-color:#fcd34d">⚠ Cek Overlap</a>
-                <a class="btn light" href="?r=export_transactions_xlsx&module=<?= h($module) ?>&search=<?= urlencode($search) ?>&pic=<?= urlencode($filterPic) ?>&date_from=<?= h($dateFrom) ?>&date_to=<?= h($dateTo) ?>">⬇ Export Excel</a>
+                <?php /* Export ikut izin Export Laporan seperti tombol export lain; isinya
+                         tetap disaring per PIC bila izin itu diberikan ke sales. */ ?>
+                <?php if (can('export_reports')): ?><a class="btn light" href="?r=export_transactions_xlsx&module=<?= h($module) ?>&search=<?= urlencode($search) ?>&pic=<?= urlencode($filterPic) ?>&date_from=<?= h($dateFrom) ?>&date_to=<?= h($dateTo) ?>">⬇ Export Excel</a><?php endif; ?>
             </div>
         </div>
         <?php /* Transaksi yang nilainya tidak masuk laporan mana pun. Sebagian

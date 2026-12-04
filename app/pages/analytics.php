@@ -117,7 +117,7 @@ function trend_page(PDO $pdo): void
                         <option value="<?= h($y) ?>" <?= $y === $selectedYear ? 'selected' : '' ?>><?= h($y) ?></option>
                     <?php endforeach; ?>
                 </select>
-                <a class="btn light" href="?r=print_trend&year=<?= h($selectedYear) ?>" target="_blank" style="background:#f1f5f9;color:var(--ink2);border:1px solid var(--line);text-decoration:none">🖨 Print / PDF</a>
+                <?php if (can('export_reports')): ?><a class="btn light" href="?r=print_trend&year=<?= h($selectedYear) ?>" target="_blank" style="background:#f1f5f9;color:var(--ink2);border:1px solid var(--line);text-decoration:none">🖨 Print / PDF</a><?php endif; ?>
             </div>
         </form>
 

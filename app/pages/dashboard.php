@@ -247,7 +247,7 @@ function dashboard(PDO $pdo): void
                     <a class="btn light" href="<?= h($displayUrl) ?>" target="_blank" rel="noopener" style="background:#ecfeff;color:#0e7490;border:1px solid #a5f3fc">📺 Display TV</a>
                 <?php endif; ?>
                 <?php if (can('export_reports')): ?><a class="btn light" href="?r=export_summary&period=<?= h($period) ?>">Export CSV</a><?php endif; ?>
-                <a class="btn light" href="?r=print_dashboard&period=<?= h($period) ?>" target="_blank" style="background:#f1f5f9;color:var(--ink2);border:1px solid var(--line)">🖨 Print / PDF</a>
+                <?php if (can('export_reports')): ?><a class="btn light" href="?r=print_dashboard&period=<?= h($period) ?>" target="_blank" style="background:#f1f5f9;color:var(--ink2);border:1px solid var(--line)">🖨 Print / PDF</a><?php endif; ?>
                 <div style="text-align:right;line-height:1.35">
                     <div style="font-weight:700;color:var(--ink);font-size:14px"><?= date('l, d F Y') ?></div>
                     <div style="font-size:12px;color:var(--muted)" id="dash-time"></div>

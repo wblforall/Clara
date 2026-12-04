@@ -275,7 +275,7 @@ function pic_report_page(PDO $pdo): void
             </form>
             <a class="btn light" href="?r=pic_reward&period=<?= h($period) ?>" style="margin-left:auto">🏆 Rewarding PIC</a>
             <a class="btn light" href="?r=pic_report_print&period=<?= h($period) ?>" target="_blank">🖨 Cetak / PDF</a>
-            <a class="btn light" href="?r=export_pic_report_xlsx&period=<?= h($period) ?>">⬇ Export Excel</a>
+            <?php if (can('export_reports')): ?><a class="btn light" href="?r=export_pic_report_xlsx&period=<?= h($period) ?>">⬇ Export Excel</a><?php endif; ?>
         </div>
 
         <?php foreach ($sections as $si => $sec): ?>

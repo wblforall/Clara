@@ -677,7 +677,7 @@ function client_analysis_page(PDO $pdo): void
                         <option value="<?= h($p['period_key']) ?>" <?= $p['period_key'] === $period ? 'selected' : '' ?>><?= h($p['label']) ?></option>
                     <?php endforeach; ?>
                 </select>
-                <a class="btn light" href="?r=export_client_analysis_xlsx&business_type=<?= urlencode($filterType) ?>&business_scale=<?= urlencode($filterScale) ?>&target_segment=<?= urlencode($filterSegment) ?>" style="font-size:12px;white-space:nowrap">⬇ Export Excel</a>
+                <?php if (can('export_reports')): ?><a class="btn light" href="?r=export_client_analysis_xlsx&business_type=<?= urlencode($filterType) ?>&business_scale=<?= urlencode($filterScale) ?>&target_segment=<?= urlencode($filterSegment) ?>" style="font-size:12px;white-space:nowrap">⬇ Export Excel</a><?php endif; ?>
             </div>
         </form>
         <?php if ($hasFilter): ?>
