@@ -753,11 +753,17 @@ $skpUkuranTtd = $skpDocType === 'sks'
         endif;
         ?>
     <?php else: ?>
-        <?php /* Centang per dokumen (migrasi 116): baris yang nilainya tidak
-                 pernah disepakati, nol, atau mengulang baris di atasnya tidak
-                 dicetak. Mati sebagai bawaan — surat lain tetap apa adanya.
-                 Dokumen yang sudah terbit membawa centangnya di snapshot. */ ?>
-        <?php $ringkasRin = !empty($d['rincian_ringkas']); ?>
+        <?php /* Dua centang per dokumen, keduanya mati sebagai bawaan sehingga
+                 surat lain tetap apa adanya. Dokumen yang sudah terbit membawa
+                 centangnya di snapshot.
+                   sewa_bulan_sembunyi (migrasi 118) — baris "Biaya Sewa / Bulan"
+                     yang diturunkan sendiri dari sewa borongan.
+                   rincian_ringkas (migrasi 116) — "Jaminan Area Rp 0" dan Grand
+                     Total yang mengulang baris di atasnya. */ ?>
+        <?php
+        $ringkasRin        = !empty($d['rincian_ringkas']);
+        $sembunyiSewaBulan = !empty($d['sewa_bulan_sembunyi']);
+        ?>
         <tr><td class="lbl">A. Biaya Sewa Area</td><td class="amt"></td></tr>
         <?php
         /*
@@ -828,15 +834,16 @@ $skpUkuranTtd = $skpDocType === 'sks'
                     (string) ($d['start_date'] ?? ''), (string) ($d['end_date'] ?? '')
                 );
             }
-            /* Dokumen yang DICENTANG "sembunyikan baris yang tidak disepakati"
-               (migrasi 116) tidak mencetak harga sebulan yang diturunkan sendiri
-               dari nilai borongan dibagi lama sewa — angka itu tidak ada di
-               kesepakatan mana pun. Surat lain tidak tersentuh: centangnya mati
-               sebagai bawaan.
+            /* Dokumen yang DICENTANG "sembunyikan Biaya Sewa / Bulan" (migrasi
+               118) tidak mencetak harga sebulan yang diturunkan sendiri dari
+               nilai borongan dibagi lama sewa — angka itu tidak ada di
+               kesepakatan mana pun. Kendalinya SENDIRI, terpisah dari baris
+               kosong/ulangan, karena dua surat pertama yang memakainya ternyata
+               butuh yang satu tanpa yang lain.
                WAJIB SETELAH penurunan di atas: dokumen yang belum bernomor
                menghitung ulang angka sebulannya di sana, sehingga baris yang
                baru saja dinolkan terisi lagi. */
-            if ($ringkasRin) $perBulanSkp = 0.0;
+            if ($sembunyiSewaBulan) $perBulanSkp = 0.0;
             /* Berapa hari yang jadi dasar prorata. Dibekukan di snapshot sejak
                sekarang; dokumen yang terbit sebelum kunci ini ada dicetak ulang
                persis seperti saat diserahkan ke client — tanpa keterangan ini. */
@@ -846,9 +853,6 @@ $skpUkuranTtd = $skpDocType === 'sks'
                     ? clara_prorata_hari($ptSkp, (string) ($d['start_date'] ?? ''),
                                          (string) ($d['end_date'] ?? ''))
                     : 0);
-            // Ikut centang yang sama: "prorate 35 hari" pada nilai borongan
-            // menyiratkan hitungan harian yang tidak pernah dipakai.
-            if ($ringkasRin) $hariProSkp = 0;
 
             if ($perBulanSkp > 0) {
                 $barisA[] = [

@@ -1088,6 +1088,7 @@ function skp_form(PDO $pdo): void
             // Bentuk Rincian Pembayaran Sewa + bahan hitungnya. Lihat migrasi 114.
             'rincian_gaya'   => (string) ($skp['rincian_gaya'] ?? ''),
             'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
+            'sewa_bulan_sembunyi' => (int) ($skp['sewa_bulan_sembunyi'] ?? 0),
             'ppn_bulat_bawah' => (int) ($skp['ppn_bulat_bawah'] ?? 0),
             'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
             'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
@@ -1705,17 +1706,29 @@ function skp_form(PDO $pdo): void
                          deposit dan Grand Total yang sama dengan baris di
                          atasnya juga hanya mengulang. Dipilih per dokumen —
                          banyak kontrak justru memang punya ketiganya. */ ?>
-                <?php $ringkasDoc = !empty($skp['rincian_ringkas']); ?>
+                <?php $ringkasDoc = !empty($skp['rincian_ringkas']);
+                      $sewaBulanDoc = !empty($skp['sewa_bulan_sembunyi']); ?>
+                <div class="wide">
+                    <label style="display:flex;gap:6px;align-items:flex-start;font-weight:600">
+                        <input type="checkbox" name="sewa_bulan_sembunyi" value="1" <?= $sewaBulanDoc ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
+                        <span>Sembunyikan baris &ldquo;Biaya Sewa / Bulan&rdquo;</span>
+                    </label>
+                    <div class="help">
+                        Untuk sewa <strong>borongan</strong>. Sistem menurunkan sendiri angka sebulan dari
+                        nilai borongan dibagi lama sewa &mdash; mis. Rp 11.032.274 untuk 19 hari tercetak
+                        <em>Rp 18.000.026 / bulan</em>, angka yang tidak ada di kesepakatan mana pun.
+                        Keterangan <em>prorate</em> tetap dicetak.
+                    </div>
+                </div>
                 <div class="wide">
                     <label style="display:flex;gap:6px;align-items:flex-start;font-weight:600">
                         <input type="checkbox" name="rincian_ringkas" value="1" <?= $ringkasDoc ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
-                        <span>Sembunyikan baris yang tidak disepakati</span>
+                        <span>Sembunyikan baris kosong &amp; ulangan</span>
                     </label>
                     <div class="help">
-                        Untuk sewa <strong>borongan</strong>: baris <em>Biaya Sewa / Bulan</em> dan keterangan
-                        <em>prorate</em> tidak dicetak (angkanya diturunkan sendiri oleh sistem, bukan hasil
-                        kesepakatan). <em>Jaminan Area Rp 0</em> dan <em>Grand Total</em> yang nilainya sama
-                        persis dengan baris di atasnya juga tidak dicetak. Tidak ada nominal yang berubah.
+                        <em>Jaminan Area Rp 0</em> (memang tidak ada depositnya) dan <em>Grand Total</em> yang
+                        nilainya sama persis dengan baris tepat di atasnya tidak dicetak. Grand Total yang
+                        benar-benar menjumlahkan deposit atau service charge tetap tercetak.
                     </div>
                 </div>
             </div>
@@ -3333,6 +3346,9 @@ function _skp_fields_dari_post(string $docType): array
         // per bulan yang diturunkan sendiri dari sewa borongan, Jaminan Area
         // Rp 0, dan Grand Total yang mengulang baris di atasnya.
         'rincian_ringkas' => post('rincian_ringkas') ? 1 : 0,
+        // Baris "Biaya Sewa / Bulan" pada sewa borongan (migrasi 118) — kendali
+        // SENDIRI: ada surat yang butuh baris ini hilang tapi Grand Total tetap.
+        'sewa_bulan_sembunyi' => post('sewa_bulan_sembunyi') ? 1 : 0,
         // PPN dibulatkan ke bawah, bukan ke angka terdekat (migrasi 117).
         'ppn_bulat_bawah' => post('ppn_bulat_bawah') ? 1 : 0,
         // Harga bersih tanpa PPN untuk penyewa yang pajaknya di luar sistem.
@@ -3975,6 +3991,7 @@ function skp_approve(PDO $pdo): void
         // Ikut DIBEKUKAN: surat yang sudah diserahkan ke client tidak boleh
         // berubah bentuk hanya karena centangnya diubah belakangan.
         'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
+        'sewa_bulan_sembunyi' => (int) ($skp['sewa_bulan_sembunyi'] ?? 0),
         'ppn_bulat_bawah' => (int) ($skp['ppn_bulat_bawah'] ?? 0),
         'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
         'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
