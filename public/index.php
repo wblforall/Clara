@@ -19,6 +19,37 @@ date_default_timezone_set($config['timezone'] ?? 'Asia/Makassar');
 if ($config['app_debug']) {
     ini_set('display_errors', '1');
     error_reporting(E_ALL);
+} else {
+    // Di server, galat yang tak tertangani sebelumnya berakhir sebagai layar
+    // kosong "HTTP ERROR 500" — pemakai tidak tahu apa yang salah dan kita tak
+    // tahu harus melihat ke mana. Sekarang pesannya terbaca, lengkap dengan
+    // kode rujukan yang sama persis dengan yang tercatat di error log, jadi
+    // satu laporan dari pemakai cukup untuk menemukan barisnya.
+    set_exception_handler(static function (Throwable $e): void {
+        $kode = strtoupper(substr(md5($e->getFile() . $e->getLine() . $e->getMessage()), 0, 6))
+            . '-' . date('Hi');
+        error_log('[CLARA ' . $kode . '] ' . get_class($e) . ': ' . $e->getMessage()
+            . ' di ' . $e->getFile() . ':' . $e->getLine()
+            . ' | rute=' . (string) ($_GET['r'] ?? '-')
+            . ' id=' . (string) ($_GET['id'] ?? '-')
+            . "\n" . $e->getTraceAsString());
+
+        if (!headers_sent()) {
+            http_response_code(500);
+            header('Content-Type: text/html; charset=utf-8');
+        }
+        echo '<!doctype html><meta charset="utf-8"><title>Halaman gagal dibuka — CLARA</title>'
+            . '<div style="max-width:640px;margin:14vh auto;padding:0 24px;'
+            . 'font:15px/1.6 system-ui,-apple-system,Segoe UI,sans-serif;color:#1e293b">'
+            . '<h1 style="font-size:20px;margin:0 0 10px;color:#0d9488">Halaman ini gagal dibuka</h1>'
+            . '<p style="margin:0 0 14px">Data yang dibuka tidak bisa diproses. Pekerjaan lain tidak '
+            . 'terpengaruh — halaman lain tetap bisa dipakai seperti biasa.</p>'
+            . '<p style="margin:0 0 20px">Sampaikan kode ini ke IT supaya bisa langsung ditelusuri:<br>'
+            . '<b style="font-family:ui-monospace,Menlo,monospace;font-size:17px;letter-spacing:1px">'
+            . htmlspecialchars($kode, ENT_QUOTES) . '</b></p>'
+            . '<p style="margin:0"><a href="?r=dashboard" style="color:#0d9488">&larr; Kembali ke Dashboard</a></p>'
+            . '</div>';
+    });
 }
 ini_set('serialize_precision', '-1');
 

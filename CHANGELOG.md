@@ -29,6 +29,15 @@
 - Potensi Bulanan dihitung setelah nilai-nilai itu dibakukan, jadi titik tanpa Qty tidak lagi
   tersimpan dengan potensi Rp 0 padahal tarifnya terisi.
 
+### Layar "HTTP ERROR 500" yang kosong diganti pesan yang bisa dibaca
+
+- Galat yang tak tertangani sebelumnya berakhir sebagai halaman putih tanpa keterangan apa pun —
+  pemakai tidak tahu apa yang salah, dan IT tidak tahu harus melihat ke baris mana.
+- Sekarang halamannya menjelaskan bahwa data yang dibuka tidak bisa diproses, menegaskan halaman
+  lain tetap aman dipakai, dan menampilkan kode rujukan singkat.
+- Kode yang sama dicatat di error log bersama jenis galat, berkas, nomor baris, rute, dan id yang
+  dibuka — jadi satu laporan dari pemakai cukup untuk menemukan sumbernya.
+
 ---
 
 ## Fitur & Perbaikan — 1 Desember 2026
