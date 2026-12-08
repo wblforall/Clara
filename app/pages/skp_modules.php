@@ -1944,6 +1944,20 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
                  kebetulan membuka Kalender. Endpoint-nya dipakai ulang, bukan
                  ditulis kedua kalinya. */ ?>
         <div class="wide" id="s-overlap" style="display:none;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 14px;font-size:12.5px;color:#92400e"></div>
+        <?php /* Masa sewa terbalik: dokumen lama bisa tersimpan begitu sebelum
+                 penjaga di penyimpanan ada. Dikatakan terang-terangan di sini
+                 supaya yang membukanya tahu apa yang harus dibetulkan — tanpa
+                 ini angkanya hanya tampak aneh tanpa sebab. */ ?>
+        <?php if (function_exists('_skp_masa_terbalik') && _skp_masa_terbalik((string) $src['start_date'], (string) $src['end_date'])): ?>
+        <div class="wide" style="background:#fef2f2;border:1px solid #fca5a5;border-radius:8px;padding:10px 14px;font-size:12.5px;color:#991b1b">
+            <b>Masa sewanya terbalik.</b> Tanggal Selesai (<?= h((string) $src['end_date']) ?>)
+            mendahului Tanggal Mulai (<?= h((string) $src['start_date']) ?>), sehingga nilai sewa dan
+            pembagian bulanannya tidak bisa dihitung. Betulkan tanggalnya lalu simpan ulang.
+            <?php if ($dis !== ''): ?>
+            Dokumen ini sedang menunggu persetujuan — minta pemeriksa menolaknya dulu agar bisa diperbaiki.
+            <?php endif; ?>
+        </div>
+        <?php endif; ?>
         <?php /* Tarif & Total Nilai Sewa TIDAK di sini — semua yang menyangkut
                  uang dikumpulkan di bagian bawah formulir (skp_blok_harga). */ ?>
     </div>

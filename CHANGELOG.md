@@ -38,6 +38,18 @@
 - Kode yang sama dicatat di error log bersama jenis galat, berkas, nomor baris, rute, dan id yang
   dibuka — jadi satu laporan dari pemakai cukup untuk menemukan sumbernya.
 
+### Dokumen bermasa sewa terbalik tidak lagi mematikan halamannya
+
+- Form Utilities yang tersimpan dengan Tanggal Selesai mendahului Tanggal Mulai — mis. 28/11/26
+  sampai 27/11/26 — membuat `?r=skp_form` berakhir `HTTP ERROR 500`. Perhitungan alokasi menolak
+  masa sewa seperti itu dengan melempar galat, dan tidak ada yang menangkapnya.
+- Akibatnya satu-satunya halaman yang bisa membetulkan tanggalnya justru yang mati, sehingga
+  dokumennya tidak bisa diperbaiki maupun dilanjutkan sama sekali.
+- Halamannya kini tetap terbuka dan memberi tahu terang-terangan bahwa masa sewanya terbalik,
+  lengkap dengan kedua tanggalnya. Bila dokumennya sedang menunggu persetujuan, pesannya
+  menyebutkan bahwa pemeriksa perlu menolaknya dulu agar kotak tanggalnya bisa diubah.
+- Penyimpanan menolak masa sewa terbalik sejak awal, jadi dokumen seperti itu tidak lahir lagi.
+
 ---
 
 ## Fitur & Perbaikan — 1 Desember 2026

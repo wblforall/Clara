@@ -257,11 +257,35 @@ function _skp_bulan(?string $a, ?string $b): int
 {
     if (!$a || !$b) return 1;
     require_once dirname(__DIR__) . '/AllocationService.php';
-    $n = (int) AllocationService::totalCalculated([
-        'pricing_type' => 'monthly', 'unit_rate' => 1, 'quantity' => 1, 'slots' => 1,
-        'area_sqm' => 0, 'start_date' => $a, 'end_date' => $b, 'contract_months' => null,
-    ]);
+    // Tanggal terbalik atau tak sah ditolak AllocationService dengan melempar
+    // galat. Dokumen yang terlanjur tersimpan begitu harus tetap bisa DIBUKA —
+    // kalau tidak, satu-satunya halaman yang bisa membetulkan tanggalnya justru
+    // yang mati. Jumlah bulannya jatuh ke minimal 1, dan formulirnya sendiri
+    // yang memberi tahu bahwa tanggalnya perlu diperbaiki.
+    try {
+        $n = (int) AllocationService::totalCalculated([
+            'pricing_type' => 'monthly', 'unit_rate' => 1, 'quantity' => 1, 'slots' => 1,
+            'area_sqm' => 0, 'start_date' => $a, 'end_date' => $b, 'contract_months' => null,
+        ]);
+    } catch (Throwable $e) {
+        return 1;
+    }
     return max(1, $n);
+}
+
+/** Tanggal 'Y-m-d' yang benar-benar sah (bukan '', bukan 0000-00-00). */
+function _skp_tanggal_sah(?string $t): bool
+{
+    $t = trim((string) $t);
+    if ($t === '') return false;
+    $d = DateTimeImmutable::createFromFormat('Y-m-d', $t);
+    return $d instanceof DateTimeImmutable && $d->format('Y-m-d') === $t;
+}
+
+/** Masa sewa terbalik — tanggal selesai mendahului tanggal mulai. */
+function _skp_masa_terbalik(?string $mulai, ?string $selesai): bool
+{
+    return _skp_tanggal_sah($mulai) && _skp_tanggal_sah($selesai) && $selesai < $mulai;
 }
 
 /** Selisih hari inklusif. */
@@ -3449,6 +3473,16 @@ function skp_save(PDO $pdo): void
         $src = $offerId ? _skp_source_from_offer($pdo, $offerId, $pid) : _skp_source($pdo, $trxId, $pid);
     }
     if (!$src) { flash('Sumber (penawaran/transaksi) tidak valid.'); redirect_to($offerId ? 'offers' : 'skp'); }
+    // Masa sewa terbalik tidak boleh tersimpan. Dokumen yang terlanjur begitu
+    // membuat perhitungan alokasi melempar galat, dan halaman formulirnya —
+    // satu-satunya tempat yang bisa membetulkannya — ikut mati.
+    $mulaiSimpan   = (string) ($sFields['start_date'] ?? $src['start_date'] ?? '');
+    $selesaiSimpan = (string) ($sFields['end_date'] ?? $src['end_date'] ?? '');
+    if (_skp_masa_terbalik($mulaiSimpan, $selesaiSimpan)) {
+        flash('Dokumen tidak disimpan: Tanggal Selesai (' . $selesaiSimpan . ') mendahului '
+            . 'Tanggal Mulai (' . $mulaiSimpan . '). Betulkan dulu masa sewanya.');
+        redirect_to('skp_form', array_filter(['id' => $id ?: null, 'module' => $modKind ?: null]));
+    }
     // Masa sewa & harga pada dokumen perpanjangan dimiliki oleh transaksinya.
     // Kalau PIC mengubahnya di formulir ini, perubahannya ditulis ke transaksi
     // DULU, lalu sumbernya dibaca ulang — supaya sisa penyimpanan di bawah
