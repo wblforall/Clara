@@ -11,6 +11,26 @@
 
 ---
 
+## Perbaikan — 8 Desember 2026
+
+### Menambah titik baru di Master tidak lagi berujung "Fatal error"
+
+- Menambah titik di Master Media (`?r=master_form&type=media`) gagal dengan layar `Fatal error`
+  bila kotak Qty, Slot, atau Tarif dibiarkan kosong. Kotak kosong terkirim sebagai teks kosong,
+  dan MySQL mode STRICT menolaknya untuk kolom angka (galat 1366). Master Exhibition dan Gudang
+  kena hal yang sama lewat kolom Luas m².
+- Nilai kosong kini dikembalikan ke bawaan kolomnya sebelum disimpan — Qty dan Slot jadi 1,
+  Tarif jadi 0, kolom yang boleh kosong jadi NULL. Pembacaan tipenya langsung dari skema tabel,
+  jadi kolom baru ikut terlindungi tanpa perlu didaftarkan lagi.
+- Form tambah baru sekarang menampilkan bawaan itu sejak awal, jadi Qty dan Slot tidak lagi
+  tampak kosong dan maksudnya jelas.
+- Angka yang diketik dengan koma desimal (`2,5`) ikut dibaca. Yang benar-benar bukan angka
+  ditolak dengan pesan yang menyebut nama kolomnya, bukan layar error.
+- Potensi Bulanan dihitung setelah nilai-nilai itu dibakukan, jadi titik tanpa Qty tidak lagi
+  tersimpan dengan potensi Rp 0 padahal tarifnya terisi.
+
+---
+
 ## Fitur & Perbaikan — 1 Desember 2026
 
 ### Surat SKP menyebut harga sebulan penuh di samping hasil prorata

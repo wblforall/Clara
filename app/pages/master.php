@@ -281,6 +281,17 @@ function master_form(PDO $pdo, array $masterConfig): void
         $stmt->execute([$id, $pid]);
         $row = $stmt->fetch() ?: [];
     }
+    // Baris baru: tampilkan bawaan kolom (Qty 1, Slot 1, Status aktif, dst)
+    // supaya kotaknya tidak kosong dan maksudnya jelas sejak awal.
+    if (!$id && !empty($cfg['table'])) {
+        foreach (master_kolom($pdo, $cfg['table']) as $nama => $k) {
+            $bawaan = $k['Default'] ?? null;
+            if ($bawaan !== null && $bawaan !== '' && isset($cfg['fields'][$nama])) {
+                $row[$nama] = $bawaan;
+            }
+        }
+    }
+
     $periodYears = [];
     if ($type === 'target') {
         $stmt = $pdo->prepare("SELECT DISTINCT substr(period_key,1,4) y FROM periods WHERE property_id = ? ORDER BY y");
@@ -636,6 +647,101 @@ function master_sort_save(PDO $pdo, array $masterConfig): void
     exit;
 }
 
+/**
+ * Keterangan kolom satu tabel master (nama, tipe, boleh NULL, nilai bawaan).
+ * Dibaca sekali per permintaan, lalu disimpan di memori.
+ */
+function master_kolom(PDO $pdo, string $tabel): array
+{
+    static $simpan = [];
+    if (!isset($simpan[$tabel])) {
+        $kolom = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM ' . $tabel)->fetchAll(PDO::FETCH_ASSOC) as $k) {
+            $kolom[(string) $k['Field']] = $k;
+        }
+        $simpan[$tabel] = $kolom;
+    }
+    return $simpan[$tabel];
+}
+
+/**
+ * Baca angka yang diketik dengan gaya Indonesia: "1.500.000" (titik ribuan)
+ * dan "1,5" (koma desimal). Mengembalikan null bila memang bukan angka.
+ */
+function master_angka(string $v): ?string
+{
+    $v = str_replace([' ', "\u{00a0}"], '', trim($v));
+    if ($v === '') return null;
+
+    $minus = str_starts_with($v, '-');
+    if ($minus) $v = substr($v, 1);
+
+    $adaTitik = str_contains($v, '.');
+    $adaKoma  = str_contains($v, ',');
+    if ($adaTitik && $adaKoma) {
+        $v = str_replace('.', '', $v);
+        $v = str_replace(',', '.', $v);
+    } elseif ($adaKoma) {
+        $v = str_replace(',', '.', $v);
+    } elseif ($adaTitik) {
+        // "1.500" = ribuan, "1.5" = desimal — dibedakan dari jumlah angka di belakang titik terakhir.
+        $pecah = explode('.', $v);
+        $akhir = end($pecah);
+        if (count($pecah) > 1 && strlen($akhir) === 3 && ctype_digit(str_replace('.', '', $v))) {
+            $v = str_replace('.', '', $v);
+        }
+    }
+    return is_numeric($v) ? ($minus ? '-' . $v : $v) : null;
+}
+
+/**
+ * Samakan nilai kiriman form dengan tipe kolomnya.
+ *
+ * Kotak angka yang dibiarkan kosong terkirim sebagai teks kosong, dan MySQL
+ * mode STRICT menolaknya (galat 1366) — layarnya jadi "Fatal error" waktu
+ * menambah titik baru di Master Media. Nilai kosong dikembalikan ke bawaan
+ * kolomnya: Qty & Slot jadi 1, Tarif jadi 0, kolom yang boleh NULL jadi NULL.
+ * Kolom teks tidak disentuh — kosong memang boleh. Angka yang terisi dibakukan
+ * lebih dulu; yang tetap tak terbaca dikumpulkan ke $galat.
+ */
+function master_sesuaikan_kolom(PDO $pdo, string $tabel, array $data, array &$galat = []): array
+{
+    $kolom = master_kolom($pdo, $tabel);
+    foreach ($data as $nama => $nilai) {
+        $k = $kolom[$nama] ?? null;
+        if (!$k || !is_string($nilai)) continue;
+
+        $tipeK  = strtolower((string) $k['Type']);
+        $angkaK = (bool) preg_match('/^(tinyint|smallint|mediumint|int|bigint|decimal|numeric|float|double)/', $tipeK);
+
+        // Terisi: angka bergaya Indonesia dibakukan dulu sebelum masuk database.
+        if (trim($nilai) !== '') {
+            if ($angkaK && !is_numeric($nilai)) {
+                $bersih = master_angka($nilai);
+                if ($bersih === null) $galat[] = $nama; else $data[$nama] = $bersih;
+            }
+            continue;
+        }
+
+        $waktuK = (bool) preg_match('/^(date|datetime|timestamp|time|year)/', $tipeK);
+        if (!$angkaK && !$waktuK) continue;
+
+        if (($k['Null'] ?? 'NO') === 'YES') {
+            $data[$nama] = null;
+            continue;
+        }
+        $bawaan = $k['Default'] ?? null;
+        if ($bawaan !== null && $bawaan !== '') {
+            $data[$nama] = $bawaan;
+        } elseif ($angkaK) {
+            $data[$nama] = 0;
+        }
+        // Kolom waktu NOT NULL tanpa bawaan dibiarkan apa adanya — tidak ada
+        // nilai yang pasti benar untuk diisikan diam-diam.
+    }
+    return $data;
+}
+
 function master_save(PDO $pdo, array $masterConfig): void
 {
     verify_csrf();
@@ -655,6 +761,15 @@ function master_save(PDO $pdo, array $masterConfig): void
     }
     $data['updated_at'] = date('Y-m-d H:i:s');
     $pid = current_property_id();
+
+    // Kotak angka yang dikosongkan tak boleh sampai ke MySQL sebagai teks kosong.
+    $galatAngka = [];
+    $data = master_sesuaikan_kolom($pdo, $cfg['table'], $data, $galatAngka);
+    if ($galatAngka) {
+        $label = array_map(fn($k) => $cfg['fields'][$k] ?? $k, $galatAngka);
+        flash('Data tidak disimpan: ' . implode(', ', $label) . ' harus berupa angka.');
+        redirect_to('master_form', array_filter(['type' => $type, 'id' => $id ?: null]));
+    }
 
     // Potensi adalah angka proyeksi turunan tarif — dihitung server, nilai kiriman form diabaikan.
     if (in_array($type, ['cl', 'gudang', 'media'], true) && array_key_exists('projection_monthly', $data)) {
