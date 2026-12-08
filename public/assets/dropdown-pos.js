@@ -40,3 +40,29 @@
         dd.style.top       = (keAtas ? Math.max(TEPI, r.top - JARAK - tinggi) : r.bottom + JARAK) + 'px';
     };
 })(window, document);
+
+/**
+ * Batas jumlah baris saran, dengan sisanya DIKATAKAN.
+ *
+ * Daftar unit dulu dipotong diam-diam di baris ke-80 padahal Pentacity punya
+ * 115 unit aktif: membuka kotaknya tidak pernah menampilkan semuanya, dan
+ * satu-satunya cara memunculkan sisanya adalah menebak kata kunci — persis
+ * keluhan "harus ketik ff dulu baru muncul semua". Pemotongan yang tak terlihat
+ * seperti itu terbaca sebagai "memang cuma segitu unitnya".
+ *
+ * Sekarang batasnya jauh lebih longgar, dan ketika benar-benar terpotong
+ * daftarnya memberi tahu berapa yang belum tampil.
+ */
+(function (w, d) {
+    'use strict';
+
+    w.claraBatasSaran = function (dd, jumlah, batas) {
+        if (!dd || jumlah <= batas) return;
+        var sisa = jumlah - batas;
+        var n = d.createElement('div');
+        n.style.cssText = 'padding:9px 14px;font-size:12px;color:#92400e;background:#fffbeb;'
+            + 'border-top:1px solid #fcd34d;position:sticky;bottom:0';
+        n.textContent = '+' + sisa + ' lainnya belum ditampilkan — ketik untuk menyaring.';
+        dd.appendChild(n);
+    };
+})(window, document);

@@ -1160,7 +1160,8 @@ function transaction_form(PDO $pdo): void
                         (c.brand_name && c.brand_name.toLowerCase().includes(lq))
                     ) : cliData;
                     dd.innerHTML = '';
-                    list.slice(0, 60).forEach(function(c) {
+                    var BATAS_CLI = 200;
+                    list.slice(0, BATAS_CLI).forEach(function(c) {
                         const d = document.createElement('div');
                         d.style.cssText = 'padding:9px 14px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9';
                         d.innerHTML = '<strong>' + esc(c.company_name) + '</strong>' + (c.brand_name ? ' <span style="color:var(--muted);font-size:11px">(' + esc(c.brand_name) + ')</span>' : '');
@@ -1176,6 +1177,7 @@ function transaction_form(PDO $pdo): void
                         });
                         dd.appendChild(d);
                     });
+                    if (window.claraBatasSaran) window.claraBatasSaran(dd, list.length, BATAS_CLI);
                     if (!list.length) dd.innerHTML = '<div style="padding:10px 14px;font-size:13px;color:var(--muted)">Tidak ditemukan</div>';
                     dd.style.display = '';
                 }
@@ -2045,7 +2047,8 @@ function transaction_edit(PDO $pdo): void
                         (c.brand_name && c.brand_name.toLowerCase().includes(lq))
                     ) : cliData;
                     dd.innerHTML = '';
-                    list.slice(0, 60).forEach(function(c) {
+                    var BATAS_CLI = 200;
+                    list.slice(0, BATAS_CLI).forEach(function(c) {
                         const d = document.createElement('div');
                         d.style.cssText = 'padding:9px 14px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9';
                         d.innerHTML = '<strong>' + esc(c.company_name) + '</strong>' + (c.brand_name ? ' <span style="color:var(--muted);font-size:11px">(' + esc(c.brand_name) + ')</span>' : '');
@@ -2061,6 +2064,7 @@ function transaction_edit(PDO $pdo): void
                         });
                         dd.appendChild(d);
                     });
+                    if (window.claraBatasSaran) window.claraBatasSaran(dd, list.length, BATAS_CLI);
                     if (!list.length) dd.innerHTML = '<div style="padding:10px 14px;font-size:13px;color:var(--muted)">Tidak ditemukan</div>';
                     dd.style.display = '';
                 }

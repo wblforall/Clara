@@ -2011,7 +2011,8 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
                     return (it.lbl + ' ' + (it.sub || '') + ' ' + it.v).toLowerCase().indexOf(lq) >= 0;
                 });
                 dd.innerHTML = '';
-                list.slice(0, 80).forEach(function (it) {
+                var BATAS_ITEM = 400;
+                list.slice(0, BATAS_ITEM).forEach(function (it) {
                     var d = document.createElement('div');
                     d.style.cssText = 'padding:9px 14px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9';
                     d.innerHTML = '<strong>' + esc(it.lbl) + '</strong>' + (it.sub ? ' <span style="color:var(--muted,#64748b);font-size:11px">· ' + esc(it.sub) + '</span>' : '');
@@ -2027,6 +2028,7 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
                     });
                     dd.appendChild(d);
                 });
+                if (window.claraBatasSaran) window.claraBatasSaran(dd, list.length, BATAS_ITEM);
                 if (!list.length) dd.innerHTML = '<div style="padding:10px 14px;font-size:13px;color:var(--muted,#64748b)">Tidak ditemukan</div>';
                 dd.style.display = '';
             }

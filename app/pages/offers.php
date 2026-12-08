@@ -2717,7 +2717,8 @@ function offer_form(PDO $pdo): void
                     return m.label.toLowerCase().indexOf(q) >= 0 || m.code.toLowerCase().indexOf(q) >= 0;
                 }) : daftar;
                 bundleDD.innerHTML = '';
-                list.slice(0, 80).forEach(function (m) {
+                var BATAS_UNIT = 400;
+                list.slice(0, BATAS_UNIT).forEach(function (m) {
                     var d = document.createElement('div');
                     d.style.cssText = 'padding:9px 14px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9;display:flex;justify-content:space-between;align-items:center;gap:8px';
                     d.innerHTML = '<span style="font-weight:600">' + esc(m.label) + '</span><span style="color:var(--muted);font-size:11px;flex-shrink:0">' + esc(m.code) + '</span>';
@@ -2726,6 +2727,7 @@ function offer_form(PDO $pdo): void
                     d.addEventListener('mousedown', function (e) { e.preventDefault(); bundlePilih(tr, m); bundleDDTutup(); });
                     bundleDD.appendChild(d);
                 });
+                if (window.claraBatasSaran) window.claraBatasSaran(bundleDD, list.length, BATAS_UNIT);
                 if (!list.length) bundleDD.innerHTML = '<div style="padding:10px 14px;font-size:13px;color:var(--muted)">Tidak ditemukan</div>';
                 bundleDD.style.display = '';
             }
@@ -3026,7 +3028,8 @@ function offer_form(PDO $pdo): void
                     pos(); var lq = q.toLowerCase().trim();
                     var list = lq ? masters.filter(function (m) { return m.label.toLowerCase().includes(lq) || m.code.toLowerCase().includes(lq); }) : masters;
                     dd.innerHTML = '';
-                    list.slice(0, 80).forEach(function (m) {
+                    var BATAS = 400;
+                    list.slice(0, BATAS).forEach(function (m) {
                         var d = document.createElement('div');
                         d.style.cssText = 'padding:9px 14px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9;display:flex;justify-content:space-between;align-items:center;gap:8px';
                         d.innerHTML = '<span style="font-weight:600">' + m.label + '</span><span style="color:var(--muted);font-size:11px;flex-shrink:0">' + m.code + '</span>';
@@ -3035,6 +3038,7 @@ function offer_form(PDO $pdo): void
                         d.addEventListener('mousedown', function (e) { e.preventDefault(); src.value = m.code + ' — ' + m.label; hid.value = m.code; src.style.outline = ''; dd.style.display = 'none'; fillMaster(m.code); });
                         dd.appendChild(d);
                     });
+                    if (window.claraBatasSaran) window.claraBatasSaran(dd, list.length, BATAS);
                     if (!list.length) dd.innerHTML = '<div style="padding:10px 14px;font-size:13px;color:var(--muted)">Tidak ditemukan</div>';
                     dd.style.display = '';
                 }
@@ -3065,7 +3069,8 @@ function offer_form(PDO $pdo): void
                     pos(); var lq = q.toLowerCase().trim();
                     var list = lq ? cliData.filter(function (c) { return c.company_name.toLowerCase().includes(lq) || (c.brand_name && c.brand_name.toLowerCase().includes(lq)); }) : cliData;
                     dd.innerHTML = '';
-                    list.slice(0, 60).forEach(function (c) {
+                    var BATAS_CLI = 200;
+                    list.slice(0, BATAS_CLI).forEach(function (c) {
                         var d = document.createElement('div');
                         d.style.cssText = 'padding:9px 14px;cursor:pointer;font-size:13px;border-bottom:1px solid #f1f5f9';
                         d.innerHTML = '<strong>' + esc(c.company_name) + '</strong>' + (c.brand_name ? ' <span style="color:var(--muted);font-size:11px">(' + esc(c.brand_name) + ')</span>' : '');
@@ -3074,6 +3079,7 @@ function offer_form(PDO $pdo): void
                         d.addEventListener('mousedown', function (e) { e.preventDefault(); src.value = c.company_name + (c.brand_name ? ' (' + c.brand_name + ')' : ''); hid.value = c.id; src.style.outline = ''; dd.style.display = 'none'; curContact = 0; fillContacts(); });
                         dd.appendChild(d);
                     });
+                    if (window.claraBatasSaran) window.claraBatasSaran(dd, list.length, BATAS_CLI);
                     if (!list.length) dd.innerHTML = '<div style="padding:10px 14px;font-size:13px;color:var(--muted)">Tidak ditemukan</div>';
                     dd.style.display = '';
                 }

@@ -64,6 +64,12 @@
 - Tinggi daftarnya kini dibatasi ruang yang benar-benar tersedia, dan pindah ke ATAS kotak ketik
   bila ruang di bawah terlalu sempit. Diuji pada jendela 900, 620, dan 480 px: tidak ada lagi
   bagian yang keluar layar, seluruh 38 unit terjangkau.
+- Sebab kedua: daftarnya juga dipotong diam-diam di baris ke-80, padahal Pentacity punya 115 unit
+  aktif. Membuka kotaknya tanpa mengetik tidak pernah menampilkan semuanya, dan satu-satunya cara
+  memunculkan sisanya adalah menebak kata kunci — persis keluhan "harus ketik ff dulu baru muncul
+  semua". Batasnya kini 400 untuk unit dan 200 untuk client, dan bila benar-benar terpotong
+  daftarnya menyebutkan berapa yang belum tampil, bukan diam. Diuji: membuka kotak tanpa mengetik
+  kini menampilkan seluruh 115 unit, termasuk 38 unit FF.
 
 ---
 
