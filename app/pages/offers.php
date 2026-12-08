@@ -2668,6 +2668,11 @@ function offer_form(PDO $pdo): void
             var bundleSrc = null;
             function bundleDDPos() {
                 if (!bundleSrc) return;
+                if (window.claraPosDrop) {
+                    window.claraPosDrop(bundleSrc, bundleDD, 260);
+                    if (bundleDD.offsetWidth < 260) bundleDD.style.width = '260px';
+                    return;
+                }
                 var r = bundleSrc.getBoundingClientRect();
                 bundleDD.style.top = (r.bottom + 2) + 'px';
                 bundleDD.style.left = r.left + 'px';
@@ -3008,7 +3013,15 @@ function offer_form(PDO $pdo): void
                 if (!src || !hid || !dd) return;
                 document.body.appendChild(dd);
                 dd.style.cssText = 'display:none;position:fixed;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);z-index:9000;max-height:260px;overflow-y:auto';
-                function pos() { var r = src.getBoundingClientRect(); dd.style.top = (r.bottom + 2) + 'px'; dd.style.left = r.left + 'px'; dd.style.width = r.width + 'px'; }
+                function pos() {
+                    if (window.claraPosDrop) { window.claraPosDrop(src, dd, 260);
+                        return;
+                    }
+                    var r = src.getBoundingClientRect();
+                    dd.style.top = (r.bottom + 2) + 'px';
+                    dd.style.left = r.left + 'px';
+                    dd.style.width = r.width + 'px';
+                }
                 function render(q) {
                     pos(); var lq = q.toLowerCase().trim();
                     var list = lq ? masters.filter(function (m) { return m.label.toLowerCase().includes(lq) || m.code.toLowerCase().includes(lq); }) : masters;
@@ -3041,7 +3054,13 @@ function offer_form(PDO $pdo): void
                 if (!src || !hid || !dd) return;
                 document.body.appendChild(dd);
                 dd.style.cssText = 'display:none;position:fixed;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);z-index:9000;max-height:220px;overflow-y:auto';
-                function pos() { var r = src.getBoundingClientRect(); dd.style.top = (r.bottom + 2) + 'px'; dd.style.left = r.left + 'px'; dd.style.width = r.width + 'px'; }
+                function pos() {
+                    if (window.claraPosDrop) { window.claraPosDrop(src, dd, 220); return; }
+                    var r = src.getBoundingClientRect();
+                    dd.style.top = (r.bottom + 2) + 'px';
+                    dd.style.left = r.left + 'px';
+                    dd.style.width = r.width + 'px';
+                }
                 function render(q) {
                     pos(); var lq = q.toLowerCase().trim();
                     var list = lq ? cliData.filter(function (c) { return c.company_name.toLowerCase().includes(lq) || (c.brand_name && c.brand_name.toLowerCase().includes(lq)); }) : cliData;

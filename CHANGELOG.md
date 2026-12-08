@@ -50,6 +50,21 @@
   menyebutkan bahwa pemeriksa perlu menolaknya dulu agar kotak tanggalnya bisa diubah.
 - Penyimpanan menolak masa sewa terbalik sejak awal, jadi dokumen seperti itu tidak lahir lagi.
 
+### Daftar unit terpotong di layar pendek — satu orang lihat FF-014, yang lain mentok FF-009
+
+- Daftar saran pada kotak Unit / Lokasi, Client, dan pencarian unit di Transaksi melayang dengan
+  `position:fixed` dan selalu ditaruh tepat di bawah kotak ketik, tanpa memeriksa sisa ruang layar.
+- Di layar pendek atau jendela yang tidak dimaksimalkan, bagian bawah daftarnya jatuh di luar
+  jendela — tidak terlihat dan tidak bisa digulir, karena halaman di belakangnya tidak ikut
+  bergerak. Daftarnya tampak berhenti di tengah, padahal datanya utuh.
+- Terbukti dari pengukuran: pada jendela setinggi 620 px daftarnya mulai di titik 622 px — seluruh
+  isinya di luar layar; pada 900 px ia melewati tepi bawah sejauh 76 px, memotong beberapa baris
+  terakhir. Isi daftarnya sendiri sama persis untuk semua akun di properti yang sama — tidak ada
+  penyaring per pengguna maupun per peran.
+- Tinggi daftarnya kini dibatasi ruang yang benar-benar tersedia, dan pindah ke ATAS kotak ketik
+  bila ruang di bawah terlalu sempit. Diuji pada jendela 900, 620, dan 480 px: tidak ada lagi
+  bagian yang keluar layar, seluruh 38 unit terjangkau.
+
 ---
 
 ## Fitur & Perbaikan — 1 Desember 2026

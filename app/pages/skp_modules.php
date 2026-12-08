@@ -1993,7 +1993,15 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
             if (!src || !hid || !dd) return null;
             document.body.appendChild(dd);
             dd.style.cssText = 'display:none;position:fixed;background:#fff;border:1px solid var(--line,#e2e8f0);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);z-index:9000;max-height:260px;overflow-y:auto';
-            function pos() { var r = src.getBoundingClientRect(); dd.style.top = (r.bottom + 2) + 'px'; dd.style.left = r.left + 'px'; dd.style.width = r.width + 'px'; }
+            function pos() {
+                if (window.claraPosDrop) { window.claraPosDrop(src, dd, 260);
+                    return;
+                }
+                var r = src.getBoundingClientRect();
+                dd.style.top = (r.bottom + 2) + 'px';
+                dd.style.left = r.left + 'px';
+                dd.style.width = r.width + 'px';
+            }
             function isi() { return typeof o.isi === 'function' ? o.isi() : o.isi; }
             function render(q) {
                 pos();

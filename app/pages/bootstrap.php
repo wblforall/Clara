@@ -948,6 +948,7 @@ function layout(string $title, callable $body, array $opts = []): void
     </script>
     <script src="assets/flatpickr.min.js"></script>
     <script src="assets/spread-table.js"></script>
+    <script src="assets/dropdown-pos.js?v=<?= (int) @filemtime(__DIR__ . "/../../public/assets/dropdown-pos.js") ?>"></script>
     <script src="assets/mobile-tables.js?v=<?= CSS_VER ?>"></script>
     <script>
     (function(){
