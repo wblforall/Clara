@@ -787,6 +787,34 @@ function _skp_komponen_dari_transaksi(PDO $pdo, int $trxId, int $pid): array
     ], $baris);
 }
 
+/**
+ * Nilai SEMUA lokasi dalam satu rombongan transaksi (bundle_id sama).
+ *
+ * Dokumen perpanjangan paket bersumber pada SATU transaksi, padahal suratnya
+ * memuat beberapa lokasi: tabel "Komponen Paket" menjumlahkan semuanya,
+ * sedangkan Rincian Pembayaran hanya memuat nilai lokasi yang jadi sumber —
+ * dua angka berbeda di satu surat, dan yang ditagih justru yang kecil
+ * (SKP/EW/2026/253, PT. Efata Grasia Indonesia: Rp 16.520.000 dari
+ * Rp 66.080.000).
+ *
+ * Mengembalikan 0.0 bila transaksinya memang berdiri sendiri, sehingga
+ * pemanggilnya bisa memakai nilainya sendiri tanpa percabangan.
+ */
+function _skp_nilai_rombongan(PDO $pdo, int $trxId, int $pid): float
+{
+    if ($trxId <= 0) return 0.0;
+    $bd = $pdo->prepare('SELECT bundle_id FROM transactions
+                          WHERE id = ? AND property_id = ? AND deleted_at IS NULL LIMIT 1');
+    $bd->execute([$trxId, $pid]);
+    $bundle = trim((string) ($bd->fetchColumn() ?: ''));
+    if ($bundle === '') return 0.0;
+    $jm = $pdo->prepare('SELECT COUNT(*) n, COALESCE(SUM(final_amount),0) jml FROM transactions
+                          WHERE property_id = ? AND bundle_id = ? AND deleted_at IS NULL');
+    $jm->execute([$pid, $bundle]);
+    $rk = $jm->fetch(PDO::FETCH_ASSOC) ?: [];
+    if ((int) ($rk['n'] ?? 0) < 2) return 0.0;
+    return (float) ($rk['jml'] ?? 0);
+}
 function _skp_komponen_paket(PDO $pdo, int $offerId, int $pid): array
 {
     // Satu pemuat dipakai bersama halaman Penawaran — kalau tiap halaman punya
@@ -985,17 +1013,8 @@ function skp_form(PDO $pdo): void
     // surat, dan yang ditagih justru yang kecil. Dokumen yang lahir dari
     // Surat Penawaran tidak lewat sini: nilainya sudah nilai paket.
     if (!$offerId && $trxId) {
-        $bd = $pdo->prepare('SELECT bundle_id FROM transactions
-                              WHERE id = ? AND property_id = ? AND deleted_at IS NULL LIMIT 1');
-        $bd->execute([(int) $trxId, $pid]);
-        $bundle = trim((string) ($bd->fetchColumn() ?: ''));
-        if ($bundle !== '') {
-            $jm = $pdo->prepare('SELECT COUNT(*) n, COALESCE(SUM(final_amount),0) jml FROM transactions
-                                  WHERE property_id = ? AND bundle_id = ? AND deleted_at IS NULL');
-            $jm->execute([$pid, $bundle]);
-            $rk = $jm->fetch(PDO::FETCH_ASSOC) ?: [];
-            if ((int) ($rk['n'] ?? 0) >= 2 && (float) ($rk['jml'] ?? 0) > 0) $total = (float) $rk['jml'];
-        }
+        $jmlRombongan = _skp_nilai_rombongan($pdo, (int) $trxId, $pid);
+        if ($jmlRombongan > 0) $total = $jmlRombongan;
     }
     // Dokumen mandiri (Form Utilities / Gudang) menyimpan nilainya SENDIRI di
     // total_amount — itulah angka yang diketik di kotak "Total Biaya Sewa" dan
@@ -3961,6 +3980,16 @@ function skp_approve(PDO $pdo): void
     // Snapshot nilai cetak
     $days  = _skp_days($src['start_date'], $src['end_date']);
     $total = (float) ($src['final_amount'] ?: $src['total_calculated']);
+    /* Dokumen PAKET dari perpanjangan rombongan: nilainya nilai SELURUH lokasi,
+       sama seperti yang dilihat pemeriksa di formulir. Tanpa baris ini surat
+       yang terbit menagih satu lokasi saja, sementara tabel Komponen Paket di
+       atasnya menjumlahkan semuanya — dan angka itu ikut terkunci ke snapshot,
+       jadi cetak ulang pun tidak membetulkannya. */
+    $paketRombongan = false;
+    if (empty($skp['offer_id']) && !empty($skp['transaction_id'])) {
+        $jmlRombongan = _skp_nilai_rombongan($pdo, (int) $skp['transaction_id'], $pid);
+        if ($jmlRombongan > 0) { $total = $jmlRombongan; $paketRombongan = true; }
+    }
     // Dokumen mandiri (Form Utilities / Gudang) menyimpan nilainya SENDIRI di
     // total_amount — itulah angka yang diketik di kotak "Total Biaya Sewa" dan
     // yang dibaca penyewa di surat. Transaksi sumbernya cuma catatan income.
@@ -4037,9 +4066,14 @@ function skp_approve(PDO $pdo): void
         // dan cetakan ulangnya memang tidak boleh berubah — surat yang sudah
         // diserahkan ke client harus tetap sama persis. Baris barunya hanya
         // muncul pada dokumen yang diterbitkan sejak sekarang.
+        /* Pada dokumen paket dari rombongan, tarif tersimpan adalah tarif SATU
+           lokasi — memakainya membuat "Biaya Sewa / Bulan" menyebut seperempat
+           dari yang ditagih. Tarifnya dinolkan supaya angka sebulan diturunkan
+           dari nilai paketnya sendiri; jenis harganya tetap dikirim agar sewa
+           pendek tetap tidak mengarang harga bulanan. */
         'sewa_per_bulan' => clara_sewa_sebulan(
             (string) ($src['pricing_type'] ?? ''),
-            (float) ($amt['rate_m_day'] ?? 0),
+            (float) ($paketRombongan ? 0.0 : ($amt['rate_m_day'] ?? 0)),
             (float) ($src['area_sqm'] ?: $src['unit_area']),
             (float) ($amt['sewa'] ?? 0),
             (string) ($src['start_date'] ?? ''),

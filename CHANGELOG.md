@@ -11,6 +11,26 @@
 
 ---
 
+## Perbaikan — 11 Desember 2026
+
+### Surat paket perpanjangan menagih satu lokasi dari beberapa lokasi
+
+- Dokumen paket yang lahir dari perpanjangan rombongan bersumber pada SATU transaksi,
+  sedangkan suratnya memuat beberapa lokasi. Tabel **Komponen Paket** menjumlahkan semua
+  lokasi, tetapi **Total Biaya Sewa** dan **Grand Total Biaya Area** hanya memuat nilai
+  transaksi sumbernya — dua angka berbeda di satu surat, dan yang ditagih justru yang kecil.
+  Contoh: SKP/EW/2026/253 (PT. Efata Grasia Indonesia, 4 titik GF ISLAND) menyebut
+  Rp 66.080.000 di tabel komponen tetapi menagih Rp 16.520.000.
+- Formulir SKP sebenarnya sudah menjumlahkan seluruh rombongan; yang belum adalah jalur
+  **penerbitan dokumen**, tempat angkanya dibekukan ke salinan beku. Akibatnya pemeriksa
+  menyetujui angka yang benar, lalu surat terbit dengan angka yang lain.
+- Baris **Biaya Sewa / Bulan** ikut dibetulkan: angkanya diturunkan dari tarif satu lokasi,
+  sehingga menyebut sepersekian dari yang ditagih.
+- Surat yang terlanjur terbit dibetulkan dengan `scripts/betulkan_nilai_paket.php`
+  (tanpa `--terapkan` hanya memeriksa).
+
+---
+
 ## Perbaikan — 8 Desember 2026
 
 ### Menambah titik baru di Master tidak lagi berujung "Fatal error"
