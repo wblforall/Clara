@@ -27,6 +27,11 @@
   tersimpan pada semua dokumen termasuk yang bentuknya ringkas, sehingga tanpa centang tersendiri
   ratusan surat ringkas yang sudah terbit akan menumbuhkan satu bagian baru saat dicetak ulang.
   Bawaannya mati — cetakan surat lama tidak berubah satu baris pun.
+- Barisnya duduk di dalam poin **A. Biaya Sewa Area** sebagai butir biasa, satu baris per
+  pembayaran, dengan rentang tanggalnya sebagai keterangan abu-abu di sebelah namanya —
+  mis. *f. Pembayaran Pertama (24 Des. 2026 s.d 23 Jan. 2027) … Rp 26.400.000*. Nilainya sewa
+  sebulan apa adanya; PPN tidak dipecah ulang per pembayaran karena sudah punya barisnya sendiri
+  di atas. Bentuk *Per bulan* tetap merincinya seperti dulu, tidak berubah satu baris pun.
 - Centang yang menyala sementara "Periode Dibayar di Muka" masih 0 dulu tidak mencetak apa pun
   dan tidak menjelaskan apa-apa. Sekarang dokumen seperti itu memakai 2 periode (pertama &
   terakhir), dan kotak di formulir menyebut angka yang sama dengan suratnya.

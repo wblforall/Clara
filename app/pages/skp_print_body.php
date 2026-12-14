@@ -565,6 +565,74 @@ $skpUkuranTtd = $skpDocType === 'sks'
     };
     $ppnKet = 'nilai × 11/12 × 12%';
     ?>
+    <?php
+    /* Penolong tanggal jadwal pembayaran. Dipakai KEDUA bentuk rincian,
+       jadi disiapkan di sini — bentuk ringkas menaruh barisnya di dalam
+       bagian A, bentuk bulanan merincinya sebagai blok tersendiri. */
+    if ($tampilJadwal):
+    $urut = function (int $n): string {
+        return [1 => 'Pertama', 2 => 'Kedua', 3 => 'Ketiga', 4 => 'Keempat', 5 => 'Kelima',
+                6 => 'Keenam', 7 => 'Ketujuh', 8 => 'Kedelapan', 9 => 'Kesembilan',
+                10 => 'Kesepuluh', 11 => 'Kesebelas', 12 => 'Kedua Belas'][$n] ?? ('ke-' . $n);
+    };
+    /* ── PERIODE DIHITUNG DARI TANGGAL KONTRAK, BUKAN BULAN KALENDER ──
+       Sewa jarang mulai tanggal 1. Kontrak 08/11/2026 s.d 07/11/2027
+       berjalan dari tanggal 8 ke tanggal 7, jadi periode pertamanya
+       08/11/2026 s.d 07/12/2026 — melintasi DUA nama bulan sekaligus.
+       Menamainya "November 2026" bukan sekadar kurang teliti: yang
+       membayar akan mengira tagihan berikutnya jatuh 1 Desember,
+       padahal 8 Desember, dan periode terakhirnya pun bergeser satu
+       bulan penuh.
+       Maka yang dicetak RENTANG TANGGALNYA. Kecuali kontrak yang
+       memang mulai tanggal 1: di situ 01/11/2026 s.d 30/11/2026 persis
+       sama dengan "November 2026", dan nama bulan lebih enak dibaca. */
+    $tsMulai = ($sm = (string) ($d['start_date'] ?? '')) !== '' ? strtotime($sm) : false;
+    $tsAkhir = ($se = (string) ($d['end_date'] ?? '')) !== '' ? strtotime($se) : false;
+    /* Tambah bulan yang TIDAK meloncat. strtotime('31 Januari +1 month')
+       menghasilkan 3 Maret; pada kontrak yang mulai akhir bulan seluruh
+       jadwalnya jadi salah. Di sini tanggalnya dijepit ke hari terakhir
+       bulan tujuan — 31 Januari + 1 bulan = 28/29 Februari. */
+    $tambahBulan = static function (int $ts, int $n): int {
+        $th = (int) date('Y', $ts); $bl = (int) date('n', $ts) + $n; $tg = (int) date('j', $ts);
+        $th += (int) floor(($bl - 1) / 12); $bl = (($bl - 1) % 12 + 12) % 12 + 1;
+        $maks = (int) date('t', mktime(12, 0, 0, $bl, 1, $th));
+        return (int) mktime(12, 0, 0, $bl, min($tg, $maks), $th);
+    };
+    $awalKe = fn(int $k): int => $tambahBulan((int) $tsMulai, $k - 1);
+    // Akhir periode = sehari sebelum periode berikutnya mulai, dan tidak
+    // pernah melewati tanggal berakhirnya kontrak.
+    $akhirKe = function (int $k) use ($tambahBulan, $tsMulai, $tsAkhir): int {
+        $t = strtotime('-1 day', $tambahBulan((int) $tsMulai, $k));
+        return $tsAkhir !== false ? min($t, (int) $tsAkhir) : $t;
+    };
+    $namaBulan = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+                  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    /* Tanggal periode ditulis dengan nama bulan, bukan angka: di satu
+       baris yang memuat EMPAT tanggal sekaligus, "08/11/2026 s.d
+       07/12/2026" menuntut pembacanya menerjemahkan angka bulan satu
+       per satu. Harinya tanpa nol di depan — "8", bukan "08".
+       Mei tidak diberi titik: ia nama utuh, bukan singkatan. */
+    $singkatBulan = [1 => 'Jan.', 'Feb.', 'Mar.', 'Apr.', 'Mei', 'Jun.',
+                     'Jul.', 'Agu.', 'Sep.', 'Okt.', 'Nov.', 'Des.'];
+    $tglRapi = static fn(int $ts): string =>
+        (int) date('j', $ts) . ' ' . ($singkatBulan[(int) date('n', $ts)] ?? '') . ' ' . date('Y', $ts);
+    // Mulai tanggal 1 → periodenya memang bulan kalender.
+    $ikutKalender = $tsMulai !== false && (int) date('j', $tsMulai) === 1;
+    /* Keterangan satu rentang periode, mis. periode 2 s.d 11.
+       Dokumen tanpa tanggal mulai (tidak seharusnya ada, tapi pernah)
+       tetap mencetak jadwalnya — hanya tanpa keterangan periode. */
+    $rentang = function (int $dari, int $sampai) use (
+        $tsMulai, $awalKe, $akhirKe, $namaBulan, $ikutKalender, $tglRapi
+    ): string {
+        if ($tsMulai === false) return '';
+        if ($ikutKalender) {
+            $n = fn(int $k): string => ($namaBulan[(int) date('n', $awalKe($k))] ?? '') . ' ' . date('Y', $awalKe($k));
+            return ' (' . ($dari === $sampai ? $n($dari) : $n($dari) . ' s.d ' . $n($sampai)) . ')';
+        }
+        return ' (' . $tglRapi($awalKe($dari)) . ' s.d ' . $tglRapi($akhirKe($sampai)) . ')';
+    };
+    endif;
+    ?>
     <?php if ($rinciBulanan): ?>
         <tr><td class="lbl"><?= $bagian() ?>Biaya Sewa Area</td><td class="amt"></td></tr>
         <?php
@@ -773,6 +841,39 @@ $skpUkuranTtd = $skpDocType === 'sks'
             }
         }
 
+        /* ── JADWAL PEMBAYARAN, DI DALAM BAGIAN A ──
+           Barisnya duduk sebagai butir biasa di bawah nilai sewa, bukan sebagai
+           bagian tersendiri: yang dibaca client adalah "kapan bayar, berapa",
+           dan satu baris per pembayaran sudah menjawab itu. Rentang tanggalnya
+           jadi keterangan abu-abu di sebelah namanya, sama seperti keterangan
+           "(12 m² × Rp 2.200.000)" di atasnya.
+
+           Nilainya sewa SEBULAN apa adanya — tanpa PPN dipecah per pembayaran.
+           PPN sudah punya barisnya sendiri di atas, dan mengulanginya per
+           periode membuat satu surat memuat angka pajak yang sama berkali-kali.
+
+           TIDAK ikut dilebur (tanpa kunci 'lebur'): dua pembayaran yang
+           nilainya memang sama persis harus tetap tercetak dua baris. */
+        if ($tampilJadwal) {
+            $sewaSebulanJadwal = (float) ($d['sewa_per_bulan'] ?? 0);
+            if ($sewaSebulanJadwal <= 0) $sewaSebulanJadwal = round((float) ($a['sewa'] ?? 0) / $bulanSewa);
+            if ($dpPeriode === 2 && $bulanSewa >= 2) {
+                // Pertama & TERAKHIR — dua rentang yang tidak bersambung.
+                $barisA[] = ['label' => 'Pembayaran Pertama', 'note' => trim($rentang(1, 1), ' ()'),
+                             'amount' => $sewaSebulanJadwal];
+                $barisA[] = ['label' => 'Pembayaran Terakhir',
+                             'note' => trim($rentang($bulanSewa, $bulanSewa), ' ()'),
+                             'amount' => $sewaSebulanJadwal];
+            } else {
+                // Satu baris per periode yang dibayar di muka, berurutan.
+                for ($k = 1; $k <= $dpPeriode; $k++) {
+                    $barisA[] = ['label' => 'Pembayaran ' . ($dpPeriode === 1 ? 'Pertama' : 'Periode ' . $urut($k)),
+                                 'note' => trim($rentang($k, $k), ' ()'),
+                                 'amount' => $sewaSebulanJadwal];
+                }
+            }
+        }
+
         foreach (clara_rincian_rapi($barisA) as $b) {
             $gaya  = !empty($b['minus']) ? ' style="color:#b91c1c"' : '';
             $nilai = array_key_exists('teks', $b)
@@ -840,69 +941,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
        periode PERTAMA dan TERAKHIR sekaligus — sisanya ditagih per bulan.
        Jumlah periodenya dipilih di formulir; 0 = jadwalnya tidak dicetak
        (dokumen yang term-nya diatur tersendiri di kontrak). */
-    if ($tampilJadwal):
-        $urut = function (int $n): string {
-            return [1 => 'Pertama', 2 => 'Kedua', 3 => 'Ketiga', 4 => 'Keempat', 5 => 'Kelima',
-                    6 => 'Keenam', 7 => 'Ketujuh', 8 => 'Kedelapan', 9 => 'Kesembilan',
-                    10 => 'Kesepuluh', 11 => 'Kesebelas', 12 => 'Kedua Belas'][$n] ?? ('ke-' . $n);
-        };
-        /* ── PERIODE DIHITUNG DARI TANGGAL KONTRAK, BUKAN BULAN KALENDER ──
-           Sewa jarang mulai tanggal 1. Kontrak 08/11/2026 s.d 07/11/2027
-           berjalan dari tanggal 8 ke tanggal 7, jadi periode pertamanya
-           08/11/2026 s.d 07/12/2026 — melintasi DUA nama bulan sekaligus.
-           Menamainya "November 2026" bukan sekadar kurang teliti: yang
-           membayar akan mengira tagihan berikutnya jatuh 1 Desember,
-           padahal 8 Desember, dan periode terakhirnya pun bergeser satu
-           bulan penuh.
-           Maka yang dicetak RENTANG TANGGALNYA. Kecuali kontrak yang
-           memang mulai tanggal 1: di situ 01/11/2026 s.d 30/11/2026 persis
-           sama dengan "November 2026", dan nama bulan lebih enak dibaca. */
-        $tsMulai = ($sm = (string) ($d['start_date'] ?? '')) !== '' ? strtotime($sm) : false;
-        $tsAkhir = ($se = (string) ($d['end_date'] ?? '')) !== '' ? strtotime($se) : false;
-        /* Tambah bulan yang TIDAK meloncat. strtotime('31 Januari +1 month')
-           menghasilkan 3 Maret; pada kontrak yang mulai akhir bulan seluruh
-           jadwalnya jadi salah. Di sini tanggalnya dijepit ke hari terakhir
-           bulan tujuan — 31 Januari + 1 bulan = 28/29 Februari. */
-        $tambahBulan = static function (int $ts, int $n): int {
-            $th = (int) date('Y', $ts); $bl = (int) date('n', $ts) + $n; $tg = (int) date('j', $ts);
-            $th += (int) floor(($bl - 1) / 12); $bl = (($bl - 1) % 12 + 12) % 12 + 1;
-            $maks = (int) date('t', mktime(12, 0, 0, $bl, 1, $th));
-            return (int) mktime(12, 0, 0, $bl, min($tg, $maks), $th);
-        };
-        $awalKe = fn(int $k): int => $tambahBulan((int) $tsMulai, $k - 1);
-        // Akhir periode = sehari sebelum periode berikutnya mulai, dan tidak
-        // pernah melewati tanggal berakhirnya kontrak.
-        $akhirKe = function (int $k) use ($tambahBulan, $tsMulai, $tsAkhir): int {
-            $t = strtotime('-1 day', $tambahBulan((int) $tsMulai, $k));
-            return $tsAkhir !== false ? min($t, (int) $tsAkhir) : $t;
-        };
-        $namaBulan = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-                      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-        /* Tanggal periode ditulis dengan nama bulan, bukan angka: di satu
-           baris yang memuat EMPAT tanggal sekaligus, "08/11/2026 s.d
-           07/12/2026" menuntut pembacanya menerjemahkan angka bulan satu
-           per satu. Harinya tanpa nol di depan — "8", bukan "08".
-           Mei tidak diberi titik: ia nama utuh, bukan singkatan. */
-        $singkatBulan = [1 => 'Jan.', 'Feb.', 'Mar.', 'Apr.', 'Mei', 'Jun.',
-                         'Jul.', 'Agu.', 'Sep.', 'Okt.', 'Nov.', 'Des.'];
-        $tglRapi = static fn(int $ts): string =>
-            (int) date('j', $ts) . ' ' . ($singkatBulan[(int) date('n', $ts)] ?? '') . ' ' . date('Y', $ts);
-        // Mulai tanggal 1 → periodenya memang bulan kalender.
-        $ikutKalender = $tsMulai !== false && (int) date('j', $tsMulai) === 1;
-        /* Keterangan satu rentang periode, mis. periode 2 s.d 11.
-           Dokumen tanpa tanggal mulai (tidak seharusnya ada, tapi pernah)
-           tetap mencetak jadwalnya — hanya tanpa keterangan periode. */
-        $rentang = function (int $dari, int $sampai) use (
-            $tsMulai, $awalKe, $akhirKe, $namaBulan, $ikutKalender, $tglRapi
-        ): string {
-            if ($tsMulai === false) return '';
-            if ($ikutKalender) {
-                $n = fn(int $k): string => ($namaBulan[(int) date('n', $awalKe($k))] ?? '') . ' ' . date('Y', $awalKe($k));
-                return ' (' . ($dari === $sampai ? $n($dari) : $n($dari) . ' s.d ' . $n($sampai)) . ')';
-            }
-            return ' (' . $tglRapi($awalKe($dari)) . ' s.d ' . $tglRapi($akhirKe($sampai)) . ')';
-        };
-
+    if ($tampilJadwal && $rinciBulanan):
         if ($dpPeriode === 2 && $bulanSewa >= 2) {
             // Periode pertama & TERAKHIR — dua rentang yang tidak bersambung,
             // jadi masing-masing ditulis sendiri.
@@ -959,13 +998,6 @@ $skpUkuranTtd = $skpDocType === 'sks'
                . '<td class="amt">' . $rp($total) . $imbuh . '</td></tr>';
         };
 
-        /* Bentuk bulanan menyambung langsung di bawah Grand Total, persis
-           seperti sejak dulu — surat yang sudah terbit tidak boleh berubah
-           bentuk saat dicetak ulang. Bentuk ringkas baru mengenal jadwal ini,
-           jadi di sana ia berdiri sebagai bagian tersendiri dan diberi kepala. */
-        if (!$rinciBulanan) {
-            echo '<tr><td class="lbl">' . $bagian() . 'Jadwal Pembayaran</td><td class="amt"></td></tr>';
-        }
         $mulaiBagian();
         $rinciPeriode($lblMuka, (float) $dpPeriode, '');
         if ($sisaSampai >= $sisaDari) {
