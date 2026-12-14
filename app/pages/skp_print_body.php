@@ -495,63 +495,69 @@ $skpUkuranTtd = $skpDocType === 'sks'
     $bulanSewa     = max(1, (int) ($d['bulan_sewa'] ?? 0));
     $satuanListrik = max(1, (int) ($d['listrik_satuan'] ?? 0));
     $dpPeriode     = max(0, min($bulanSewa, (int) ($d['dp_periode'] ?? 0)));
+    /* Jadwal pembayaran dicetak bila ada periode di muka. Bentuk RINGKAS
+       memerlukan centang tersendiri (migrasi 119): jumlah periode tersimpan
+       pada semua dokumen, juga yang bentuknya ringkas, sehingga tanpa centang
+       itu ratusan surat ringkas yang sudah terbit akan mendadak menumbuhkan
+       jadwal pembayaran begitu dicetak ulang. */
+    $tampilJadwal  = $dpPeriode > 0 && ($rinciBulanan || !empty($d['jadwal_bayar']));
     $depNote       = trim((string) ($d['deposit_note'] ?? ''));
     // Dipakai kedua bentuk, jadi disetel di sini — bukan di tengah daftar baris
     // seperti dulu, ketika hanya satu bentuk yang memerlukannya.
     $depLunas      = !empty($a['deposit_paid']);
     ?>
-    <div class="bagian<?= $rinciBulanan && $dpPeriode > 0 ? ' panjang' : '' ?><?= skp_potong_kelas() ?>">
+    <div class="bagian<?= $tampilJadwal ? ' panjang' : '' ?><?= skp_potong_kelas() ?>">
     <div class="sec">Rincian Pembayaran Sewa</div>
     <table class="pay">
+    <?php
+    /* Angka per bulan diturunkan dari nilai yang SUDAH dibekukan, bukan
+       dihitung ulang dari tarif: yang ditagih adalah totalnya, dan baris
+       per bulan tidak boleh menghasilkan jumlah yang berbeda dari itu.
+       Untuk kontrak bulanan pembagiannya memang bulat — total sewa = harga
+       per bulan x jumlah bulan — jadi keduanya selalu cocok. */
+    $sewaTotal = (float) ($a['sewa'] ?? 0);
+    $sewaBulan = (float) ($d['sewa_per_bulan'] ?? 0);
+    if ($sewaBulan <= 0) $sewaBulan = round($sewaTotal / $bulanSewa);
+    /* Pembulatan PPN ikut dokumennya (migrasi 117) — di sini pun, supaya
+       angka per bulan pada bentuk bulanan tidak berbeda dari totalnya. */
+    $ppnKeBawahDoc = !empty($d['ppn_bulat_bawah']);
+    $bulatPpnDoc   = $ppnKeBawahDoc ? fn(float $v): float => floor($v) : fn(float $v): float => round($v);
+    $ppnSewaBulan = $kenaPpn ? $bulatPpnDoc($sewaBulan * 11 / 12 * 0.12) : 0.0;
+    $sewaBulanPpn = $sewaBulan + $ppnSewaBulan;
+    $sewaTotalPpn = $sewaTotal + (float) ($a['ppn_sewa'] ?? 0);
+
+    /* Harga per m² per bulan — dasar yang dipakai sales saat menawar, dan
+       yang dipakai penyewa membandingkan dengan unit lain. Diturunkan dari
+       harga per bulan DIBAGI LUAS, bukan dari tarif tersimpan: pada kontrak
+       berharga paket tarif tersimpan bukan harga per m² sama sekali, dan
+       mencetaknya apa adanya akan menyesatkan. */
+    $luasSewa   = (float) ($d['area'] ?? 0);
+    $perM2Bulan = $luasSewa > 0 ? round($sewaBulan / $luasSewa) : 0.0;
+
+    $listrikTotal = (float) ($a['listrik'] ?? 0);
+    $listrikBulan = $listrikTotal > 0 ? round($listrikTotal / $satuanListrik) : 0.0;
+    $ppnListrikBulan = $kenaPpn ? $bulatPpnDoc($listrikBulan * 11 / 12 * 0.12) : 0.0;
+    $listrikBulanPpn = $listrikBulan + $ppnListrikBulan;
+    $listrikTotalPpn = $listrikTotal + (float) ($a['ppn_listrik'] ?? 0);
+
+    // Huruf bagian (A, B, C, ...) dibagikan BERJALAN: bagian listrik dan
+    // service charge boleh tidak ada, dan hurufnya tidak pernah meloncat.
+    $hurufBagian = 0;
+    $bagian = function () use (&$hurufBagian) { return chr(65 + $hurufBagian++) . '. '; };
+    // Huruf butir di dalam bagian, direset tiap ganti bagian.
+    $butirKe = 0;
+    $butir   = function () use (&$butirKe) { return chr(97 + $butirKe++) . '. '; };
+    $mulaiBagian = function () use (&$butirKe) { $butirKe = 0; };
+    $baris = function (string $label, $nilai, string $ket = '', bool $minus = false) use ($rp, $butir) {
+        $gaya = $minus ? ' style="color:#b91c1c"' : '';
+        echo '<tr><td class="lbl sub"' . $gaya . '>' . $butir() . $label
+           . ($ket !== '' ? ' <span class="muted">(' . $ket . ')</span>' : '')
+           . '</td><td class="amt"' . $gaya . '>'
+           . ($minus ? '- ' : '') . (is_string($nilai) ? $nilai : $rp($nilai)) . '</td></tr>';
+    };
+    $ppnKet = 'nilai × 11/12 × 12%';
+    ?>
     <?php if ($rinciBulanan): ?>
-        <?php
-        /* Angka per bulan diturunkan dari nilai yang SUDAH dibekukan, bukan
-           dihitung ulang dari tarif: yang ditagih adalah totalnya, dan baris
-           per bulan tidak boleh menghasilkan jumlah yang berbeda dari itu.
-           Untuk kontrak bulanan pembagiannya memang bulat — total sewa = harga
-           per bulan x jumlah bulan — jadi keduanya selalu cocok. */
-        $sewaTotal = (float) ($a['sewa'] ?? 0);
-        $sewaBulan = (float) ($d['sewa_per_bulan'] ?? 0);
-        if ($sewaBulan <= 0) $sewaBulan = round($sewaTotal / $bulanSewa);
-        /* Pembulatan PPN ikut dokumennya (migrasi 117) — di sini pun, supaya
-           angka per bulan pada bentuk bulanan tidak berbeda dari totalnya. */
-        $ppnKeBawahDoc = !empty($d['ppn_bulat_bawah']);
-        $bulatPpnDoc   = $ppnKeBawahDoc ? fn(float $v): float => floor($v) : fn(float $v): float => round($v);
-        $ppnSewaBulan = $kenaPpn ? $bulatPpnDoc($sewaBulan * 11 / 12 * 0.12) : 0.0;
-        $sewaBulanPpn = $sewaBulan + $ppnSewaBulan;
-        $sewaTotalPpn = $sewaTotal + (float) ($a['ppn_sewa'] ?? 0);
-
-        /* Harga per m² per bulan — dasar yang dipakai sales saat menawar, dan
-           yang dipakai penyewa membandingkan dengan unit lain. Diturunkan dari
-           harga per bulan DIBAGI LUAS, bukan dari tarif tersimpan: pada kontrak
-           berharga paket tarif tersimpan bukan harga per m² sama sekali, dan
-           mencetaknya apa adanya akan menyesatkan. */
-        $luasSewa   = (float) ($d['area'] ?? 0);
-        $perM2Bulan = $luasSewa > 0 ? round($sewaBulan / $luasSewa) : 0.0;
-
-        $listrikTotal = (float) ($a['listrik'] ?? 0);
-        $listrikBulan = $listrikTotal > 0 ? round($listrikTotal / $satuanListrik) : 0.0;
-        $ppnListrikBulan = $kenaPpn ? $bulatPpnDoc($listrikBulan * 11 / 12 * 0.12) : 0.0;
-        $listrikBulanPpn = $listrikBulan + $ppnListrikBulan;
-        $listrikTotalPpn = $listrikTotal + (float) ($a['ppn_listrik'] ?? 0);
-
-        // Huruf bagian (A, B, C, ...) dibagikan BERJALAN: bagian listrik dan
-        // service charge boleh tidak ada, dan hurufnya tidak pernah meloncat.
-        $hurufBagian = 0;
-        $bagian = function () use (&$hurufBagian) { return chr(65 + $hurufBagian++) . '. '; };
-        // Huruf butir di dalam bagian, direset tiap ganti bagian.
-        $butirKe = 0;
-        $butir   = function () use (&$butirKe) { return chr(97 + $butirKe++) . '. '; };
-        $mulaiBagian = function () use (&$butirKe) { $butirKe = 0; };
-        $baris = function (string $label, $nilai, string $ket = '', bool $minus = false) use ($rp, $butir) {
-            $gaya = $minus ? ' style="color:#b91c1c"' : '';
-            echo '<tr><td class="lbl sub"' . $gaya . '>' . $butir() . $label
-               . ($ket !== '' ? ' <span class="muted">(' . $ket . ')</span>' : '')
-               . '</td><td class="amt"' . $gaya . '>'
-               . ($minus ? '- ' : '') . (is_string($nilai) ? $nilai : $rp($nilai)) . '</td></tr>';
-        };
-        $ppnKet = 'nilai × 11/12 × 12%';
-        ?>
         <tr><td class="lbl"><?= $bagian() ?>Biaya Sewa Area</td><td class="amt"></td></tr>
         <?php
         $mulaiBagian();
@@ -617,141 +623,6 @@ $skpUkuranTtd = $skpDocType === 'sks'
         <?php endif; ?>
         <tr class="grand"><td class="lbl"><?= $bagian() ?>Grand Total Biaya Sewa Area<?= $depLunas ? ' <span class="muted">(di luar Security Deposit)</span>' : '' ?></td>
             <td class="amt"><?= $rp($a['grand_total'] ?? 0) ?></td></tr>
-        <?php
-        /* Jadwal pembayaran. Yang dibayar di muka pada surat kertas adalah
-           periode PERTAMA dan TERAKHIR sekaligus — sisanya ditagih per bulan.
-           Jumlah periodenya dipilih di formulir; 0 = jadwalnya tidak dicetak
-           (dokumen yang term-nya diatur tersendiri di kontrak). */
-        if ($dpPeriode > 0):
-            $urut = function (int $n): string {
-                return [1 => 'Pertama', 2 => 'Kedua', 3 => 'Ketiga', 4 => 'Keempat', 5 => 'Kelima',
-                        6 => 'Keenam', 7 => 'Ketujuh', 8 => 'Kedelapan', 9 => 'Kesembilan',
-                        10 => 'Kesepuluh', 11 => 'Kesebelas', 12 => 'Kedua Belas'][$n] ?? ('ke-' . $n);
-            };
-            /* ── PERIODE DIHITUNG DARI TANGGAL KONTRAK, BUKAN BULAN KALENDER ──
-               Sewa jarang mulai tanggal 1. Kontrak 08/11/2026 s.d 07/11/2027
-               berjalan dari tanggal 8 ke tanggal 7, jadi periode pertamanya
-               08/11/2026 s.d 07/12/2026 — melintasi DUA nama bulan sekaligus.
-               Menamainya "November 2026" bukan sekadar kurang teliti: yang
-               membayar akan mengira tagihan berikutnya jatuh 1 Desember,
-               padahal 8 Desember, dan periode terakhirnya pun bergeser satu
-               bulan penuh.
-               Maka yang dicetak RENTANG TANGGALNYA. Kecuali kontrak yang
-               memang mulai tanggal 1: di situ 01/11/2026 s.d 30/11/2026 persis
-               sama dengan "November 2026", dan nama bulan lebih enak dibaca. */
-            $tsMulai = ($sm = (string) ($d['start_date'] ?? '')) !== '' ? strtotime($sm) : false;
-            $tsAkhir = ($se = (string) ($d['end_date'] ?? '')) !== '' ? strtotime($se) : false;
-            /* Tambah bulan yang TIDAK meloncat. strtotime('31 Januari +1 month')
-               menghasilkan 3 Maret; pada kontrak yang mulai akhir bulan seluruh
-               jadwalnya jadi salah. Di sini tanggalnya dijepit ke hari terakhir
-               bulan tujuan — 31 Januari + 1 bulan = 28/29 Februari. */
-            $tambahBulan = static function (int $ts, int $n): int {
-                $th = (int) date('Y', $ts); $bl = (int) date('n', $ts) + $n; $tg = (int) date('j', $ts);
-                $th += (int) floor(($bl - 1) / 12); $bl = (($bl - 1) % 12 + 12) % 12 + 1;
-                $maks = (int) date('t', mktime(12, 0, 0, $bl, 1, $th));
-                return (int) mktime(12, 0, 0, $bl, min($tg, $maks), $th);
-            };
-            $awalKe = fn(int $k): int => $tambahBulan((int) $tsMulai, $k - 1);
-            // Akhir periode = sehari sebelum periode berikutnya mulai, dan tidak
-            // pernah melewati tanggal berakhirnya kontrak.
-            $akhirKe = function (int $k) use ($tambahBulan, $tsMulai, $tsAkhir): int {
-                $t = strtotime('-1 day', $tambahBulan((int) $tsMulai, $k));
-                return $tsAkhir !== false ? min($t, (int) $tsAkhir) : $t;
-            };
-            $namaBulan = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-                          'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
-            /* Tanggal periode ditulis dengan nama bulan, bukan angka: di satu
-               baris yang memuat EMPAT tanggal sekaligus, "08/11/2026 s.d
-               07/12/2026" menuntut pembacanya menerjemahkan angka bulan satu
-               per satu. Harinya tanpa nol di depan — "8", bukan "08".
-               Mei tidak diberi titik: ia nama utuh, bukan singkatan. */
-            $singkatBulan = [1 => 'Jan.', 'Feb.', 'Mar.', 'Apr.', 'Mei', 'Jun.',
-                             'Jul.', 'Agu.', 'Sep.', 'Okt.', 'Nov.', 'Des.'];
-            $tglRapi = static fn(int $ts): string =>
-                (int) date('j', $ts) . ' ' . ($singkatBulan[(int) date('n', $ts)] ?? '') . ' ' . date('Y', $ts);
-            // Mulai tanggal 1 → periodenya memang bulan kalender.
-            $ikutKalender = $tsMulai !== false && (int) date('j', $tsMulai) === 1;
-            /* Keterangan satu rentang periode, mis. periode 2 s.d 11.
-               Dokumen tanpa tanggal mulai (tidak seharusnya ada, tapi pernah)
-               tetap mencetak jadwalnya — hanya tanpa keterangan periode. */
-            $rentang = function (int $dari, int $sampai) use (
-                $tsMulai, $awalKe, $akhirKe, $namaBulan, $ikutKalender, $tglRapi
-            ): string {
-                if ($tsMulai === false) return '';
-                if ($ikutKalender) {
-                    $n = fn(int $k): string => ($namaBulan[(int) date('n', $awalKe($k))] ?? '') . ' ' . date('Y', $awalKe($k));
-                    return ' (' . ($dari === $sampai ? $n($dari) : $n($dari) . ' s.d ' . $n($sampai)) . ')';
-                }
-                return ' (' . $tglRapi($awalKe($dari)) . ' s.d ' . $tglRapi($akhirKe($sampai)) . ')';
-            };
-
-            if ($dpPeriode === 2 && $bulanSewa >= 2) {
-                // Periode pertama & TERAKHIR — dua rentang yang tidak bersambung,
-                // jadi masing-masing ditulis sendiri.
-                $lblMuka = 'Pembayaran Periode Pertama' . $rentang(1, 1)
-                         . ' dan Terakhir' . $rentang($bulanSewa, $bulanSewa);
-                $sisaDari = 2; $sisaSampai = $bulanSewa - 1;
-            } elseif ($dpPeriode === 1) {
-                $lblMuka = 'Pembayaran Periode Pertama' . $rentang(1, 1);
-                $sisaDari = 2; $sisaSampai = $bulanSewa;
-            } else {
-                $lblMuka = 'Pembayaran Periode Pertama s.d ' . $urut($dpPeriode) . $rentang(1, $dpPeriode);
-                $sisaDari = $dpPeriode + 1; $sisaSampai = $bulanSewa;
-            }
-            /* ── TIAP PERIODE DIURAIKAN, BUKAN SATU ANGKA JADI ──
-               Sebelumnya satu periode dicetak sebagai satu nominal: "Pembayaran
-               Periode Pertama dan Terakhir ... Rp 51.282.000". Angkanya benar,
-               tapi tidak bisa dicocokkan client dengan apa pun di bagian A —
-               di sana yang tertulis Rp 23.100.000 dan Rp 2.541.000 per bulan,
-               sedangkan yang ditagih dua periode sekaligus. Jarak antara kedua
-               angka itu harus dihitung sendiri oleh yang membaca, dan tiap kali
-               ada yang keliru menghitungnya, yang ditanyakan ke PIC adalah
-               "kenapa tagihannya lebih besar dari yang di surat".
-               Maka kepalanya tetap nama periode + rentang tanggalnya, lalu di
-               bawahnya komponennya dipecah sampai bertemu angka transfer. */
-            $rinciPeriode = function (string $label, float $kali, string $imbuh) use (
-                $butir, $rp, $kenaPpn, $sewaBulan, $ppnSewaBulan, $sewaBulanPpn,
-                $listrikTotal, $listrikBulan, $ppnListrikBulan, $listrikBulanPpn
-            ): void {
-                $adaListrik = $listrikTotal > 0;
-                $komponen = [['Biaya Sewa', $sewaBulan * $kali]];
-                if ($kenaPpn)   { $komponen[] = ['PPN 12%', $ppnSewaBulan * $kali]; }
-                if ($adaListrik) {
-                    $komponen[] = ['Biaya Listrik', $listrikBulan * $kali];
-                    if ($kenaPpn) { $komponen[] = ['PPN Listrik 12%', $ppnListrikBulan * $kali]; }
-                }
-                $total = ($sewaBulanPpn + ($adaListrik ? $listrikBulanPpn : 0.0)) * $kali;
-
-                /* Sewa tanpa PPN dan tanpa listrik tidak punya yang bisa
-                   dipecah: komponennya cuma satu dan nilainya sama persis
-                   dengan totalnya. Mencetaknya tetap dua baris hanya akan
-                   mengulang nominal yang sama — bentuk lamanya yang benar. */
-                if (count($komponen) < 2) {
-                    echo '<tr><td class="lbl sub">' . $butir() . $label . '</td>'
-                       . '<td class="amt">' . $rp($total) . $imbuh . '</td></tr>';
-                    return;
-                }
-                echo '<tr><td class="lbl sub">' . $butir() . $label . '</td><td class="amt"></td></tr>';
-                foreach ($komponen as [$nama, $nilai]) {
-                    echo '<tr><td class="lbl sub2">&ndash; ' . $nama . '</td>'
-                       . '<td class="amt lemah">' . $rp($nilai) . $imbuh . '</td></tr>';
-                }
-                echo '<tr><td class="lbl sub2">&ndash; Biaya Sewa'
-                   . ($adaListrik ? ' + Listrik' : '') . ($kenaPpn ? ' + PPN' : '') . '</td>'
-                   . '<td class="amt">' . $rp($total) . $imbuh . '</td></tr>';
-            };
-
-            $mulaiBagian();
-            $rinciPeriode($lblMuka, (float) $dpPeriode, '');
-            if ($sisaSampai >= $sisaDari) {
-                $lblSisa = $sisaSampai === $sisaDari
-                    ? 'Pembayaran Periode ' . $urut($sisaDari)
-                    : 'Pembayaran Periode ' . $urut($sisaDari) . ' s.d ' . $urut($sisaSampai);
-                $rinciPeriode($lblSisa . $rentang($sisaDari, $sisaSampai), 1.0,
-                              ' <span class="muted">/ Bulan</span>');
-            }
-        endif;
-        ?>
     <?php else: ?>
         <?php /* Dua centang per dokumen, keduanya mati sebagai bawaan sehingga
                  surat lain tetap apa adanya. Dokumen yang sudah terbit membawa
@@ -764,7 +635,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
         $ringkasRin        = !empty($d['rincian_ringkas']);
         $sembunyiSewaBulan = !empty($d['sewa_bulan_sembunyi']);
         ?>
-        <tr><td class="lbl">A. Biaya Sewa Area</td><td class="amt"></td></tr>
+        <tr><td class="lbl"><?= $bagian() ?>Biaya Sewa Area</td><td class="amt"></td></tr>
         <?php
         /*
          * Barisnya DISUSUN DULU sebagai daftar, baru dicetak.
@@ -914,11 +785,9 @@ $skpUkuranTtd = $skpDocType === 'sks'
         <?php
         $depLunas  = !empty($a['deposit_paid']);
         $adaDep    = (float) ($a['deposit'] ?? 0) > 0 || $depLunas;
-        $hurufRin  = 1; // A sudah dipakai "Biaya Sewa Area"
-        $bagianRin = function () use (&$hurufRin) { return chr(65 + $hurufRin++) . '. '; };
         ?>
         <?php if ($adaDep || !$ringkasRin): ?>
-        <tr><td class="lbl"<?= $depLunas ? ' style="color:#166534"' : '' ?>><?= $bagianRin() ?>Jaminan Area (Security Deposit)</td>
+        <tr><td class="lbl"<?= $depLunas ? ' style="color:#166534"' : '' ?>><?= $bagian() ?>Jaminan Area (Security Deposit)</td>
             <td class="amt"<?= $depLunas ? ' style="color:#166534;font-weight:bold"' : '' ?>><?= $rp($a['deposit'] ?? 0) ?><?= $depLunas ? ' (Sudah Dibayarkan)' : '' ?></td></tr>
         <?php endif; ?>
         <?php /* Service Charge ditagih per bulan — tercetak sebagai blok sendiri
@@ -935,7 +804,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
         <?php endif; ?>
         <?php $adaSc = (float) ($a['sc_bulanan'] ?? 0) > 0; ?>
         <?php if ($adaSc): $abjad = 0; ?>
-        <tr><td class="lbl"><?= $bagianRin() ?>Service Charge</td><td class="amt"></td></tr>
+        <tr><td class="lbl"><?= $bagian() ?>Service Charge</td><td class="amt"></td></tr>
         <tr><td class="lbl">&nbsp;&nbsp;&nbsp;<?= $ab() ?>Biaya SC / bulan</td><td class="amt"><?= $rp($a['sc_bulanan']) ?></td></tr>
         <?php if ($kenaPpn): ?>
         <tr><td class="lbl">&nbsp;&nbsp;&nbsp;<?= $ab() ?>PPN 12% <span class="muted">(nilai × 11/12 × 12%)</span></td><td class="amt"><?= $rp($a['sc_ppn_bulan'] ?? 0) ?></td></tr>
@@ -955,9 +824,151 @@ $skpUkuranTtd = $skpDocType === 'sks'
         $tampilGrand = !$ringkasRin || $adaSc || abs($grandRin - $subAkhirRin) > 0.5;
         ?>
         <?php if ($tampilGrand): ?>
-        <tr class="grand"><td class="lbl"><?= $bagianRin() ?><?= $adaSc ? 'Total Biaya Sewa + SC' . ($kenaPpn ? ' Inc. PPN' : '') : 'Grand Total Biaya Area' ?><?= $depLunas ? ' <span class="muted">(di luar Security Deposit)</span>' : '' ?></td><td class="amt"><?= $rp($grandRin) ?></td></tr>
+        <tr class="grand"><td class="lbl"><?= $bagian() ?><?= $adaSc ? 'Total Biaya Sewa + SC' . ($kenaPpn ? ' Inc. PPN' : '') : 'Grand Total Biaya Area' ?><?= $depLunas ? ' <span class="muted">(di luar Security Deposit)</span>' : '' ?></td><td class="amt"><?= $rp($grandRin) ?></td></tr>
         <?php endif; ?>
     <?php endif; /* bentuk rincian */ ?>
+    <?php
+    /* Jadwal pembayaran. Yang dibayar di muka pada surat kertas adalah
+       periode PERTAMA dan TERAKHIR sekaligus — sisanya ditagih per bulan.
+       Jumlah periodenya dipilih di formulir; 0 = jadwalnya tidak dicetak
+       (dokumen yang term-nya diatur tersendiri di kontrak). */
+    if ($tampilJadwal):
+        $urut = function (int $n): string {
+            return [1 => 'Pertama', 2 => 'Kedua', 3 => 'Ketiga', 4 => 'Keempat', 5 => 'Kelima',
+                    6 => 'Keenam', 7 => 'Ketujuh', 8 => 'Kedelapan', 9 => 'Kesembilan',
+                    10 => 'Kesepuluh', 11 => 'Kesebelas', 12 => 'Kedua Belas'][$n] ?? ('ke-' . $n);
+        };
+        /* ── PERIODE DIHITUNG DARI TANGGAL KONTRAK, BUKAN BULAN KALENDER ──
+           Sewa jarang mulai tanggal 1. Kontrak 08/11/2026 s.d 07/11/2027
+           berjalan dari tanggal 8 ke tanggal 7, jadi periode pertamanya
+           08/11/2026 s.d 07/12/2026 — melintasi DUA nama bulan sekaligus.
+           Menamainya "November 2026" bukan sekadar kurang teliti: yang
+           membayar akan mengira tagihan berikutnya jatuh 1 Desember,
+           padahal 8 Desember, dan periode terakhirnya pun bergeser satu
+           bulan penuh.
+           Maka yang dicetak RENTANG TANGGALNYA. Kecuali kontrak yang
+           memang mulai tanggal 1: di situ 01/11/2026 s.d 30/11/2026 persis
+           sama dengan "November 2026", dan nama bulan lebih enak dibaca. */
+        $tsMulai = ($sm = (string) ($d['start_date'] ?? '')) !== '' ? strtotime($sm) : false;
+        $tsAkhir = ($se = (string) ($d['end_date'] ?? '')) !== '' ? strtotime($se) : false;
+        /* Tambah bulan yang TIDAK meloncat. strtotime('31 Januari +1 month')
+           menghasilkan 3 Maret; pada kontrak yang mulai akhir bulan seluruh
+           jadwalnya jadi salah. Di sini tanggalnya dijepit ke hari terakhir
+           bulan tujuan — 31 Januari + 1 bulan = 28/29 Februari. */
+        $tambahBulan = static function (int $ts, int $n): int {
+            $th = (int) date('Y', $ts); $bl = (int) date('n', $ts) + $n; $tg = (int) date('j', $ts);
+            $th += (int) floor(($bl - 1) / 12); $bl = (($bl - 1) % 12 + 12) % 12 + 1;
+            $maks = (int) date('t', mktime(12, 0, 0, $bl, 1, $th));
+            return (int) mktime(12, 0, 0, $bl, min($tg, $maks), $th);
+        };
+        $awalKe = fn(int $k): int => $tambahBulan((int) $tsMulai, $k - 1);
+        // Akhir periode = sehari sebelum periode berikutnya mulai, dan tidak
+        // pernah melewati tanggal berakhirnya kontrak.
+        $akhirKe = function (int $k) use ($tambahBulan, $tsMulai, $tsAkhir): int {
+            $t = strtotime('-1 day', $tambahBulan((int) $tsMulai, $k));
+            return $tsAkhir !== false ? min($t, (int) $tsAkhir) : $t;
+        };
+        $namaBulan = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+                      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+        /* Tanggal periode ditulis dengan nama bulan, bukan angka: di satu
+           baris yang memuat EMPAT tanggal sekaligus, "08/11/2026 s.d
+           07/12/2026" menuntut pembacanya menerjemahkan angka bulan satu
+           per satu. Harinya tanpa nol di depan — "8", bukan "08".
+           Mei tidak diberi titik: ia nama utuh, bukan singkatan. */
+        $singkatBulan = [1 => 'Jan.', 'Feb.', 'Mar.', 'Apr.', 'Mei', 'Jun.',
+                         'Jul.', 'Agu.', 'Sep.', 'Okt.', 'Nov.', 'Des.'];
+        $tglRapi = static fn(int $ts): string =>
+            (int) date('j', $ts) . ' ' . ($singkatBulan[(int) date('n', $ts)] ?? '') . ' ' . date('Y', $ts);
+        // Mulai tanggal 1 → periodenya memang bulan kalender.
+        $ikutKalender = $tsMulai !== false && (int) date('j', $tsMulai) === 1;
+        /* Keterangan satu rentang periode, mis. periode 2 s.d 11.
+           Dokumen tanpa tanggal mulai (tidak seharusnya ada, tapi pernah)
+           tetap mencetak jadwalnya — hanya tanpa keterangan periode. */
+        $rentang = function (int $dari, int $sampai) use (
+            $tsMulai, $awalKe, $akhirKe, $namaBulan, $ikutKalender, $tglRapi
+        ): string {
+            if ($tsMulai === false) return '';
+            if ($ikutKalender) {
+                $n = fn(int $k): string => ($namaBulan[(int) date('n', $awalKe($k))] ?? '') . ' ' . date('Y', $awalKe($k));
+                return ' (' . ($dari === $sampai ? $n($dari) : $n($dari) . ' s.d ' . $n($sampai)) . ')';
+            }
+            return ' (' . $tglRapi($awalKe($dari)) . ' s.d ' . $tglRapi($akhirKe($sampai)) . ')';
+        };
+
+        if ($dpPeriode === 2 && $bulanSewa >= 2) {
+            // Periode pertama & TERAKHIR — dua rentang yang tidak bersambung,
+            // jadi masing-masing ditulis sendiri.
+            $lblMuka = 'Pembayaran Periode Pertama' . $rentang(1, 1)
+                     . ' dan Terakhir' . $rentang($bulanSewa, $bulanSewa);
+            $sisaDari = 2; $sisaSampai = $bulanSewa - 1;
+        } elseif ($dpPeriode === 1) {
+            $lblMuka = 'Pembayaran Periode Pertama' . $rentang(1, 1);
+            $sisaDari = 2; $sisaSampai = $bulanSewa;
+        } else {
+            $lblMuka = 'Pembayaran Periode Pertama s.d ' . $urut($dpPeriode) . $rentang(1, $dpPeriode);
+            $sisaDari = $dpPeriode + 1; $sisaSampai = $bulanSewa;
+        }
+        /* ── TIAP PERIODE DIURAIKAN, BUKAN SATU ANGKA JADI ──
+           Sebelumnya satu periode dicetak sebagai satu nominal: "Pembayaran
+           Periode Pertama dan Terakhir ... Rp 51.282.000". Angkanya benar,
+           tapi tidak bisa dicocokkan client dengan apa pun di bagian A —
+           di sana yang tertulis Rp 23.100.000 dan Rp 2.541.000 per bulan,
+           sedangkan yang ditagih dua periode sekaligus. Jarak antara kedua
+           angka itu harus dihitung sendiri oleh yang membaca, dan tiap kali
+           ada yang keliru menghitungnya, yang ditanyakan ke PIC adalah
+           "kenapa tagihannya lebih besar dari yang di surat".
+           Maka kepalanya tetap nama periode + rentang tanggalnya, lalu di
+           bawahnya komponennya dipecah sampai bertemu angka transfer. */
+        $rinciPeriode = function (string $label, float $kali, string $imbuh) use (
+            $butir, $rp, $kenaPpn, $sewaBulan, $ppnSewaBulan, $sewaBulanPpn,
+            $listrikTotal, $listrikBulan, $ppnListrikBulan, $listrikBulanPpn
+        ): void {
+            $adaListrik = $listrikTotal > 0;
+            $komponen = [['Biaya Sewa', $sewaBulan * $kali]];
+            if ($kenaPpn)   { $komponen[] = ['PPN 12%', $ppnSewaBulan * $kali]; }
+            if ($adaListrik) {
+                $komponen[] = ['Biaya Listrik', $listrikBulan * $kali];
+                if ($kenaPpn) { $komponen[] = ['PPN Listrik 12%', $ppnListrikBulan * $kali]; }
+            }
+            $total = ($sewaBulanPpn + ($adaListrik ? $listrikBulanPpn : 0.0)) * $kali;
+
+            /* Sewa tanpa PPN dan tanpa listrik tidak punya yang bisa
+               dipecah: komponennya cuma satu dan nilainya sama persis
+               dengan totalnya. Mencetaknya tetap dua baris hanya akan
+               mengulang nominal yang sama — bentuk lamanya yang benar. */
+            if (count($komponen) < 2) {
+                echo '<tr><td class="lbl sub">' . $butir() . $label . '</td>'
+                   . '<td class="amt">' . $rp($total) . $imbuh . '</td></tr>';
+                return;
+            }
+            echo '<tr><td class="lbl sub">' . $butir() . $label . '</td><td class="amt"></td></tr>';
+            foreach ($komponen as [$nama, $nilai]) {
+                echo '<tr><td class="lbl sub2">&ndash; ' . $nama . '</td>'
+                   . '<td class="amt lemah">' . $rp($nilai) . $imbuh . '</td></tr>';
+            }
+            echo '<tr><td class="lbl sub2">&ndash; Biaya Sewa'
+               . ($adaListrik ? ' + Listrik' : '') . ($kenaPpn ? ' + PPN' : '') . '</td>'
+               . '<td class="amt">' . $rp($total) . $imbuh . '</td></tr>';
+        };
+
+        /* Bentuk bulanan menyambung langsung di bawah Grand Total, persis
+           seperti sejak dulu — surat yang sudah terbit tidak boleh berubah
+           bentuk saat dicetak ulang. Bentuk ringkas baru mengenal jadwal ini,
+           jadi di sana ia berdiri sebagai bagian tersendiri dan diberi kepala. */
+        if (!$rinciBulanan) {
+            echo '<tr><td class="lbl">' . $bagian() . 'Jadwal Pembayaran</td><td class="amt"></td></tr>';
+        }
+        $mulaiBagian();
+        $rinciPeriode($lblMuka, (float) $dpPeriode, '');
+        if ($sisaSampai >= $sisaDari) {
+            $lblSisa = $sisaSampai === $sisaDari
+                ? 'Pembayaran Periode ' . $urut($sisaDari)
+                : 'Pembayaran Periode ' . $urut($sisaDari) . ' s.d ' . $urut($sisaSampai);
+            $rinciPeriode($lblSisa . $rentang($sisaDari, $sisaSampai), 1.0,
+                          ' <span class="muted">/ Bulan</span>');
+        }
+    endif;
+    ?>
     </table>
     <?php if ($kenaPpn): ?><div class="muted" style="font-size:9px;margin-top:3px">*PPN 12% sesuai PMK Nomor 131 Tahun 2024.</div><?php endif; ?>
     </div>

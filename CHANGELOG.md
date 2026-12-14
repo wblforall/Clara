@@ -11,6 +11,26 @@
 
 ---
 
+## Penambahan — 14 Desember 2026
+
+### Jadwal Pembayaran kini bisa dicetak pada bentuk rincian Ringkas
+
+- Bagian **Jadwal Pembayaran** — kapan dan berapa yang dibayar di muka, lalu sisanya per bulan —
+  selama ini hanya tercetak pada bentuk rincian *Per bulan*. Kontrak tahunan yang suratnya memakai
+  bentuk *Ringkas* (mis. SKP CV. Tumbuh Sukses Bahagia, 24/12/2026 s.d 23/12/2027) tidak punya
+  tempat untuk menyebutnya, sehingga ditulis tangan di luar sistem.
+- Di formulir SKP ada centang baru **Cetak Jadwal Pembayaran**. Rentang tanggalnya dihitung dari
+  masa sewa, jadi tidak bisa salah ketik: kontrak 24/12/2026 s.d 23/12/2027 menghasilkan
+  *24 Des. 2026 s.d 23 Jan. 2027* untuk periode pertama dan *24 Nov. 2027 s.d 23 Des. 2027*
+  untuk periode terakhir.
+- Centangnya **berdiri sendiri**, tidak menumpang pilihan "Periode Dibayar di Muka". Angka itu
+  tersimpan pada semua dokumen termasuk yang bentuknya ringkas, sehingga tanpa centang tersendiri
+  ratusan surat ringkas yang sudah terbit akan menumbuhkan satu bagian baru saat dicetak ulang.
+  Bawaannya mati — cetakan surat lama tidak berubah satu baris pun.
+- Migrasi **119** menambah kolom `jadwal_bayar`.
+
+---
+
 ## Perbaikan — 11 Desember 2026
 
 ### Surat paket perpanjangan menagih satu lokasi dari beberapa lokasi

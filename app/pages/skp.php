@@ -1134,6 +1134,7 @@ function skp_form(PDO $pdo): void
             'sewa_bulan_sembunyi' => (int) ($skp['sewa_bulan_sembunyi'] ?? 0),
             'ppn_bulat_bawah' => (int) ($skp['ppn_bulat_bawah'] ?? 0),
             'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
+            'jadwal_bayar'   => (int) ($skp['jadwal_bayar'] ?? 0),
             'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
             'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),
             'listrik_satuan' => skp_listrik_satuan($skp ?? [], (string) ($src['start_date'] ?? ''), (string) ($src['end_date'] ?? '')),
@@ -1743,6 +1744,27 @@ function skp_form(PDO $pdo): void
                     </select>
                     <div class="help">2 periode = pembayaran pertama meliputi periode <strong>pertama &amp; terakhir</strong>, sisanya per bulan.</div>
                 </div>
+                <?php /* Jadwal pembayaran pada bentuk RINGKAS (migrasi 119).
+                         Centangnya berdiri sendiri, tidak menumpang angka
+                         "Periode Dibayar di Muka": angka itu tersimpan pada
+                         semua dokumen, juga yang bentuknya ringkas, sehingga
+                         mencetak jadwal hanya berdasarkan angka itu akan
+                         menumbuhkan satu bagian baru pada surat ringkas lama
+                         yang sudah diserahkan ke client. */ ?>
+                <?php $jadwalDoc = !empty($skp['jadwal_bayar']); ?>
+                <div class="wide" id="skp_jadwal_box">
+                    <label style="display:flex;gap:6px;align-items:flex-start;font-weight:600">
+                        <input type="checkbox" name="jadwal_bayar" id="skp_jadwal_bayar" value="1" <?= $jadwalDoc ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
+                        <span>Cetak Jadwal Pembayaran</span>
+                    </label>
+                    <div class="help">
+                        Menambahkan bagian <em>Jadwal Pembayaran</em> di bawah Grand Total: kapan dan berapa
+                        yang dibayar di muka, lalu sisanya per bulan. Rentang tanggalnya dihitung dari masa
+                        sewa &mdash; mis. kontrak 24/12/2026 s.d 23/12/2027 jadi
+                        <em>24 Des. 2026 s.d 23 Jan. 2027</em> untuk periode pertama. Bentuk <em>Per bulan</em>
+                        selalu mencetaknya, jadi centang ini hanya untuk bentuk <em>Ringkas</em>.
+                    </div>
+                </div>
                 <?php /* Baris yang tidak disepakati. Lihat migrasi 116: sewa
                          borongan tidak punya harga per bulan, tapi sistem
                          menurunkannya sendiri dari nilai dibagi lama sewa; nol
@@ -1776,12 +1798,32 @@ function skp_form(PDO $pdo): void
                 </div>
             </div>
             <script>
-            /* Kotak "Periode Dibayar di Muka" hanya berarti pada bentuk Per bulan. */
+            /* Kotak "Periode Dibayar di Muka" hanya berarti bila jadwalnya memang
+               dicetak: selalu pada bentuk Per bulan, dan pada bentuk Ringkas hanya
+               bila "Cetak Jadwal Pembayaran" dicentang. Centangnya sendiri tidak
+               berarti pada bentuk Per bulan, jadi di sana ia disembunyikan. */
             (function () {
-                var s = document.getElementById('skp_rincian_gaya'), b = document.getElementById('skp_dp_box');
+                var s = document.getElementById('skp_rincian_gaya'),
+                    b = document.getElementById('skp_dp_box'),
+                    j = document.getElementById('skp_jadwal_box'),
+                    c = document.getElementById('skp_jadwal_bayar');
                 if (!s || !b) return;
-                var ikut = function () { b.style.display = s.value === 'bulanan' ? '' : 'none'; };
-                s.addEventListener('change', ikut); ikut();
+                var dp = b.querySelector('select[name="dp_periode"]');
+                var ikut = function () {
+                    var bulanan = s.value === 'bulanan';
+                    if (j) j.style.display = bulanan ? 'none' : '';
+                    b.style.display = (bulanan || (c && c.checked)) ? '' : 'none';
+                };
+                s.addEventListener('change', ikut);
+                if (c) c.addEventListener('change', function () {
+                    /* Dicentang sementara periodenya masih "tidak dicetak" berarti
+                       tidak ada yang tercetak sama sekali — yang mencentangnya jelas
+                       tidak bermaksud begitu. Diisi 2 (pertama & terakhir), tetap
+                       bisa diubah. */
+                    if (c.checked && dp && parseInt(dp.value, 10) <= 0) dp.value = '2';
+                    ikut();
+                });
+                ikut();
             })();
             </script>
             <div class="form-grid">
@@ -3385,6 +3427,7 @@ function _skp_fields_dari_post(string $docType): array
         // Berapa periode dibayar di muka. 2 = periode pertama & terakhir,
         // kebiasaan di surat kertas. 0 = jadwalnya tidak dicetak.
         'dp_periode'    => (int) post('dp_periode', 0) > 0 ? min(24, (int) post('dp_periode')) : null,
+        'jadwal_bayar'  => post('jadwal_bayar') ? 1 : 0,
         // Sembunyikan baris rincian yang tidak disepakati (migrasi 116): harga
         // per bulan yang diturunkan sendiri dari sewa borongan, Jaminan Area
         // Rp 0, dan Grand Total yang mengulang baris di atasnya.
@@ -4057,6 +4100,7 @@ function skp_approve(PDO $pdo): void
         'sewa_bulan_sembunyi' => (int) ($skp['sewa_bulan_sembunyi'] ?? 0),
         'ppn_bulat_bawah' => (int) ($skp['ppn_bulat_bawah'] ?? 0),
         'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
+        'jadwal_bayar'   => (int) ($skp['jadwal_bayar'] ?? 0),
         'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
         'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),
         'listrik_satuan' => skp_listrik_satuan($skp, (string) ($src['start_date'] ?? ''), (string) ($src['end_date'] ?? '')),
