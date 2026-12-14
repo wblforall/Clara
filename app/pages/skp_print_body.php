@@ -859,15 +859,16 @@ $skpUkuranTtd = $skpDocType === 'sks'
             if ($sewaSebulanJadwal <= 0) $sewaSebulanJadwal = round((float) ($a['sewa'] ?? 0) / $bulanSewa);
             if ($dpPeriode === 2 && $bulanSewa >= 2) {
                 // Pertama & TERAKHIR — dua rentang yang tidak bersambung.
-                $barisA[] = ['label' => 'Pembayaran Pertama', 'note' => trim($rentang(1, 1), ' ()'),
+                $barisA[] = ['label' => 'Pembayaran Sewa Bulan Pertama',
+                             'note' => trim($rentang(1, 1), ' ()'),
                              'amount' => $sewaSebulanJadwal];
-                $barisA[] = ['label' => 'Pembayaran Terakhir',
+                $barisA[] = ['label' => 'Pembayaran Sewa Bulan Terakhir',
                              'note' => trim($rentang($bulanSewa, $bulanSewa), ' ()'),
                              'amount' => $sewaSebulanJadwal];
             } else {
-                // Satu baris per periode yang dibayar di muka, berurutan.
+                // Satu baris per bulan yang dibayar di muka, berurutan.
                 for ($k = 1; $k <= $dpPeriode; $k++) {
-                    $barisA[] = ['label' => 'Pembayaran ' . ($dpPeriode === 1 ? 'Pertama' : 'Periode ' . $urut($k)),
+                    $barisA[] = ['label' => 'Pembayaran Sewa Bulan ' . $urut($k),
                                  'note' => trim($rentang($k, $k), ' ()'),
                                  'amount' => $sewaSebulanJadwal];
                 }
