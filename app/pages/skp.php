@@ -1718,6 +1718,14 @@ function skp_form(PDO $pdo): void
             // kebiasaan di kertas (periode pertama & terakhir). Dokumen yang
             // sudah ada memakai angkanya sendiri, termasuk 0.
             if (!$skp && $bulananWajar) $dpPeriode = 2;
+            /* Sudah dicentang "Cetak Jadwal Pembayaran" tetapi periodenya masih
+               0: suratnya memakai 2 periode (lihat skp_print_body.php). Kotak
+               di formulir harus menyebut angka yang SAMA — kalau tidak,
+               pemeriksa membaca "jadwal tidak dicetak" sementara suratnya
+               mencetaknya. */
+            if ($dpPeriode <= 0 && $gayaRinci !== 'bulanan' && !empty($skp['jadwal_bayar'])) {
+                $dpPeriode = min(2, $bulanKontrak);
+            }
             ?>
             <div class="form-grid" style="margin-bottom:4px">
                 <div class="wide">

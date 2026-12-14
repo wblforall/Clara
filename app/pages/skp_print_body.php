@@ -500,7 +500,15 @@ $skpUkuranTtd = $skpDocType === 'sks'
        pada semua dokumen, juga yang bentuknya ringkas, sehingga tanpa centang
        itu ratusan surat ringkas yang sudah terbit akan mendadak menumbuhkan
        jadwal pembayaran begitu dicetak ulang. */
-    $tampilJadwal  = $dpPeriode > 0 && ($rinciBulanan || !empty($d['jadwal_bayar']));
+    $jadwalRingkas = !$rinciBulanan && !empty($d['jadwal_bayar']);
+    /* Dicentang tetapi periodenya masih "tidak dicetak" berarti TIDAK ADA yang
+       tercetak — centang yang menyala tanpa akibat apa pun, dan yang
+       mencentangnya tidak pernah diberi tahu kenapa. Dokumen seperti itu
+       memakai 2 periode (pertama & terakhir), kebiasaan di surat kertas, dan
+       tetap bisa diubah di formulir. Bentuk BULANAN tidak ikut: di sana 0
+       memang berarti jadwalnya diatur tersendiri di kontrak. */
+    if ($dpPeriode <= 0 && $jadwalRingkas) $dpPeriode = min(2, $bulanSewa);
+    $tampilJadwal  = $dpPeriode > 0 && ($rinciBulanan || $jadwalRingkas);
     $depNote       = trim((string) ($d['deposit_note'] ?? ''));
     // Dipakai kedua bentuk, jadi disetel di sini — bukan di tengah daftar baris
     // seperti dulu, ketika hanya satu bentuk yang memerlukannya.
