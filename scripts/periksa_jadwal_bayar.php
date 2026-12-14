@@ -9,8 +9,14 @@
  *   4. periode dibayar di muka
  *   5. masa sewanya cukup panjang untuk punya jadwal
  *
+ * Bisa sekaligus MENYALAKAN centangnya dari sini — berguna bila formulirnya
+ * sedang terkunci (dokumen menunggu paraf), sehingga kotak centangnya abu-abu
+ * dan tidak bisa dipakai.
+ *
  * Pakai:
  *   php scripts/periksa_jadwal_bayar.php --doc=606
+ *   php scripts/periksa_jadwal_bayar.php --doc=606 --nyalakan
+ *   php scripts/periksa_jadwal_bayar.php --doc=606 --matikan
  */
 
 declare(strict_types=1);
@@ -23,8 +29,12 @@ require_once $root . '/app/Database.php';
 require_once $root . '/app/helpers.php';
 require_once $root . '/app/pages/skp.php';
 
-$arg   = getopt('', ['doc:']);
-$docId = (int) ($arg['doc'] ?? 0);
+$arg      = getopt('', ['doc:', 'nyalakan', 'matikan', 'periode:']);
+$docId    = (int) ($arg['doc'] ?? 0);
+$nyalakan = array_key_exists('nyalakan', $arg);
+$matikan  = array_key_exists('matikan', $arg);
+$periode  = (int) ($arg['periode'] ?? 0);
+if ($nyalakan && $matikan) { fwrite(STDERR, "Pilih salah satu: --nyalakan atau --matikan.\n"); exit(2); }
 if ($docId <= 0) { fwrite(STDERR, "Sebutkan dokumennya: --doc=606\n"); exit(2); }
 
 $pdo = Database::connect();
@@ -95,10 +105,33 @@ if (!$tampil) {
 /* Surat yang SUDAH terbit dicetak dari salinan bekunya — kolom di atas tidak
    dibaca lagi. Dikatakan terus terang daripada diam-diam tidak berubah. */
 $snap = json_decode((string) ($dok['snapshot_json'] ?? ''), true);
-if (is_array($snap) && $snap) {
+$beku = is_array($snap) && $snap;
+if ($beku) {
     echo "\nPERHATIAN: dokumen ini sudah punya salinan beku (sudah terbit).\n"
        . "  Cetakannya memakai salinan itu: jadwal_bayar di salinan = "
        . (int) ($snap['jadwal_bayar'] ?? 0) . ", dp_periode = " . (int) ($snap['dp_periode'] ?? 0) . ".\n"
        . "  Centang di formulir tidak mengubah surat yang sudah terbit — dokumen\n"
        . "  harus direvisi dan disetujui ulang.\n";
 }
+
+if (!$nyalakan && !$matikan) {
+    if (!$tampil) echo "\nBisa dinyalakan dari sini: php scripts/periksa_jadwal_bayar.php --doc=$docId --nyalakan\n";
+    exit(0);
+}
+
+/* Menyalakan dari sini dipakai bila formulirnya terkunci. Periodenya diisi
+   sekalian supaya hasilnya tidak bergantung pada angka lama yang mungkin 0. */
+$dpBaru = $matikan ? $dok['dp_periode'] : ($periode > 0 ? min($bulan, $periode) : max($dp, min(2, $bulan)));
+$pdo->prepare('UPDATE skp_documents SET jadwal_bayar = ?, dp_periode = ? WHERE id = ?')
+    ->execute([$matikan ? 0 : 1, $dpBaru, $docId]);
+
+/* Dibaca ulang dari basis data — bukan dari variabel di memori — supaya yang
+   dilaporkan benar-benar yang tersimpan. */
+$ul = $pdo->prepare('SELECT jadwal_bayar, dp_periode FROM skp_documents WHERE id = ?');
+$ul->execute([$docId]);
+$cek = $ul->fetch() ?: [];
+echo "\nTERSIMPAN — dibaca ulang: centang = " . (int) ($cek['jadwal_bayar'] ?? 0)
+   . ', periode = ' . (int) ($cek['dp_periode'] ?? 0) . "\n";
+echo $beku
+    ? "Surat ini sudah terbit, jadi cetakannya belum ikut berubah — revisi & setujui ulang dulu.\n"
+    : "Buka pratinjau suratnya lagi dengan Cmd+Shift+R.\n";

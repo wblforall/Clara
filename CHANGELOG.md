@@ -31,7 +31,8 @@
   dan tidak menjelaskan apa-apa. Sekarang dokumen seperti itu memakai 2 periode (pertama &
   terakhir), dan kotak di formulir menyebut angka yang sama dengan suratnya.
 - `scripts/periksa_jadwal_bayar.php --doc=606` menyebutkan di langkah mana sebuah dokumen
-  tertahan bila jadwalnya belum muncul.
+  tertahan bila jadwalnya belum muncul, dan dengan `--nyalakan` bisa menyalakan centangnya
+  langsung — berguna saat formulirnya terkunci karena dokumen sedang menunggu paraf.
 - Migrasi **119** menambah kolom `jadwal_bayar`.
 
 ---
