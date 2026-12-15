@@ -1670,10 +1670,29 @@ function clara_sewa_sebulan(string $pricingType, float $tarif, float $luas, floa
         if ($perBulan > 0) return $perBulan;
     }
     $faktor = clara_bulan_prorata($mulai, $akhir);
-    // Di bawah setengah bulan, "harga sebulan" adalah perkiraan yang tidak
-    // pernah disepakati siapa pun — pameran 5 hari tidak punya harga bulanan.
-    // Angkanya hanya diturunkan untuk sewa yang memang berjalan bulanan.
-    if (!$bulanan && $faktor < 0.5) return 0.0;
+    /*
+     * Sewa BORONGAN hanya punya harga sebulan bila masa sewanya memang pas
+     * sejumlah bulan penuh.
+     *
+     * Dulu syaratnya cuma "setengah bulan ke atas", dan pembaginya faktor
+     * prorata yang berkoma. Kontrak 18/12/2026 s.d 10/01/2027 — 24 hari,
+     * borongan Rp 21.500.000 — menghasilkan faktor 0,774 dan surat mencetak
+     * "Biaya Sewa / Bulan Rp 27.770.833". Angka itu tidak ada di Surat
+     * Penawaran, tidak ada di formulir SKP, tidak pernah diketik siapa pun,
+     * dan lebih besar dari nilai kontraknya sendiri. Yang membaca surat
+     * menyangka itu tagihan bulanan.
+     *
+     * Masa sewa 12 bulan pas tetap diturunkan: Rp 324.000.000 dibagi 12 =
+     * Rp 27.000.000 adalah pembagian yang bisa dihitung ulang siapa saja, dan
+     * memang itu yang ditanya client pada kontrak tahunan.
+     *
+     * Kontrak yang DIHARGAI per bulan tidak lewat sini — angkanya memang harga
+     * sebulan, dan suratnya menyebut "prorate N hari" di sebelah nilainya.
+     */
+    if (!$bulanan) {
+        if ($faktor < 1) return 0.0;
+        if (abs($faktor - round($faktor)) > 0.0005) return 0.0;
+    }
     return ($faktor > 0 && $sewa > 0) ? round($sewa / $faktor) : 0.0;
 }
 

@@ -224,6 +224,20 @@ input, select, textarea {
                 box-shadow .2s cubic-bezier(.4,0,.2,1),
                 transform .15s cubic-bezier(.4,0,.2,1);
 }
+/* Kotak centang & radio TIDAK ikut melebar.
+   Aturan width:100% di atas ditulis untuk kotak isian teks. Kena ke kotak
+   centang, ia meregang selebar kolomnya: kotaknya jadi persegi raksasa di
+   tengah baris dan tulisannya terdorong ke ujung kanan. Selama ini ditambal
+   satu per satu lewat style di tiap tempat — yang lupa ditambal, rusak. */
+input[type="checkbox"], input[type="radio"] {
+    width: 16px;
+    height: 16px;
+    flex: none;
+    padding: 0;
+    border-radius: 4px;
+    cursor: pointer;
+}
+
 input:focus, select:focus, textarea:focus {
     outline: none;
     border-color: var(--primary);

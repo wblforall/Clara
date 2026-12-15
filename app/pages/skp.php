@@ -1107,6 +1107,20 @@ function skp_form(PDO $pdo): void
     // dokumen yang sudah ada, hanya kolom milik SKP yang masih kosong. Memaksa
     // orang menyimpan dulu hanya untuk melihat hasil jadinya membuat draft
     // setengah jadi menumpuk di daftar dokumen.
+    /* Bawaan bentuk rincian & periode di muka untuk dokumen yang BELUM
+       tersimpan. Dihitung SATU KALI di sini, lalu dipakai pratinjau maupun
+       formulir — kalau masing-masing menebak sendiri, contoh suratnya bisa
+       berbentuk lain daripada yang tertulis di formulirnya. */
+    $bulananWajarDoc = max(1, (int) $scBulan) >= 2;
+    $gayaTersimpan   = (string) ($skp['rincian_gaya'] ?? '');
+    /* Kosong berarti BELUM pernah dipilih — dokumen lama yang tersimpan
+       sebelum pilihan ini ada. Yang sudah memilih 'ringkas' tetap ringkas. */
+    $gayaRinciDoc    = $gayaTersimpan !== ''
+        ? ($gayaTersimpan === 'bulanan' ? 'bulanan' : 'ringkas')
+        : ($bulananWajarDoc ? 'bulanan' : 'ringkas');
+    $dpPeriodeDoc    = (int) ($skp['dp_periode'] ?? 0);
+    if ($gayaRinciDoc === 'bulanan' && $dpPeriodeDoc <= 0) $dpPeriodeDoc = 2;
+
     if (getv('pratinjau') === '1' && $src) {
         $d = [
             'company_name' => $src['company_name'] ?? null, 'npwp' => $src['npwp'] ?? null,
@@ -1129,11 +1143,11 @@ function skp_form(PDO $pdo): void
             'property_name' => (current_property()['name'] ?? ''),
             'pricing_type' => (string) ($src['pricing_type'] ?? ''),
             // Bentuk Rincian Pembayaran Sewa + bahan hitungnya. Lihat migrasi 114.
-            'rincian_gaya'   => (string) ($skp['rincian_gaya'] ?? ''),
+            'rincian_gaya'   => $gayaRinciDoc,
             'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
             'sewa_bulan_sembunyi' => (int) ($skp['sewa_bulan_sembunyi'] ?? 0),
             'ppn_bulat_bawah' => (int) ($skp['ppn_bulat_bawah'] ?? 0),
-            'dp_periode'     => (int) ($skp['dp_periode'] ?? 0),
+            'dp_periode'     => $dpPeriodeDoc,
             'jadwal_bayar'   => (int) ($skp['jadwal_bayar'] ?? 0),
             'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
             'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),
@@ -1270,7 +1284,7 @@ function skp_form(PDO $pdo): void
         ? '?r=transaction_edit&id=' . $trxId . '&skp=' . (int) $skp['id'] : '';
 
 
-    layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($pdo, $skp, $src, $trxId, $offerId, $docType, $docLabel, $editable, $days, $total, $amt, $area, $defDeposit, $defDepPaid, $defPpn, $defSc, $defScRp, $scBulan, $picAktif, $bagi, $bagiItem, $nilaiAcuan, $atts, $reuse, $val, $pid, $isRenew, $detail, $standalone, $modKind, $alur, $alurTahap, $alurKet, $alurJejak, $alurBoleh, $alurWakil, $alurTunggu, $alurAkhir, $revTahap, $revPending, $revRiwayat, $revBolehAjukan, $revBolehPutus, $dibatalkan, $sumberHilang, $ubahPeriode, $satuanTarif, $ubahTrxUrl, $tampilTotalManual, $batasUnggahMb, $komponenPaket, $luasPaket, $defDiskon, $defPublish, $listrikAll) {
+    layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($pdo, $skp, $src, $trxId, $offerId, $docType, $docLabel, $editable, $days, $total, $amt, $area, $defDeposit, $defDepPaid, $defPpn, $defSc, $defScRp, $scBulan, $picAktif, $bagi, $bagiItem, $nilaiAcuan, $atts, $reuse, $val, $pid, $isRenew, $detail, $standalone, $modKind, $alur, $alurTahap, $alurKet, $alurJejak, $alurBoleh, $alurWakil, $alurTunggu, $alurAkhir, $revTahap, $revPending, $revRiwayat, $revBolehAjukan, $revBolehPutus, $dibatalkan, $sumberHilang, $ubahPeriode, $satuanTarif, $ubahTrxUrl, $tampilTotalManual, $batasUnggahMb, $komponenPaket, $luasPaket, $defDiskon, $defPublish, $listrikAll, $gayaRinciDoc, $bulananWajarDoc, $dpPeriodeDoc) {
         $statusSewaDefault = ($isRenew || (!empty($src['renewal_status']) && $src['renewal_status'] !== 'none')) ? 'Perpanjangan' : 'Baru';
         ?>
         <?php /* Sumbernya hilang → tombol kembali ke sumber ikut buntu, jadi
@@ -1709,15 +1723,20 @@ function skp_form(PDO $pdo): void
                ditagih per bulan dengan sebagian dibayar di muka. Karena itu
                dipilih per dokumen, dan bawaannya TETAP bentuk lama supaya
                ratusan surat yang sudah benar tidak ikut berubah. */
-            $gayaRinci    = ((string) ($skp['rincian_gaya'] ?? '')) === 'bulanan' ? 'bulanan' : 'ringkas';
+            $gayaRinci    = $gayaRinciDoc;
             $bulanKontrak = max(1, (int) $scBulan);
-            $bulananWajar = in_array((string) ($src['pricing_type'] ?? ''), ['monthly', 'monthly_area'], true)
-                            && $bulanKontrak >= 2;
-            $dpPeriode    = (int) ($skp['dp_periode'] ?? 0);
-            // Dokumen BARU pada kontrak bulanan: 2 periode di muka sudah jadi
-            // kebiasaan di kertas (periode pertama & terakhir). Dokumen yang
+            /* Yang menentukan masuk-akalnya bentuk "Per bulan" adalah LAMA
+               KONTRAK, bukan cara menghargainya. Dulu disyaratkan harganya
+               tersimpan per bulan, sehingga kontrak setahun yang disepakati
+               BORONGAN — mis. Rp 324.000.000 untuk 20/12/2026 s.d 19/12/2027 —
+               malah dianjurkan memakai bentuk Ringkas, dan suratnya tidak
+               pernah menyebut berapa yang dibayar tiap bulan. Padahal itu
+               pertanyaan pertama penyewa kontrak tahunan. */
+            $bulananWajar = $bulananWajarDoc;
+            // Periode di muka: dokumen baru pada kontrak beberapa bulan memakai
+            // 2 (pertama & terakhir), kebiasaan di surat kertas. Dokumen yang
             // sudah ada memakai angkanya sendiri, termasuk 0.
-            if (!$skp && $bulananWajar) $dpPeriode = 2;
+            $dpPeriode    = $dpPeriodeDoc;
             /* Sudah dicentang "Cetak Jadwal Pembayaran" tetapi periodenya masih
                0: suratnya memakai 2 periode (lihat skp_print_body.php). Kotak
                di formulir harus menyebut angka yang SAMA — kalau tidak,
@@ -1736,9 +1755,10 @@ function skp_form(PDO $pdo): void
                     </select>
                     <div class="help">
                         <?php if ($bulananWajar): ?>
-                        Kontrak ini <strong><?= (int) $bulanKontrak ?> bulan</strong> — bentuk <em>Per bulan</em> yang biasa dipakai di surat kertas.
+                        Kontrak ini <strong><?= (int) $bulanKontrak ?> bulan</strong> — bentuk <em>Per bulan</em> yang biasa dipakai di surat kertas:
+                        harga sebulan dulu, baru dikalikan lama kontrak, lalu ditutup jadwal pembayaran.
                         <?php else: ?>
-                        Pameran harian cukup <em>Ringkas</em>. Bentuk <em>Per bulan</em> hanya masuk akal untuk kontrak yang ditagih bulanan.
+                        Pameran harian cukup <em>Ringkas</em>. Bentuk <em>Per bulan</em> hanya masuk akal untuk kontrak yang berjalan beberapa bulan.
                         <?php endif; ?>
                     </div>
                 </div>
@@ -1761,16 +1781,14 @@ function skp_form(PDO $pdo): void
                          yang sudah diserahkan ke client. */ ?>
                 <?php $jadwalDoc = !empty($skp['jadwal_bayar']); ?>
                 <div class="wide" id="skp_jadwal_box">
-                    <label style="display:flex;gap:6px;align-items:flex-start;font-weight:600">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400">
                         <input type="checkbox" name="jadwal_bayar" id="skp_jadwal_bayar" value="1" <?= $jadwalDoc ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
-                        <span>Cetak Jadwal Pembayaran</span>
+                        <span><strong>Cetak Jadwal Pembayaran</strong> <span class="muted">&mdash; baris <em>Pembayaran Sewa Bulan Pertama / Terakhir</em> beserta rentang tanggalnya, di dalam bagian A</span></span>
                     </label>
-                    <div class="help">
-                        Menambahkan bagian <em>Jadwal Pembayaran</em> di bawah Grand Total: kapan dan berapa
-                        yang dibayar di muka, lalu sisanya per bulan. Rentang tanggalnya dihitung dari masa
-                        sewa &mdash; mis. kontrak 24/12/2026 s.d 23/12/2027 jadi
-                        <em>24 Des. 2026 s.d 23 Jan. 2027</em> untuk periode pertama. Bentuk <em>Per bulan</em>
-                        selalu mencetaknya, jadi centang ini hanya untuk bentuk <em>Ringkas</em>.
+                    <div class="help" style="margin-left:24px">
+                        Tanggalnya dihitung dari masa sewa &mdash; kontrak 24/12/2026 s.d 23/12/2027 jadi
+                        <em>24 Des. 2026 s.d 23 Jan. 2027</em> untuk bulan pertama. Bentuk <em>Per bulan</em>
+                        selalu mencetak jadwalnya, jadi centang ini hanya untuk bentuk <em>Ringkas</em>.
                     </div>
                 </div>
                 <?php /* Baris yang tidak disepakati. Lihat migrasi 116: sewa
@@ -1782,11 +1800,11 @@ function skp_form(PDO $pdo): void
                 <?php $ringkasDoc = !empty($skp['rincian_ringkas']);
                       $sewaBulanDoc = !empty($skp['sewa_bulan_sembunyi']); ?>
                 <div class="wide">
-                    <label style="display:flex;gap:6px;align-items:flex-start;font-weight:600">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400">
                         <input type="checkbox" name="sewa_bulan_sembunyi" value="1" <?= $sewaBulanDoc ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
-                        <span>Sembunyikan baris &ldquo;Biaya Sewa / Bulan&rdquo;</span>
+                        <span><strong>Sembunyikan baris &ldquo;Biaya Sewa / Bulan&rdquo;</strong> <span class="muted">&mdash; untuk sewa borongan</span></span>
                     </label>
-                    <div class="help">
+                    <div class="help" style="margin-left:24px">
                         Untuk sewa <strong>borongan</strong>. Sistem menurunkan sendiri angka sebulan dari
                         nilai borongan dibagi lama sewa &mdash; mis. Rp 11.032.274 untuk 19 hari tercetak
                         <em>Rp 18.000.026 / bulan</em>, angka yang tidak ada di kesepakatan mana pun.
@@ -1794,11 +1812,11 @@ function skp_form(PDO $pdo): void
                     </div>
                 </div>
                 <div class="wide">
-                    <label style="display:flex;gap:6px;align-items:flex-start;font-weight:600">
+                    <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:400">
                         <input type="checkbox" name="rincian_ringkas" value="1" <?= $ringkasDoc ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
-                        <span>Sembunyikan baris kosong &amp; ulangan</span>
+                        <span><strong>Sembunyikan baris kosong &amp; ulangan</strong> <span class="muted">&mdash; <em>Jaminan Area Rp 0</em> dan Grand Total yang mengulang baris di atasnya</span></span>
                     </label>
-                    <div class="help">
+                    <div class="help" style="margin-left:24px">
                         <em>Jaminan Area Rp 0</em> (memang tidak ada depositnya) dan <em>Grand Total</em> yang
                         nilainya sama persis dengan baris tepat di atasnya tidak dicetak. Grand Total yang
                         benar-benar menjumlahkan deposit atau service charge tetap tercetak.

@@ -999,6 +999,10 @@ $skpUkuranTtd = $skpDocType === 'sks'
                . '<td class="amt">' . $rp($total) . $imbuh . '</td></tr>';
         };
 
+        /* Kepala bagiannya sendiri. Tanpa ini butir a/b jadwal menempel di
+           bawah baris Grand Total, jadi terbaca seolah pembayaran periode
+           pertama ADALAH rincian dari grand total itu. */
+        echo '<tr><td class="lbl">' . $bagian() . 'Jadwal Pembayaran</td><td class="amt"></td></tr>';
         $mulaiBagian();
         $rinciPeriode($lblMuka, (float) $dpPeriode, '');
         if ($sisaSampai >= $sisaDari) {
