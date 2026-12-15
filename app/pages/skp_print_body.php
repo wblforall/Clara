@@ -637,7 +637,17 @@ $skpUkuranTtd = $skpDocType === 'sks'
         <tr><td class="lbl"><?= $bagian() ?>Biaya Sewa Area</td><td class="amt"></td></tr>
         <?php
         $mulaiBagian();
-        if ($perM2Bulan > 0) {
+        /* Harga per m² hanya DISEPAKATI pada sewa yang memang dihargai per m².
+           Pada sewa PAKET (nilai kontrak borongan) angka itu cuma hasil bagi
+           nilai paket dengan luas — tidak ada di Surat Penawaran, tidak pernah
+           diketik siapa pun, dan begitu tercetak client memakainya untuk
+           menghitung ulang: "27 m² × Rp 1.000.000", padahal yang disepakati
+           satu nilai utuh untuk seluruh paket. Dokumen lama yang belum
+           menyimpan pricing_type tidak diubah — suratnya sudah terbit dengan
+           baris itu dan tidak boleh berubah bentuk sendiri. */
+        $ptBulanan = (string) ($d['pricing_type'] ?? '');
+        $hargaPerM2 = $ptBulanan === '' || in_array($ptBulanan, ['monthly_area', 'daily_area'], true);
+        if ($perM2Bulan > 0 && $hargaPerM2) {
             $baris('Harga Sewa / m&sup2; / Bulan', $perM2Bulan);
             // Keterangan perkalian hanya ditulis bila memang menghasilkan
             // angkanya persis. Luas berkoma kerap menyisakan pembulatan, dan
@@ -647,7 +657,10 @@ $skpUkuranTtd = $skpDocType === 'sks'
             $baris('Harga Sewa / Bulan', $sewaBulan,
                 $pas ? angka($luasSewa) . ' m&sup2; &times; ' . $rp($perM2Bulan) : angka($luasSewa) . ' m&sup2;');
         } else {
-            $baris('Harga Sewa / Bulan', $sewaBulan);
+            // Paket: luasnya tetap disebut, tanpa tarif per m² yang mengundang
+            // perkalian ulang.
+            $baris('Harga Sewa / Bulan', $sewaBulan,
+                $luasSewa > 0 ? angka($luasSewa) . ' m&sup2;' : '');
         }
         if ($kenaPpn) {
             $baris('PPN 12%', $ppnSewaBulan, $ppnKet);
