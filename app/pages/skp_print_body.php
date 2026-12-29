@@ -116,6 +116,20 @@ $skpHasQr = !empty($skp['sign_token']) || !empty($PRATINJAU);
    nominal tidak pernah terpisah dari nama biayanya. */
 .skpdoc .bagian.panjang { page-break-inside: auto; }
 .skpdoc .bagian.panjang table.pay tr { page-break-inside: avoid; }
+/* SATU BAGIAN RINCIAN = SATU KELOMPOK YANG UTUH. Tabelnya boleh terbelah antar
+   bagian, tapi tidak di dalam sebuah bagian: judul "C. Biaya Listrik" tidak
+   pernah tertinggal sendirian di kaki halaman, dan "Grand Total" — yang
+   MENJUMLAHKAN baris-baris di atasnya — tidak pernah terlempar sendirian ke
+   puncak halaman berikutnya, terbaca seolah tagihan baru yang berdiri sendiri.
+   Tiap kelompok paling banyak enam baris, jauh di bawah satu halaman, jadi
+   tidak ada kelompok yang mustahil ditempatkan.
+   Caranya lewat tr, bukan tbody: mPDF hanya mengenal page-break-before/after
+   pada <tr> (Mpdf\Tag\Tr::open) — page-break-inside pada <tbody> dilewatinya
+   tanpa pesan apa pun, jadi terlihat seperti berhasil padahal tidak.
+   Aturannya ikut ditulis sebagai style langsung pada barisnya: mPDF membaca
+   CSS untuk <tr> lewat MergeCSS, dan pemilih berantai yang panjang tidak
+   selalu ia cocokkan. Kelasnya tetap ada untuk pratinjau HTML di browser. */
+.skpdoc table.pay tr.nb { page-break-before: avoid; }
 .skpdoc .sec { font-size: 11px; font-weight: bold; text-transform: uppercase; letter-spacing: .04em; color: #0D9488; border-bottom: 1px solid #d1d5db; padding-bottom: 3px; margin: 14px 0 7px; page-break-after: avoid; }
 .skpdoc table.kv { width: 100%; border-collapse: collapse; }
 .skpdoc table.kv td { padding: 2.5px 0; vertical-align: top; border: none; font-size: 11px; }
@@ -568,7 +582,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
     $mulaiBagian = function () use (&$butirKe) { $butirKe = 0; };
     $baris = function (string $label, $nilai, string $ket = '', bool $minus = false) use ($rp, $butir) {
         $gaya = $minus ? ' style="color:#b91c1c"' : '';
-        echo '<tr><td class="lbl sub"' . $gaya . '>' . $butir() . $label
+        echo '<tr class="nb" style="page-break-before:avoid"><td class="lbl sub"' . $gaya . '>' . $butir() . $label
            . ($ket !== '' ? ' <span class="muted">(' . $ket . ')</span>' : '')
            . '</td><td class="amt"' . $gaya . '>'
            . ($minus ? '- ' : '') . (is_string($nilai) ? $nilai : $rp($nilai)) . '</td></tr>';
@@ -720,7 +734,9 @@ $skpUkuranTtd = $skpDocType === 'sks'
         $baris('Total Biaya SC ' . (int) ($a['sc_bulan'] ?? 1) . ' Bulan' . ($kenaPpn ? ' + PPN' : ''), (float) ($a['sc_total'] ?? 0));
         ?>
         <?php endif; ?>
-        <tr class="grand"><td class="lbl"><?= $bagian() ?>Grand Total Biaya Sewa Area<?= $depLunas ? ' <span class="muted">(di luar Security Deposit)</span>' : '' ?></td>
+        <?php /* class="nb": Grand Total TIDAK boleh membuka halaman sendiri —
+                 yang dijumlahkannya ada tepat di atasnya. */ ?>
+        <tr class="grand nb" style="page-break-before:avoid"><td class="lbl"><?= $bagian() ?>Grand Total Biaya Sewa Area<?= $depLunas ? ' <span class="muted">(di luar Security Deposit)</span>' : '' ?></td>
             <td class="amt"><?= $rp($a['grand_total'] ?? 0) ?></td></tr>
     <?php else: ?>
         <?php /* Dua centang per dokumen, keduanya mati sebagai bawaan sehingga
@@ -1025,7 +1041,13 @@ $skpUkuranTtd = $skpDocType === 'sks'
            "kenapa tagihannya lebih besar dari yang di surat".
            Maka kepalanya tetap nama periode + rentang tanggalnya, lalu di
            bawahnya komponennya dipecah sampai bertemu angka transfer. */
-        $rinciPeriode = function (string $label, float $kali, string $imbuh) use (
+        /* $imbuh ("/ Bulan") ditulis DI BELAKANG NAMA BIAYANYA, bukan di
+           belakang nominalnya. Di kolom nominal ia mendorong angkanya ke kiri
+           sepanjang kata itu, sehingga "Rp 36.400.000 / Bulan" tidak lagi
+           segaris dengan "Rp 243.423.000" di atasnya — satu-satunya kolom yang
+           dibaca berurutan dari atas ke bawah justru jadi zigzag. Di kolom kiri
+           ia tidak mengganggu apa pun: kolom itu memang rata kiri. */
+        $rinciPeriode = function (string $label, float $kali, string $imbuh, bool $awal = false) use (
             $butir, $rp, $kenaPpn, $sewaBulan, $ppnSewaBulan, $sewaBulanPpn,
             $listrikTotal, $listrikBulan, $ppnListrikBulan, $listrikBulanPpn
         ): void {
@@ -1042,19 +1064,23 @@ $skpUkuranTtd = $skpDocType === 'sks'
                dipecah: komponennya cuma satu dan nilainya sama persis
                dengan totalnya. Mencetaknya tetap dua baris hanya akan
                mengulang nominal yang sama — bentuk lamanya yang benar. */
+            /* $awal = butir ini membuka kelompoknya sendiri, jadi boleh mulai
+               di halaman baru. Yang tidak membuka (butir pertama di bawah judul
+               "Jadwal Pembayaran") menempel pada judulnya. */
+            $kepala = $awal ? '<tr>' : '<tr class="nb" style="page-break-before:avoid">';
             if (count($komponen) < 2) {
-                echo '<tr><td class="lbl sub">' . $butir() . $label . '</td>'
-                   . '<td class="amt">' . $rp($total) . $imbuh . '</td></tr>';
+                echo $kepala . '<td class="lbl sub">' . $butir() . $label . $imbuh . '</td>'
+                   . '<td class="amt">' . $rp($total) . '</td></tr>';
                 return;
             }
-            echo '<tr><td class="lbl sub">' . $butir() . $label . '</td><td class="amt"></td></tr>';
+            echo $kepala . '<td class="lbl sub">' . $butir() . $label . '</td><td class="amt"></td></tr>';
             foreach ($komponen as [$nama, $nilai]) {
-                echo '<tr><td class="lbl sub2">&ndash; ' . $nama . '</td>'
-                   . '<td class="amt lemah">' . $rp($nilai) . $imbuh . '</td></tr>';
+                echo '<tr class="nb" style="page-break-before:avoid"><td class="lbl sub2">&ndash; ' . $nama . $imbuh . '</td>'
+                   . '<td class="amt lemah">' . $rp($nilai) . '</td></tr>';
             }
-            echo '<tr><td class="lbl sub2">&ndash; Biaya Sewa'
-               . ($adaListrik ? ' + Listrik' : '') . ($kenaPpn ? ' + PPN' : '') . '</td>'
-               . '<td class="amt">' . $rp($total) . $imbuh . '</td></tr>';
+            echo '<tr class="nb" style="page-break-before:avoid"><td class="lbl sub2">&ndash; Biaya Sewa'
+               . ($adaListrik ? ' + Listrik' : '') . ($kenaPpn ? ' + PPN' : '') . $imbuh . '</td>'
+               . '<td class="amt">' . $rp($total) . '</td></tr>';
         };
 
         /* Kepala bagiannya sendiri. Tanpa ini butir a/b jadwal menempel di
@@ -1068,7 +1094,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
                 ? 'Pembayaran Periode ' . $urut($sisaDari)
                 : 'Pembayaran Periode ' . $urut($sisaDari) . ' s.d ' . $urut($sisaSampai);
             $rinciPeriode($lblSisa . $rentang($sisaDari, $sisaSampai), 1.0,
-                          ' <span class="muted">/ Bulan</span>');
+                          ' <span class="muted">/ Bulan</span>', true);
         }
     endif;
     ?>
@@ -1076,10 +1102,17 @@ $skpUkuranTtd = $skpDocType === 'sks'
     <?php if ($kenaPpn): ?><div class="muted" style="font-size:9px;margin-top:3px">*PPN 12% sesuai PMK Nomor 131 Tahun 2024.</div><?php endif; ?>
     </div>
 
-    <?php /* NOTE SELALU mulai di halaman baru. Halaman pertama berhenti di
-             Rincian Pembayaran Sewa; daftar ketentuan tidak pernah terpotong
-             satu-dua poin di kaki halaman lalu sisanya menyeberang. */ ?>
-    <div class="bagian potong-wajib<?= skp_potong_kelas() ?>">
+    <?php /* NOTE MENYAMBUNG di bawah catatan PPN, tidak lagi dipaksa membuka
+             halaman sendiri. Paksaan itu menyisakan setengah halaman kosong di
+             bawah tabel rincian pada hampir setiap surat, lalu menaruh daftar
+             ketentuan sendirian di halaman berikutnya — pembaca menghitungnya
+             sebagai dua halaman padahal isinya satu.
+             Yang dijaga paksaan itu tetap aman: .bagian melarang blok ini
+             terpotong, jadi daftar ketentuan tidak pernah terbelah satu-dua
+             poin di kaki halaman. Kalau sisa halaman tidak cukup, SELURUHNYA
+             yang pindah — sama seperti sebelumnya, bedanya cuma tidak dipaksa
+             pindah saat tempatnya sebenarnya masih ada. */ ?>
+    <div class="bagian<?= skp_potong_kelas() ?>">
     <div class="sec">Note</div>
     <table class="notes">
         <?php foreach ($skpNotes as $i => $n): ?><tr><td class="nn"><?= $i + 1 ?>.</td><td class="nt"><?= $h($n) ?></td></tr><?php endforeach; ?>
