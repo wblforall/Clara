@@ -1168,8 +1168,13 @@ function skp_form(PDO $pdo): void
     $gayaRinciDoc    = $gayaTersimpan !== ''
         ? ($gayaTersimpan === 'bulanan' ? 'bulanan' : 'ringkas')
         : ($bulananWajarDoc ? 'bulanan' : 'ringkas');
+    /* Jadwal Pembayaran TIDAK pernah terbit dengan sendirinya: hanya kalau
+       periodenya dipilih sendiri di formulir (atau centang "Cetak Jadwal
+       Pembayaran" pada bentuk ringkas). Dulu bentuk Per bulan memaksanya ke 2
+       setiap kali halaman dibuka, sehingga dokumen yang sudah dimatikan
+       jadwalnya menyala lagi — dan contoh surat dari Surat Penawaran pun ikut
+       mencetaknya padahal belum ada yang meminta. */
     $dpPeriodeDoc    = (int) ($skp['dp_periode'] ?? 0);
-    if ($gayaRinciDoc === 'bulanan' && $dpPeriodeDoc <= 0) $dpPeriodeDoc = 2;
 
     if (getv('pratinjau') === '1' && $src) {
         $d = [
@@ -1784,9 +1789,8 @@ function skp_form(PDO $pdo): void
                pernah menyebut berapa yang dibayar tiap bulan. Padahal itu
                pertanyaan pertama penyewa kontrak tahunan. */
             $bulananWajar = $bulananWajarDoc;
-            // Periode di muka: dokumen baru pada kontrak beberapa bulan memakai
-            // 2 (pertama & terakhir), kebiasaan di surat kertas. Dokumen yang
-            // sudah ada memakai angkanya sendiri, termasuk 0.
+            // Periode di muka: apa adanya dari dokumen ini, termasuk 0
+            // (= jadwal tidak dicetak). Lihat $dpPeriodeDoc.
             $dpPeriode    = $dpPeriodeDoc;
             /* Sudah dicentang "Cetak Jadwal Pembayaran" tetapi periodenya masih
                0: suratnya memakai 2 periode (lihat skp_print_body.php). Kotak

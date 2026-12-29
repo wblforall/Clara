@@ -120,8 +120,11 @@ if (!$nyalakan && !$matikan) {
 }
 
 /* Menyalakan dari sini dipakai bila formulirnya terkunci. Periodenya diisi
-   sekalian supaya hasilnya tidak bergantung pada angka lama yang mungkin 0. */
-$dpBaru = $matikan ? $dok['dp_periode'] : ($periode > 0 ? min($bulan, $periode) : max($dp, min(2, $bulan)));
+   sekalian supaya hasilnya tidak bergantung pada angka lama yang mungkin 0.
+   Mematikan JUGA menolkan periodenya: pada bentuk Per bulan, jadwal terbit
+   karena periodenya > 0 — centangnya saja tidak cukup, dan dokumen yang
+   dikira sudah dimatikan tetap mencetak jadwalnya. */
+$dpBaru = $matikan ? 0 : ($periode > 0 ? min($bulan, $periode) : max($dp, min(2, $bulan)));
 $pdo->prepare('UPDATE skp_documents SET jadwal_bayar = ?, dp_periode = ? WHERE id = ?')
     ->execute([$matikan ? 0 : 1, $dpBaru, $docId]);
 
