@@ -38,10 +38,11 @@ require_once $root . '/app/env.php';
 require_once $root . '/app/Database.php';
 require_once $root . '/app/helpers.php';
 
-$arg      = getopt('', ['terapkan', 'form:', 'kecuali:', 'nonaktifkan:']);
+$arg      = getopt('', ['terapkan', 'form:', 'kecuali:', 'nonaktifkan:', 'tanpa-seri']);
 $terapkan = array_key_exists('terapkan', $arg);
 $hanya    = isset($arg['form']) ? (int) $arg['form'] : 0;
 $pensiun  = isset($arg['nonaktifkan']) ? trim((string) $arg['nonaktifkan']) : '';
+$tanpaSeri = array_key_exists('tanpa-seri', $arg);
 $kecuali  = isset($arg['kecuali'])
     ? array_map('intval', array_filter(explode(',', (string) $arg['kecuali'])))
     : [];
@@ -74,7 +75,7 @@ $FORMULIR = [
             2272 => 'Shinta', 2273 => 'Shinta', 2311 => 'Shinta', 2268 => 'Shinta',
             2263 => 'Shinta', 2371 => 'Shinta', 2278 => 'Shinta', 2175 => 'Shinta',
             2279 => 'Shinta', 2280 => 'Shinta', 2303 => 'Shinta', 2306 => 'Shinta',
-            531  => 'Shinta', 592  => 'Shinta', 2466 => 'Shinta',
+            531  => 'Shinta', 542  => 'Shinta', 2466 => 'Shinta',
         ],
     ],
 ];
@@ -103,7 +104,52 @@ $catat = $pdo->prepare('INSERT INTO pic_pengalihan
     VALUES (?,?,?,?,?,?,?,?)');
 
 $rp = fn($n) => 'Rp ' . number_format((float) $n, 0, ',', '.');
+
+/* ── Baris SEUDARA (satu kontrak, banyak transaksi) ─────────────────────────
+   Kontrak Gudang & sewa recurring disimpan SATU TRANSAKSI PER BULAN. Formulir
+   kertas hanya menyebut satu nomor, sehingga pengalihan yang menurut nomor itu
+   "berhasil" tetap meninggalkan bulan-bulan lain atas nama PIC lama — persis
+   yang terlihat pada YOSHINOYA dan URBAN & CO.
+
+   Jadi tiap nomor di formulir ikut membawa baris saudaranya: client dan unit
+   yang sama, masih dipegang PIC lama, dan berakhir pada atau sesudah bulan
+   batas. Bulan yang sudah lewat tidak disentuh — income-nya memang milik PIC
+   lama, dan di struktur ini ia memang tersimpan sebagai transaksi tersendiri. */
+$seri = $pdo->prepare(
+    "SELECT lain.id
+       FROM transactions induk
+       JOIN transactions lain
+         ON lain.property_id = induk.property_id
+        AND lain.client_id   = induk.client_id
+        AND lain.master_code = induk.master_code
+        AND lain.deleted_at IS NULL
+      WHERE induk.id = ? AND induk.deleted_at IS NULL
+        AND lain.pic_name = ? AND lain.end_date >= ?
+        AND lain.id <> induk.id"
+);
 $siap = []; $masalah = []; $sudah = 0; $betulkan = [];
+
+/* Lebarkan daftar tiap formulir dengan baris saudaranya. Dilakukan sekali di
+   sini supaya pemeriksaan, pembetulan batas, dan penerapan memakai daftar yang
+   sama persis. */
+if (!$tanpaSeri) {
+    foreach ($FORMULIR as $no => $f) {
+        $awal = $f['bulan'] . '-01';
+        $tambah = [];
+        foreach ($f['baris'] as $id => $picBaru) {
+            if (in_array($id, $kecuali, true)) continue;
+            $seri->execute([$id, $f['lama'], $awal]);
+            foreach ($seri->fetchAll(PDO::FETCH_COLUMN) ?: [] as $lain) {
+                $lain = (int) $lain;
+                if (!isset($f['baris'][$lain])) $tambah[$lain] = $picBaru;
+            }
+        }
+        if ($tambah) {
+            $FORMULIR[$no]['baris'] = $f['baris'] + $tambah;
+            $FORMULIR[$no]['seri']  = array_keys($tambah);
+        }
+    }
+}
 
 /* ── Membetulkan batas bulan ────────────────────────────────────────────────
    Pengalihan yang sudah tersimpan dengan bulan_mulai lain (mis. 2027-01,
@@ -206,9 +252,10 @@ foreach ($FORMULIR as $no => $f) {
             $masalah[] = "#$id income dibagi";
             continue;
         }
-        printf("  #%-5d %-32s %s → %-9s %s s/d %s · %s%s\n", $id, $nama, $f['lama'], $picBaru,
+        $tandaSeri = in_array($id, (array) ($f['seri'] ?? []), true) ? ' · seri' : '';
+        printf("  #%-5d %-32s %s → %-9s %s s/d %s · %s%s%s\n", $id, $nama, $f['lama'], $picBaru,
                (string) $t['start_date'], (string) $t['end_date'], $rp($t['final_amount']),
-               (int) $t['pernah'] > 0 ? ' · pernah dialihkan' : '');
+               $tandaSeri, (int) $t['pernah'] > 0 ? ' · pernah dialihkan' : '');
         $siap[] = [$id, $f, $picBaru];
     }
 }
