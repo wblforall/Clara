@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 
+/* Jejak pengalihan PIC dipakai di formulir Edit Transaksi (lihat PIC Dealing).
+   Halamannya sendiri punya route terpisah; yang dibutuhkan di sini hanya
+   fungsi pembacanya. */
+require_once __DIR__ . '/pic_pengalihan.php';
+
 function transactions_page(PDO $pdo): void
 {
     $module     = getv('module', 'media');
@@ -1727,7 +1732,11 @@ function transaction_edit(PDO $pdo): void
 
     $lockSkp = _trx_locking_skp($pdo, $id, current_property_id());
 
-    layout('Edit Transaksi #' . $id . ' — ' . ($moduleLabel[$trx['module']] ?? strtoupper($trx['module'])), function () use ($id, $trx, $masters, $clients, $allContacts, $pics, $referrers, $recognitionMonth, $startMonth, $endMonth, $existingAllocations, $autoRecurring, $lockSkp) {
+    /* Jejak pengalihan PIC dibaca di luar closure: $pdo tidak ikut masuk
+       ke dalamnya, dan menambahkannya hanya untuk satu kueri kecil
+       membuat daftar use-nya makin panjang. */
+    $jejakPic = pic_pengalihan_jejak($pdo, (int) $id);
+    layout('Edit Transaksi #' . $id . ' — ' . ($moduleLabel[$trx['module']] ?? strtoupper($trx['module'])), function () use ($jejakPic, $id, $trx, $masters, $clients, $allContacts, $pics, $referrers, $recognitionMonth, $startMonth, $endMonth, $existingAllocations, $autoRecurring, $lockSkp) {
         ?>
         <?php if ($lockSkp): $docL = $lockSkp['doc_type'] === 'sks' ? 'SKS' : 'SKP'; ?>
         <div class="panel" style="background:#fffbeb;border:1px solid #fcd34d;color:#92400e;margin-bottom:12px">
@@ -1823,6 +1832,21 @@ function transaction_edit(PDO $pdo): void
                             <option <?= $pic['name'] === $trx['pic_name'] ? 'selected' : '' ?>><?= h($pic['name']) ?></option>
                         <?php endforeach; ?>
                     </select>
+                    <?php /* Asal-usul: kontrak yang pernah pindah tangan harus
+                             menyebutkannya di tempat PIC-nya terbaca, bukan hanya
+                             di menu Pengalihan PIC. Tanpa ini, orang yang melihat
+                             nama baru mengira transaksinya memang selalu miliknya,
+                             dan income bulan lampau yang atas nama orang lain
+                             terbaca sebagai kesalahan data. */
+                    foreach ($jejakPic as $jj): ?>
+                    <div class="help">
+                        Dialihkan dari <strong><?= h((string) $jj['pic_lama']) ?></strong>
+                        &rarr; <strong><?= h((string) $jj['pic_baru']) ?></strong>
+                        &middot; <?= h((string) $jj['tanggal']) ?>
+                        &middot; income pindah sejak <?= h((string) $jj['bulan_mulai']) ?>
+                        <?= ($jj['alasan'] ?? '') !== '' ? '&middot; ' . h((string) $jj['alasan']) : '' ?>
+                    </div>
+                    <?php endforeach; ?>
                 </div>
                 <?php /* Referrer & Catatan sebelumnya TIDAK ADA di formulir ini,
                          padahal penyimpanannya tetap menulis keduanya dari isian

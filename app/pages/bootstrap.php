@@ -296,6 +296,7 @@ function layout(string $title, callable $body, array $opts = []): void
         ['Tim Sales', 'pic_report', 'Pencapaian PIC', 'view_pic_report'],
         ['', 'pic_pipeline', 'Aktivitas & Pipeline PIC', 'view_pic_report'],
         ['', 'pic_reward', 'Rewarding PIC', 'view_pic_report'],
+        ['', 'pic_pengalihan', 'Pengalihan PIC', 'manage_pic_target'],
         ['', 'commission_sim', 'Simulasi Komisi', 'view_commission_sim'],
         ['Master Data', 'master&type=cl', 'Exhibition', 'view_master'],
         ['', 'master&type=cl_unit_type', 'Tipe Unit', 'view_master'],

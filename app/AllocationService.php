@@ -251,7 +251,7 @@ final class AllocationService
                             $propertyId, $transactionId, $trx['module'], $trx['master_code'],
                             $b['period_key'], $b['allocation_start'], $b['allocation_end'],
                             $b['allocated_days'], $b['amount'], $b['capacity_days'],
-                            $b['pic_name'] ?? ($trx['pic_name'] ?? null),
+                            $b['pic_name'] ?? self::picPeriode($pdo, $transactionId, (string) $b['period_key'], $trx['pic_name'] ?? null),
                         ]);
                     }
                 }
@@ -309,11 +309,46 @@ final class AllocationService
                     ':allocated_days'   => $b['allocated_days'],
                     ':amount'         => $b['amount'],
                     ':capacity_days'  => $b['capacity_days'],
-                    ':pic_name'       => $b['pic_name'] ?? ($trx['pic_name'] ?? null),
+                    ':pic_name'       => $b['pic_name'] ?? self::picPeriode($pdo, $transactionId, (string) $b['period_key'], $trx['pic_name'] ?? null),
                 ]);
             }
         }
         self::rapikanSetelahTulis($pdo, $propertyId, $transactionId, $allocations, $adaOverride);
+    }
+
+    /**
+     * Nama PIC yang BENAR untuk satu bulan, menghormati riwayat pengalihan.
+     *
+     * Transaksi yang pindah tangan tetap menyimpan income bulan-bulan lampau
+     * atas nama PIC lamanya (lihat migrasi 120). Tanpa penolong ini, alokasi
+     * yang dihitung ulang — karena nominal diubah, kontrak diperpanjang, atau
+     * dokumennya ditandatangani ulang — akan menulis nama PIC yang sekarang ke
+     * SELURUH bulan, sehingga pencapaian orang bergeser surut sampai awal
+     * kontrak dan laporan bulan lalu berubah sendiri.
+     *
+     * Hanya berlaku bila income transaksi itu tidak dibagi ke beberapa PIC:
+     * pembagian punya porsinya sendiri dan tidak boleh ditimpa.
+     */
+    public static function picPeriode(PDO $pdo, int $transactionId, string $periodKey, ?string $bawaan): ?string
+    {
+        static $cache = [];
+        if (!array_key_exists($transactionId, $cache)) {
+            $cache[$transactionId] = [];
+            try {
+                $st = $pdo->prepare('SELECT pic_lama, bulan_mulai FROM pic_pengalihan
+                                      WHERE transaction_id = ? ORDER BY bulan_mulai ASC, id ASC');
+                $st->execute([$transactionId]);
+                $cache[$transactionId] = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+            } catch (Throwable $e) {
+                // Tabelnya belum ada (migrasi 120 belum jalan): perlakukan
+                // seperti tidak pernah ada pengalihan.
+                $cache[$transactionId] = [];
+            }
+        }
+        foreach ($cache[$transactionId] as $r) {
+            if ($periodKey < (string) $r['bulan_mulai']) return (string) $r['pic_lama'];
+        }
+        return $bawaan;
     }
 
     /**
