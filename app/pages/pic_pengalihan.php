@@ -134,10 +134,12 @@ function pic_pengalihan_page(PDO $pdo): void
     $baris    = $dari !== '' ? _pa_transaksi_pic($pdo, $pid, $dari) : [];
     $riwayat  = _pa_riwayat($pdo, $pid);
 
-    // Bawaan: pengalihan hari ini, income pindah mulai BULAN DEPAN. Bulan
-    // berjalan dibiarkan di PIC lama karena laporannya sedang disusun.
+    /* Bawaan: pengalihan hari ini, income pindah mulai BULAN INI. Kontrak yang
+       berjalan atau diperpanjang di bulan pengalihan sudah dikerjakan PIC
+       barunya, jadi income bulan itu memang miliknya. Bulan-bulan sebelumnya
+       tetap milik PIC lama. Angkanya tetap bisa diubah di formulir. */
     $hariIni   = date('Y-m-d');
-    $bulanDepan = date('Y-m', strtotime('first day of next month'));
+    $bulanDepan = date('Y-m');
 
     layout('Pengalihan PIC Client', function () use ($semuaPic, $dari, $baris, $riwayat, $hariIni, $bulanDepan) {
         ?>

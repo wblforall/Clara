@@ -10,6 +10,13 @@
  * Yang berpindah hanya PEMEGANG kontraknya (transactions.pic_name) sehingga
  * PIC barunya bisa membuka & memperpanjang. Income bulan-bulan yang sudah
  * lewat TETAP atas nama PIC lama; yang berpindah hanya sejak bulan_mulai.
+ *
+ * Batasnya DESEMBER 2026: kontrak yang berjalan atau diperpanjang di bulan
+ * itu sudah dikerjakan PIC barunya, jadi income Desember ikut berpindah.
+ * November dan sebelumnya tetap milik PIC lama.
+ *
+ * Pengalihan yang TERLANJUR disimpan dengan batas lain dibetulkan sendiri
+ * saat skrip ini dijalankan lagi — lihat bagian "Membetulkan batas bulan".
  * Lihat app/pages/pic_pengalihan.php dan migrasi 120.
  *
  * Pakai:
@@ -43,7 +50,7 @@ $kecuali  = isset($arg['kecuali'])
 $FORMULIR = [
     1 => [
         'judul' => 'Evan & Alfa — Pentacity', 'pid' => 2, 'lama' => 'Shinta',
-        'tanggal' => '2026-12-08', 'bulan' => '2027-01',
+        'tanggal' => '2026-12-08', 'bulan' => '2026-12',
         'baris' => [
             2144 => 'Evan', 2149 => 'Evan', 2399 => 'Evan', 2398 => 'Evan',
             2397 => 'Evan', 2147 => 'Evan', 2392 => 'Evan', 2101 => 'Evan',
@@ -52,17 +59,17 @@ $FORMULIR = [
     ],
     2 => [
         'judul' => 'Muslimin — e-Walk', 'pid' => 1, 'lama' => 'Zulfikar',
-        'tanggal' => '2026-12-28', 'bulan' => '2027-01',
+        'tanggal' => '2026-12-28', 'bulan' => '2026-12',
         'baris' => [2304 => 'Muslimin'],
     ],
     3 => [
         'judul' => 'Sita — e-Walk', 'pid' => 1, 'lama' => 'Zulfikar',
-        'tanggal' => '2026-12-08', 'bulan' => '2027-01',
+        'tanggal' => '2026-12-08', 'bulan' => '2026-12',
         'baris' => [2275 => 'Sita', 2341 => 'Sita', 2277 => 'Sita', 2305 => 'Sita', 2295 => 'Sita'],
     ],
     4 => [
         'judul' => 'Shinta — e-Walk', 'pid' => 1, 'lama' => 'Zulfikar',
-        'tanggal' => '2026-12-08', 'bulan' => '2027-01',
+        'tanggal' => '2026-12-08', 'bulan' => '2026-12',
         'baris' => [
             2272 => 'Shinta', 2273 => 'Shinta', 2311 => 'Shinta', 2268 => 'Shinta',
             2263 => 'Shinta', 2371 => 'Shinta', 2278 => 'Shinta', 2175 => 'Shinta',
@@ -96,7 +103,65 @@ $catat = $pdo->prepare('INSERT INTO pic_pengalihan
     VALUES (?,?,?,?,?,?,?,?)');
 
 $rp = fn($n) => 'Rp ' . number_format((float) $n, 0, ',', '.');
-$siap = []; $masalah = []; $sudah = 0;
+$siap = []; $masalah = []; $sudah = 0; $betulkan = [];
+
+/* ── Membetulkan batas bulan ────────────────────────────────────────────────
+   Pengalihan yang sudah tersimpan dengan bulan_mulai lain (mis. 2027-01,
+   dipakai sebelum diputuskan bahwa Desember ikut PIC baru) dibetulkan di
+   sini, bukan dibiarkan. Alokasi bulan-bulan di antara kedua batas itu ikut
+   dipindahkan — ke PIC baru bila batasnya dimajukan, dikembalikan ke PIC lama
+   bila dimundurkan. Dijalankan berkali-kali tidak menambah apa pun: begitu
+   batasnya sudah sama, tidak ada yang tersisa untuk dibetulkan. */
+$cekAlih = $pdo->prepare('SELECT id, bulan_mulai FROM pic_pengalihan
+                           WHERE transaction_id = ? AND pic_lama = ? AND pic_baru = ?
+                        ORDER BY id DESC LIMIT 1');
+foreach ($FORMULIR as $no => $f) {
+    if ($hanya && $hanya !== $no) continue;
+    foreach ($f['baris'] as $id => $picBaru) {
+        if (in_array($id, $kecuali, true)) continue;
+        $cekAlih->execute([$id, $f['lama'], $picBaru]);
+        $ada = $cekAlih->fetch(PDO::FETCH_ASSOC);
+        if (!$ada || (string) $ada['bulan_mulai'] === $f['bulan']) continue;
+        $betulkan[] = [$id, (int) $ada['id'], (string) $ada['bulan_mulai'], $f, $picBaru];
+    }
+}
+if ($betulkan) {
+    echo "\n================================================================\n";
+    echo 'BATAS BULAN YANG PERLU DIBETULKAN — ' . count($betulkan) . " pengalihan\n";
+    echo "================================================================\n";
+    foreach ($betulkan as [$id, , $lamaBulan, $f, $picBaru]) {
+        printf("  #%-5d %s → %-9s income pindah: %s  →  %s\n",
+               $id, $f['lama'], $picBaru, $lamaBulan, $f['bulan']);
+    }
+    if ($terapkan) {
+        $ubahBatas = $pdo->prepare('UPDATE pic_pengalihan SET bulan_mulai = ? WHERE id = ?');
+        $keBaru = $pdo->prepare("UPDATE transaction_allocations SET pic_name = ?
+                                  WHERE transaction_id = ? AND period_key >= ? AND period_key < ?
+                                    AND (pic_name = ? OR pic_name IS NULL OR pic_name = '')");
+        $keLama = $pdo->prepare("UPDATE transaction_allocations SET pic_name = ?
+                                  WHERE transaction_id = ? AND period_key >= ? AND period_key < ?
+                                    AND pic_name = ?");
+        $pdo->beginTransaction();
+        try {
+            foreach ($betulkan as [$id, $rowId, $lamaBulan, $f, $picBaru]) {
+                if ($f['bulan'] < $lamaBulan) {
+                    // Batas dimajukan: bulan di antaranya kini milik PIC baru.
+                    $keBaru->execute([$picBaru, $id, $f['bulan'], $lamaBulan, $f['lama']]);
+                } else {
+                    // Batas dimundurkan: kembalikan ke PIC lama.
+                    $keLama->execute([$f['lama'], $id, $lamaBulan, $f['bulan'], $picBaru]);
+                }
+                $ubahBatas->execute([$f['bulan'], $rowId]);
+            }
+            $pdo->commit();
+            echo "\nBatasnya sudah dibetulkan — income " . count($betulkan) . " transaksi ikut dipindahkan.\n";
+        } catch (Throwable $e) {
+            $pdo->rollBack();
+            fwrite(STDERR, "\nGAGAL membetulkan batas: " . $e->getMessage() . " — tidak ada yang disimpan.\n");
+            exit(1);
+        }
+    }
+}
 
 foreach ($FORMULIR as $no => $f) {
     if ($hanya && $hanya !== $no) continue;
