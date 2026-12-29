@@ -780,9 +780,27 @@ $skpUkuranTtd = $skpDocType === 'sks'
                salah baca yang sudah lama dikeluhkan. Dokumen lama tidak
                menyimpan pricing_type, jadi labelnya dibiarkan seperti dulu. */
             $satuanSkp = $ptSkp !== '' ? clara_satuan_harga($ptSkp) : 'Biaya Sewa / m² / hari';
+            /* Dokumen PAKET: tarif yang tersimpan adalah harga SATU lokasi,
+               sementara yang ditagih adalah seluruh paket. Dicetak apa adanya,
+               barisnya terbaca "Nilai Kontrak (lump sum) Rp 7.500.000" tepat di
+               atas "Nilai Sewa Rp 22.500.000" — dua angka yang seolah
+               bertentangan, padahal yang pertama baru sepertiganya.
+               Yang dicetak karena itu harga SEBULAN untuk seluruh paket, dan
+               harga tiap lokasinya sudah dirinci di tabel Komponen Paket. */
+            $perBulanPkt = $adaKmp && $bulanSewa > 0
+                ? round(((float) ($a['sewa'] ?? 0)) / $bulanSewa)
+                : 0.0;
+            if ($perBulanPkt > 0) {
+                /* TIDAK ikut peleburan baris berkembar: pada kontrak sebulan
+                   harga sebulan memang sama dengan totalnya, dan kalau dilebur
+                   suratnya kehilangan salah satu dari dua baris yang justru
+                   diminta berdampingan. */
+                $barisA[] = ['label' => 'Harga Sewa / Bulan',
+                             'note'  => count($kmpSkp) . ' lokasi',
+                             'amount' => $perBulanPkt];
             /* Tarif boleh dikosongkan. Kosong berarti barisnya memang tidak ada
                di surat — bukan "Rp 0", yang terbaca sebagai gratis. */
-            if ((float) ($a['rate_m_day'] ?? 0) > 0) {
+            } elseif ((float) ($a['rate_m_day'] ?? 0) > 0) {
                 $barisA[] = ['label' => $h($satuanSkp), 'amount' => (float) $a['rate_m_day'], 'lebur' => true];
             }
             /* Biaya sewa per BULAN. Hanya untuk kontrak yang memang DIHARGAI per
@@ -824,6 +842,10 @@ $skpUkuranTtd = $skpDocType === 'sks'
                                          (string) ($d['end_date'] ?? ''))
                     : 0);
 
+            /* Dokumen paket sudah menyebut harga sebulannya di baris pertama
+               (seluruh lokasi). Baris ini akan mengulanginya dengan angka lain
+               — turunan satu lokasi — jadi dua "per bulan" yang berbeda. */
+            if ($perBulanPkt > 0) $perBulanSkp = 0.0;
             if ($perBulanSkp > 0) {
                 $barisA[] = [
                     'label'  => 'Biaya Sewa / Bulan',
@@ -839,8 +861,11 @@ $skpUkuranTtd = $skpDocType === 'sks'
             /* Kontrak yang diprorata menyebut dasarnya di LABEL, bukan sebagai
                keterangan kecil di sampingnya — persis seperti surat kertas:
                "Biaya sewa /bulan" lalu "Biaya sewa prorate 28 hari". */
+            /* Pada dokumen paket, baris ini menjumlahkan SELURUH lokasi —
+               sebutkan "Total" supaya tidak terbaca sebagai nilai satu lokasi. */
             $barisA[] = ['label' => $hariProSkp > 0
-                            ? 'Biaya Sewa prorate ' . $hariProSkp . ' hari' : 'Nilai Sewa',
+                            ? 'Biaya Sewa prorate ' . $hariProSkp . ' hari'
+                            : ($adaKmp ? 'Total Nilai Sewa' : 'Nilai Sewa'),
                          'amount' => (float) ($a['sewa'] ?? 0), 'lebur' => true];
             if ($kenaPpn) $barisA[] = ['label' => 'PPN 12% Sewa', 'note' => 'nilai × 11/12 × 12%',
                                        'amount' => (float) ($a['ppn_sewa'] ?? 0)];
