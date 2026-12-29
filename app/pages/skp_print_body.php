@@ -787,16 +787,25 @@ $skpUkuranTtd = $skpDocType === 'sks'
                bertentangan, padahal yang pertama baru sepertiganya.
                Yang dicetak karena itu harga SEBULAN untuk seluruh paket, dan
                harga tiap lokasinya sudah dirinci di tabel Komponen Paket. */
-            $perBulanPkt = $adaKmp && $bulanSewa > 0
-                ? round(((float) ($a['sewa'] ?? 0)) / $bulanSewa)
-                : 0.0;
+            /* Harga satu lokasi diambil dari tabel Komponen Paket, bukan dari
+               tarif yang tersimpan: tarif itu satuannya bermacam-macam (per m²
+               per hari, per slot, borongan) sehingga untuk sebagian paket
+               angkanya bukan harga satu booth sama sekali. Dipakai hanya bila
+               semua lokasinya berharga SAMA — kalau berbeda, satu angka tidak
+               bisa mewakilinya dan barisnya kembali seperti semula. */
+            $hargaKmp = array_values(array_unique(array_map(
+                fn($x) => (float) ($x['total'] ?? 0), $kmpSkp)));
+            $perBulanPkt = ($adaKmp && count($hargaKmp) === 1 && $hargaKmp[0] > 0)
+                ? $hargaKmp[0] : 0.0;
             if ($perBulanPkt > 0) {
-                /* TIDAK ikut peleburan baris berkembar: pada kontrak sebulan
-                   harga sebulan memang sama dengan totalnya, dan kalau dilebur
-                   suratnya kehilangan salah satu dari dua baris yang justru
-                   diminta berdampingan. */
+                /* Angkanya harga SATU lokasi — itu yang disepakati dan yang
+                   tercantum di tiap baris tabel Komponen Paket. Jumlah seluruh
+                   lokasinya dibaca pada "Total Nilai Sewa" di bawahnya.
+                   TIDAK ikut peleburan baris berkembar: pada paket satu lokasi
+                   angkanya bisa sama dengan totalnya, dan kalau dilebur
+                   suratnya kehilangan salah satu dari dua baris itu. */
                 $barisA[] = ['label' => 'Harga Sewa / Bulan',
-                             'note'  => count($kmpSkp) . ' lokasi',
+                             'note'  => '1 lokasi',
                              'amount' => $perBulanPkt];
             /* Tarif boleh dikosongkan. Kosong berarti barisnya memang tidak ada
                di surat — bukan "Rp 0", yang terbaca sebagai gratis. */
