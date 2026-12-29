@@ -96,6 +96,34 @@ function pic_pengalihan_jejak(PDO $pdo, int $trxId): array
     }
 }
 
+/**
+ * Pengalihan TERAKHIR untuk banyak transaksi sekaligus: [id => baris].
+ *
+ * Dipakai daftar transaksi dan Monitoring, yang menampilkan puluhan baris
+ * sekali muat — satu kueri untuk seluruh halaman, bukan satu per baris.
+ */
+function pic_pengalihan_peta(PDO $pdo, array $ids): array
+{
+    $ids = array_values(array_unique(array_filter(array_map('intval', $ids))));
+    if (!$ids) return [];
+    try {
+        $tanda = implode(',', array_fill(0, count($ids), '?'));
+        $st = $pdo->prepare("SELECT transaction_id, pic_lama, pic_baru, tanggal, bulan_mulai
+                               FROM pic_pengalihan
+                              WHERE transaction_id IN ($tanda) ORDER BY id");
+        $st->execute($ids);
+        $out = [];
+        // Ditimpa berurutan: yang tersisa adalah pengalihan TERAKHIR, yaitu
+        // yang menjelaskan nama PIC yang tercetak di baris itu sekarang.
+        foreach ($st->fetchAll(PDO::FETCH_ASSOC) ?: [] as $r) {
+            $out[(int) $r['transaction_id']] = $r;
+        }
+        return $out;
+    } catch (Throwable $e) {
+        return [];   // migrasi 120 belum jalan
+    }
+}
+
 function pic_pengalihan_page(PDO $pdo): void
 {
     if (!can('manage_pic_target')) { flash('Halaman ini untuk Asisten Manager & Administrasi.'); redirect_to('dashboard'); }

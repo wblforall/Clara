@@ -203,7 +203,11 @@ function transactions_page(PDO $pdo): void
         $grupPerpanjangan[(int) $r['id']] = $memoGrup[$kunci];
     }
 
-    layout('Input Transaksi ' . ($moduleLabel[$module] ?? strtoupper($module)), function () use ($module, $rows, $pics, $search, $filterPic, $dateFrom, $dateTo, $isFiltered, $page, $totalPages, $totalRows, $perPage, $paginationBase, $belum, $belumN, $grupPerpanjangan) {
+    /* Keterangan pengalihan PIC untuk baris yang tampil — satu kueri untuk
+       seluruh halaman, bukan satu per baris. Tanpa ini, PIC baru melihat
+       namanya di kolom PIC tanpa tahu dari siapa kontrak itu berpindah. */
+    $alihBaris = pic_pengalihan_peta($pdo, array_column($rows, 'id'));
+    layout('Input Transaksi ' . ($moduleLabel[$module] ?? strtoupper($module)), function () use ($alihBaris, $module, $rows, $pics, $search, $filterPic, $dateFrom, $dateTo, $isFiltered, $page, $totalPages, $totalRows, $perPage, $paginationBase, $belum, $belumN, $grupPerpanjangan) {
         ?>
         <div class="toolbar">
             <?php if (can('manage_transactions')): ?>
@@ -337,7 +341,15 @@ function transactions_page(PDO $pdo): void
                             <div style="font-size:10px;color:#b91c1c;line-height:1.3"><?= h($alasan) ?></div>
                             <?php endif; ?>
                         </td>
-                        <td><?= h($row['pic_name'] ?? '-') ?></td>
+                        <td>
+                            <?= h($row['pic_name'] ?? '-') ?>
+                            <?php if (!empty($alihBaris[(int) $row['id']])): $al = $alihBaris[(int) $row['id']]; ?>
+                            <div class="muted" style="font-size:11px;line-height:1.4;margin-top:2px">
+                                &#8644; dialihkan dari <?= h((string) $al['pic_lama']) ?>
+                                <br><?= h((string) $al['tanggal']) ?> &middot; income sejak <?= h((string) $al['bulan_mulai']) ?>
+                            </div>
+                            <?php endif; ?>
+                        </td>
                         <td style="font-size:11px;color:var(--muted)">
                             <?= h($row['created_by'] ?? '-') ?>
                             <?= $row['updated_by'] ? '<br><span title="Terakhir diedit">↻ ' . h($row['updated_by']) . '</span>' : '' ?>
