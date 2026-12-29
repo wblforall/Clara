@@ -5,7 +5,8 @@
  *   1. Evan & Alfa   — Pentacity, 8 Des 2026   : 12 transaksi milik Shinta
  *   2. Muslimin      — e-Walk, 28 Des 2026     :  1 transaksi milik Zulfikar
  *   3. Sita          — e-Walk, 8 Des 2026      :  5 transaksi milik Zulfikar
- *   4. Shinta        — e-Walk, 8 Des 2026      : 15 transaksi milik Zulfikar
+ *   4. Shinta        — e-Walk, 8 Des 2026      : 14 transaksi milik Zulfikar
+ *   5. Shinta        — e-Walk, 8 Des 2026      :  1 transaksi milik Hanisah
  *
  * Yang berpindah hanya PEMEGANG kontraknya (transactions.pic_name) sehingga
  * PIC barunya bisa membuka & memperpanjang. Income bulan-bulan yang sudah
@@ -68,6 +69,15 @@ $FORMULIR = [
         'tanggal' => '2026-12-08', 'bulan' => '2026-12',
         'baris' => [2275 => 'Sita', 2341 => 'Sita', 2277 => 'Sita', 2305 => 'Sita', 2295 => 'Sita'],
     ],
+    /* #2466 Surya Gadget tertulis di formulir Shinta sebagai milik Zulfikar,
+       padahal di sistem sudah berpindah ke Hanisah lebih dulu. Dipisah sebagai
+       formulir tersendiri karena PIC LAMA-nya memang berbeda — kalau
+       dipaksakan masuk formulir 4, skripnya menolaknya terus. */
+    5 => [
+        'judul' => 'Shinta — e-Walk (dari Hanisah)', 'pid' => 1, 'lama' => 'Hanisah',
+        'tanggal' => '2026-12-08', 'bulan' => '2026-12',
+        'baris' => [2466 => 'Shinta'],
+    ],
     4 => [
         'judul' => 'Shinta — e-Walk', 'pid' => 1, 'lama' => 'Zulfikar',
         'tanggal' => '2026-12-08', 'bulan' => '2026-12',
@@ -75,7 +85,7 @@ $FORMULIR = [
             2272 => 'Shinta', 2273 => 'Shinta', 2311 => 'Shinta', 2268 => 'Shinta',
             2263 => 'Shinta', 2371 => 'Shinta', 2278 => 'Shinta', 2175 => 'Shinta',
             2279 => 'Shinta', 2280 => 'Shinta', 2303 => 'Shinta', 2306 => 'Shinta',
-            531  => 'Shinta', 542  => 'Shinta', 2466 => 'Shinta',
+            531  => 'Shinta', 542  => 'Shinta',
         ],
     ],
 ];
