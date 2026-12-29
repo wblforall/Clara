@@ -2868,8 +2868,33 @@ function allocation_detail(PDO $pdo): void
             'atas_nama'  => $picBaris,
         ];
     }
-    layout('Detail Alokasi Transaksi #' . $id, function () use ($trx, $allocRows, $adaBagi, $picBaris, $sebabNol, $sudahMasuk, $lockSkp, $tahap, $bisaUbahHarga, $bedaDariSurat, $bagiTrx, $picPilihan, $bisaUbahBagi, $acuanBagiTrx, $bisaUbahBulan, $nilaiTerkunci, $ovrTersimpan) {
+    /* Jejak pengalihan PIC: halaman INILAH yang memperlihatkan nama PIC
+       bulan per bulan. Tanpa keterangan di sini, PIC baru membaca nama
+       orang lain di bulan-bulan lampau dan mengiranya kesalahan data. */
+    $jejakAlih = pic_pengalihan_jejak($pdo, (int) $id);
+    layout('Detail Alokasi Transaksi #' . $id, function () use ($jejakAlih, $trx, $allocRows, $adaBagi, $picBaris, $sebabNol, $sudahMasuk, $lockSkp, $tahap, $bisaUbahHarga, $bedaDariSurat, $bagiTrx, $picPilihan, $bisaUbahBagi, $acuanBagiTrx, $bisaUbahBulan, $nilaiTerkunci, $ovrTersimpan) {
         ?>
+        <?php foreach ($jejakAlih as $jj): ?>
+        <div class="panel" style="background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;margin-bottom:12px">
+            <div style="display:flex;gap:12px;align-items:flex-start">
+                <span style="font-size:20px;line-height:1.3;flex-shrink:0">&#8644;</span>
+                <div style="font-size:13px;line-height:1.75">
+                    <div style="font-weight:800;font-size:15px;margin-bottom:5px">
+                        Transaksi ini dialihkan dari <?= h((string) $jj['pic_lama']) ?>
+                        ke <?= h((string) $jj['pic_baru']) ?>
+                    </div>
+                    Berdasarkan Formulir Pengalihan PIC Client tanggal
+                    <strong><?= h((string) $jj['tanggal']) ?></strong>.
+                    Income bulan <strong>sebelum <?= h((string) $jj['bulan_mulai']) ?></strong>
+                    tetap tercatat atas nama <strong><?= h((string) $jj['pic_lama']) ?></strong> &mdash;
+                    itu sudah masuk laporan bulan yang bersangkutan dan tidak diubah.
+                    Sejak <strong><?= h((string) $jj['bulan_mulai']) ?></strong> income-nya
+                    menjadi milik <strong><?= h((string) $jj['pic_baru']) ?></strong>.
+                    <?= ($jj['alasan'] ?? '') !== '' ? '<br>' . h((string) $jj['alasan']) : '' ?>
+                </div>
+            </div>
+        </div>
+        <?php endforeach; ?>
         <?php /* Peringatan ini berdiri PALING ATAS, sebelum nilai kontraknya
                  terbaca. Urutannya disengaja: angka besar yang dibaca lebih
                  dulu akan tetap diingat sebagai "income saya", berapa pun
