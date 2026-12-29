@@ -3985,6 +3985,10 @@ function offer_save(PDO $pdo): void
         // Biaya listrik paket memakai isian yang sama dengan penawaran satuan
         // (tarif × satuan, atau total yang diketik sendiri). Untuk paket, satu
         // satuan biasanya = satu booth — jadi paket 3 booth diisi 3 ×.
+        // CATATAN: di SKP hal ini sudah OTOMATIS — mode "ikut lama sewa"
+        // dikalikan jumlah lokasinya (skp_listrik_satuan). Di sini masih
+        // manual, jadi penawaran paket yang satuannya dibiarkan otomatis hanya
+        // menagih listrik satu booth.
         // Seperti penawaran satuan, listrik adalah beban di surat & dokumen
         // konfirmasi; nilai transaksi tetap sebesar sewa per komponen.
         // Paket memakai isi template yang DIPILIH juga — dulu isinya dikosongkan

@@ -106,21 +106,45 @@ function _skp_source_from_offer(PDO $pdo, int $offerId, int $pid): ?array
  * & dokumen mandiri yang tidak lewat Surat Penawaran).
  * Kosong = tidak menagih listrik.
  */
-function skp_listrik(array $skp, string $start = '', string $end = ''): float
+function skp_listrik(array $skp, string $start = '', string $end = '', int $lokasi = 1): float
 {
     if (empty($skp['electricity_flag'])) return 0.0;
     $manual = (float) ($skp['electricity_amount'] ?? 0);
     if ($manual > 0) return round($manual, 2);
-    return round((float) ($skp['electricity_monthly'] ?? 0) * skp_listrik_satuan($skp, $start, $end), 2);
+    return round((float) ($skp['electricity_monthly'] ?? 0) * skp_listrik_satuan($skp, $start, $end, $lokasi), 2);
 }
 
-/** Jumlah satuan listrik: pilihan sendiri, atau 30 hari = 1 satuan (dibulatkan). */
-function skp_listrik_satuan(array $skp, string $start = '', string $end = ''): int
+/**
+ * Jumlah satuan listrik: pilihan sendiri, atau 30 hari = 1 satuan (dibulatkan).
+ *
+ * Pada dokumen PAKET listrik dikenakan PER LOKASI, jadi hitungan otomatisnya
+ * dikalikan jumlah booth-nya — surat tiga booth yang menagih listrik satu booth
+ * kurang dua pertiga (SKP Tsabitha: Rp 150.000 dari Rp 450.000).
+ *
+ * Perkalian itu HANYA untuk mode otomatis. Satuan yang dipilih sendiri dipakai
+ * apa adanya, begitu pula Total yang diketik sendiri (ditangani skp_listrik),
+ * sebab kedua isian itu memang sudah dipakai sales untuk menyebut jumlah booth
+ * — mengalikannya lagi akan menagih dua sampai tiga kali lipat.
+ */
+function skp_listrik_satuan(array $skp, string $start = '', string $end = '', int $lokasi = 1): int
 {
     $pilih = (int) ($skp['electricity_units'] ?? 0);
     if ($pilih > 0) return $pilih;
-    $hari = _skp_days($start ?: null, $end ?: null);
-    return $hari > 0 ? max(1, (int) round($hari / 30)) : 1;
+    $hari  = _skp_days($start ?: null, $end ?: null);
+    $bulan = $hari > 0 ? max(1, (int) round($hari / 30)) : 1;
+    return $bulan * max(1, $lokasi);
+}
+
+/**
+ * Pengali lokasi yang BENAR-BENAR terpakai pada biaya listrik dokumen ini.
+ * Dipakai surat untuk menerangkan angkanya ("3 lokasi × Rp 150.000"), dan harus
+ * 1 bila sales sudah menyebut sendiri jumlahnya — lihat skp_listrik_satuan().
+ */
+function _skp_listrik_kali(array $skp, int $lokasi): int
+{
+    if ((float) ($skp['electricity_amount'] ?? 0) > 0) return 1;
+    if ((int) ($skp['electricity_units'] ?? 0) > 0) return 1;
+    return max(1, $lokasi);
 }
 
 /**
@@ -815,6 +839,26 @@ function _skp_nilai_rombongan(PDO $pdo, int $trxId, int $pid): float
     if ((int) ($rk['n'] ?? 0) < 2) return 0.0;
     return (float) ($rk['jml'] ?? 0);
 }
+/**
+ * Jumlah LOKASI dalam satu dokumen paket (1 bila dokumennya bukan paket).
+ *
+ * Dipakai untuk biaya listrik. Listrik pameran ditagih PER BOOTH, sedangkan
+ * formulir hanya menyediakan satu kotak biaya listrik untuk seluruh dokumen.
+ * Pada dokumen paket, angka di kotak itu adalah biaya SATU lokasi — tanpa
+ * dikalikan jumlah lokasinya, surat tiga booth hanya menagih listrik satu
+ * booth (SKP Tsabitha: Rp 150.000 dari Rp 450.000, kurang dua pertiga).
+ *
+ * Suratnya mencetak perkaliannya ("3 lokasi x Rp 150.000") supaya yang membaca
+ * tidak perlu menebak angka mana yang per lokasi dan mana yang jumlahnya.
+ */
+function _skp_lokasi_paket(PDO $pdo, int $offerId, int $trxId, int $pid): int
+{
+    $n = $offerId > 0
+        ? count(_skp_komponen_paket($pdo, $offerId, $pid))
+        : count(_skp_komponen_dari_transaksi($pdo, $trxId, $pid));
+    return $n >= 2 ? $n : 1;
+}
+
 function _skp_komponen_paket(PDO $pdo, int $offerId, int $pid): array
 {
     // Satu pemuat dipakai bersama halaman Penawaran — kalau tiap halaman punya
@@ -1046,8 +1090,14 @@ function skp_form(PDO $pdo): void
     // Listrik: dari penawaran (bila ada) atau yang dicatat di dokumen ini.
     // Satu sumber saja: dokumen tersimpan memakai catatannya sendiri, dokumen
     // baru memakai angka dari penawarannya. Dijumlahkan akan dobel.
-    $listrikSkp = $skp ? skp_listrik($skp, (string) $src['start_date'], (string) $src['end_date']) : 0.0;
-    $listrikAll = $skp ? $listrikSkp : (float) ($src['electricity'] ?? 0);
+    // Listrik dikenakan PER LOKASI; pada dokumen paket hitungan otomatisnya
+    // dikalikan jumlah booth. Lihat _skp_lokasi_paket() & skp_listrik_satuan().
+    $lokasiPaket = _skp_lokasi_paket($pdo, $offerId, $trxId, $pid);
+    $listrikSkp  = $skp ? skp_listrik($skp, (string) $src['start_date'], (string) $src['end_date'], $lokasiPaket) : 0.0;
+    // Dokumen baru dari Surat Penawaran memakai angka penawaran apa adanya:
+    // di sana sales sudah menyebut sendiri jumlah booth-nya.
+    $listrikAll  = $skp ? $listrikSkp : (float) ($src['electricity'] ?? 0);
+    $listrikKali = $skp ? _skp_listrik_kali($skp, $lokasiPaket) : 1;
     // Harga publish: dokumen lama pakai nilainya sendiri, dokumen baru ikut
     // penawarannya (bila ada) — pola yang sama dengan PPN dan Service Charge.
     $defDiskon = $skp ? !empty($skp['diskon_aktif']) : !empty($src['diskon_aktif']);
@@ -1152,6 +1202,7 @@ function skp_form(PDO $pdo): void
             'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
             'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),
             'listrik_satuan' => skp_listrik_satuan($skp ?? [], (string) ($src['start_date'] ?? ''), (string) ($src['end_date'] ?? '')),
+            'listrik_lokasi' => $listrikKali,
             'tahap_harga' => AllocationService::priceSteps($pdo, (int) ($skp['transaction_id'] ?? $trxId), (int) ($skp['offer_id'] ?? $offerId)),
             'paraf' => ApprovalLine::jejakBeku($pdo, (int) ($skp['id'] ?? 0), $docType),
             'tier_harga' => (!empty($skp['offer_id'] ?? $offerId) && function_exists('offer_area_tiers'))
@@ -1284,7 +1335,7 @@ function skp_form(PDO $pdo): void
         ? '?r=transaction_edit&id=' . $trxId . '&skp=' . (int) $skp['id'] : '';
 
 
-    layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($pdo, $skp, $src, $trxId, $offerId, $docType, $docLabel, $editable, $days, $total, $amt, $area, $defDeposit, $defDepPaid, $defPpn, $defSc, $defScRp, $scBulan, $picAktif, $bagi, $bagiItem, $nilaiAcuan, $atts, $reuse, $val, $pid, $isRenew, $detail, $standalone, $modKind, $alur, $alurTahap, $alurKet, $alurJejak, $alurBoleh, $alurWakil, $alurTunggu, $alurAkhir, $revTahap, $revPending, $revRiwayat, $revBolehAjukan, $revBolehPutus, $dibatalkan, $sumberHilang, $ubahPeriode, $satuanTarif, $ubahTrxUrl, $tampilTotalManual, $batasUnggahMb, $komponenPaket, $luasPaket, $defDiskon, $defPublish, $listrikAll, $gayaRinciDoc, $bulananWajarDoc, $dpPeriodeDoc) {
+    layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($pdo, $skp, $src, $trxId, $offerId, $docType, $docLabel, $editable, $days, $total, $amt, $area, $defDeposit, $defDepPaid, $defPpn, $defSc, $defScRp, $scBulan, $picAktif, $bagi, $bagiItem, $nilaiAcuan, $atts, $reuse, $val, $pid, $isRenew, $detail, $standalone, $modKind, $alur, $alurTahap, $alurKet, $alurJejak, $alurBoleh, $alurWakil, $alurTunggu, $alurAkhir, $revTahap, $revPending, $revRiwayat, $revBolehAjukan, $revBolehPutus, $dibatalkan, $sumberHilang, $ubahPeriode, $satuanTarif, $ubahTrxUrl, $tampilTotalManual, $batasUnggahMb, $komponenPaket, $luasPaket, $defDiskon, $defPublish, $listrikAll, $lokasiPaket, $gayaRinciDoc, $bulananWajarDoc, $dpPeriodeDoc) {
         $statusSewaDefault = ($isRenew || (!empty($src['renewal_status']) && $src['renewal_status'] !== 'none')) ? 'Perpanjangan' : 'Baru';
         ?>
         <?php /* Sumbernya hilang → tombol kembali ke sumber ikut buntu, jadi
@@ -2004,7 +2055,7 @@ function skp_form(PDO $pdo): void
                             </div>
                         </div>
                         <div>
-                            <label>Jumlah Satuan <span class="muted" style="font-weight:400">(1 satuan = 30 hari)</span></label>
+                            <label>Jumlah Satuan <span class="muted" style="font-weight:400">(1 satuan = 30 hari<?= $lokasiPaket > 1 ? ' &times; 1 lokasi' : '' ?>)</span></label>
                             <select name="electricity_units" id="skp_listrik_unit" <?= $editable ? '' : 'disabled' ?>>
                                 <option value="0" <?= $lUnit <= 0 ? 'selected' : '' ?>>Otomatis — ikut lama sewa</option>
                                 <?php for ($u = 1; $u <= 12; $u++): ?>
@@ -2502,11 +2553,17 @@ function skp_form(PDO $pdo): void
                 unit = document.getElementById('skp_listrik_unit'), unitInfo = document.getElementById('skp_listrik_unit_info'),
                 tot = document.getElementById('skp_listrik_total'), totVal = document.getElementById('skp_listrik_total_val'),
                 info = document.getElementById('skp_listrik_info'),
-                HARI = <?= (int) $days ?>;
+                HARI = <?= (int) $days ?>,
+                // Dokumen paket: listrik dikenakan per booth, jadi hitungan
+                // otomatisnya dikalikan jumlah lokasinya — sama persis dengan
+                // skp_listrik_satuan() di sisi server, supaya kotak di formulir
+                // dan angka di surat tidak pernah berbeda.
+                LOKASI = <?= (int) $lokasiPaket ?>;
             if (tot && tot.value.replace(/\D/g, '') !== '') tot.dataset.manual = '1';
             function ang(el) { return el ? parseInt((el.value || '').replace(/\D/g, ''), 10) || 0 : 0; }
             function rp(x) { return 'Rp ' + (x || 0).toLocaleString('id-ID'); }
-            function satuanOtomatis() { return HARI > 0 ? Math.max(1, Math.round(HARI / 30)) : 1; }
+            function bulanOtomatis() { return HARI > 0 ? Math.max(1, Math.round(HARI / 30)) : 1; }
+            function satuanOtomatis() { return bulanOtomatis() * Math.max(1, LOKASI); }
             function gambar() {
                 box.style.display = on.checked ? '' : 'none';
                 if (!on.checked) { tarifVal.value = 0; totVal.value = 0; return; }
@@ -2521,7 +2578,9 @@ function skp_form(PDO $pdo): void
                 unit.disabled = isiManual > 0;
                 var ppn = window.claraBulatPpn(dipakai * 11 / 12 * 0.12);
                 if (unitInfo) unitInfo.textContent = isiManual > 0 ? 'Diabaikan — Total diisi sendiri.'
-                    : (pilih > 0 ? 'Dipilih sendiri. Otomatisnya ' + satuanOtomatis() + ' ×.' : HARI + ' hari → ' + n + ' ×');
+                    : (pilih > 0 ? 'Dipilih sendiri. Otomatisnya ' + satuanOtomatis() + ' ×.'
+                        : (LOKASI > 1 ? HARI + ' hari × ' + LOKASI + ' lokasi → ' + n + ' ×'
+                                      : HARI + ' hari → ' + n + ' ×'));
                 if (info) {
                     info.innerHTML = (isiManual > 0 ? 'Diisi sendiri, ' : n + ' × ' + rp(t) + ' · ')
                         + '<b>belum termasuk PPN</b> · PPN 12% ' + rp(ppn) + ' · dibayar ' + rp(dipakai + ppn)
@@ -4068,7 +4127,13 @@ function skp_approve(PDO $pdo): void
     if (((string) ($skp['doc_type'] ?? 'skp')) !== 'skp' && (float) ($skp['total_amount'] ?? 0) > 0) {
         $total = (float) $skp['total_amount'];
     }
-    $listrikSkp = skp_listrik($skp, (string) $src['start_date'], (string) $src['end_date']);
+    // Listrik dicatat PER LOKASI; dokumen paket mengalikannya dengan jumlah
+    // lokasinya — urutannya sama persis dengan formulir & pratinjau, supaya
+    // surat yang terbit tidak berbeda dari contoh yang sudah diperiksa.
+    $lokasiPaket = _skp_lokasi_paket($pdo, (int) ($skp['offer_id'] ?? 0),
+                                     (int) ($skp['transaction_id'] ?? 0), $pid);
+    $listrikKali = _skp_listrik_kali($skp, $lokasiPaket);
+    $listrikSkp  = skp_listrik($skp, (string) $src['start_date'], (string) $src['end_date'], $lokasiPaket);
     $amt   = _skp_amounts($total + $listrikSkp, (float) $src['unit_rate'], (float) $skp['deposit_amount'],
         $listrikSkp, !empty($skp['deposit_paid']), !empty($skp['ppn_flag']),
         !empty($skp['sc_flag']) ? (float) $skp['sc_monthly'] : 0.0,
@@ -4130,6 +4195,7 @@ function skp_approve(PDO $pdo): void
         'deposit_note'   => (string) ($skp['deposit_note'] ?? ''),
         'bulan_sewa'     => _skp_bulan($src['start_date'] ?? null, $src['end_date'] ?? null),
         'listrik_satuan' => skp_listrik_satuan($skp, (string) ($src['start_date'] ?? ''), (string) ($src['end_date'] ?? '')),
+        'listrik_lokasi' => $listrikKali,
         // Biaya sewa per BULAN, dibekukan sebagai kunci tersendiri.
         //
         // Kuncinya baru: dokumen yang sudah terbit sebelum ini tidak memilikinya,

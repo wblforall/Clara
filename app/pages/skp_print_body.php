@@ -494,6 +494,16 @@ $skpUkuranTtd = $skpDocType === 'sks'
     $rinciBulanan  = ((string) ($d['rincian_gaya'] ?? '')) === 'bulanan';
     $bulanSewa     = max(1, (int) ($d['bulan_sewa'] ?? 0));
     $satuanListrik = max(1, (int) ($d['listrik_satuan'] ?? 0));
+    /* Dokumen paket menagih listrik PER LOKASI. Yang dicetak nilai seluruh
+       lokasi, dan perkaliannya ikut ditulis supaya client bisa mencocokkan
+       sendiri dengan jumlah booth-nya. Dokumen lama tidak punya kunci ini
+       (nilainya jadi 1), jadi cetakan ulangnya tidak berubah. */
+    $lokasiListrik = max(1, (int) ($d['listrik_lokasi'] ?? 0));
+    $ketListrik = function (float $total) use ($lokasiListrik, $rp): string {
+        return $lokasiListrik > 1
+            ? $lokasiListrik . ' lokasi &times; ' . $rp($total / $lokasiListrik)
+            : 'sesuai penawaran';
+    };
     $dpPeriode     = max(0, min($bulanSewa, (int) ($d['dp_periode'] ?? 0)));
     /* Jadwal pembayaran dicetak bila ada periode di muka. Bentuk RINGKAS
        memerlukan centang tersendiri (migrasi 119): jumlah periode tersimpan
@@ -834,7 +844,8 @@ $skpUkuranTtd = $skpDocType === 'sks'
                          'amount' => (float) ($a['sewa'] ?? 0), 'lebur' => true];
             if ($kenaPpn) $barisA[] = ['label' => 'PPN 12% Sewa', 'note' => 'nilai × 11/12 × 12%',
                                        'amount' => (float) ($a['ppn_sewa'] ?? 0)];
-            $barisA[] = ['label' => 'Biaya Listrik', 'note' => 'sesuai penawaran', 'amount' => (float) $a['listrik']];
+            $barisA[] = ['label' => 'Biaya Listrik', 'note' => $ketListrik((float) $a['listrik']),
+                         'amount' => (float) $a['listrik']];
             if ($kenaPpn) $barisA[] = ['label' => 'PPN 12% Listrik', 'note' => 'nilai × 11/12 × 12%',
                                        'amount' => (float) ($a['ppn_listrik'] ?? 0)];
             foreach ($barisDiskon() as $bd) $barisA[] = $bd;
