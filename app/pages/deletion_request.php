@@ -131,7 +131,10 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
                     WHERE t3.property_id = s.property_id AND t3.deleted_at IS NULL
                       AND (t3.skp_id = s.id OR t3.id = s.transaction_id))';
 
-    $sql = 'SELECT s.id, s.skp_no, s.doc_type, s.status, s.pic_name, s.transaction_id,
+    // Kolom PIC di dokumennya sering kosong; pemiliknya dibaca dari transaksi
+    // atau penawarannya. Tanpa ini pengajuannya tercatat atas nama orang lain.
+    $sql = "SELECT s.id, s.skp_no, s.doc_type, s.status, s.transaction_id, s.created_by,
+                   COALESCE(NULLIF(s.pic_name, ''), NULLIF(t.pic_name, ''), NULLIF(o.pic_name, '')) AS pic_name," . '
                    COALESCE(s.module, t.module, o.module)                   AS module,
                    COALESCE(s.master_code, t.master_code, o.master_code)    AS master_code,
                    COALESCE(s.start_date, t.start_date, o.start_date)       AS start_date,
@@ -1380,7 +1383,7 @@ function deletion_request_save(PDO $pdo): void
             // yang mengirimkannya atas nama PIC, yang tercatat tetap PIC itu;
             // siapa yang menekan tombolnya tersimpan di audit_logs.
             $alasan, $jenis, $batch,
-            clara_pelaku('system', null, (string) ($dok['pic_name'] ?? '')),
+            clara_pelaku('system', null, (string) (($dok['pic_name'] ?? '') ?: ($dok['created_by'] ?? ''))),
             (int) ($_SESSION['user']['id'] ?? 0),
         ]);
         $ids[] = (int) $pdo->lastInsertId();
