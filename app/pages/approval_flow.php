@@ -183,7 +183,8 @@ function approval_flow_page(PDO $pdo): void
     // Berapa dokumen yang sedang berjalan — mengubah alur saat ada dokumen di
     // tengah jalan harus disadari, bukan kejutan.
     $jalan = $pdo->prepare("SELECT COUNT(*) FROM skp_documents
-                             WHERE property_id = ? AND status = 'submitted' AND doc_type = ?");
+                             WHERE property_id = ? AND status = 'submitted' AND doc_type = ?
+                               AND deleted_at IS NULL");
     $jalan->execute([$pid, $jenis]);
     $jalan = (int) $jalan->fetchColumn();
 
@@ -536,7 +537,7 @@ function approval_flow_save(PDO $pdo): void
             // jadi salah alamat. Mengulang dari awal lebih sedikit ruginya
             // daripada dokumen yang terlihat sudah diperiksa padahal belum.
             $sasaran = $pdo->prepare("SELECT id FROM skp_documents
-                                        WHERE property_id = ? AND status = 'submitted'
+                                        WHERE property_id = ? AND status = 'submitted' AND deleted_at IS NULL
                                           AND approval_level > 0 AND doc_type = ?");
             $sasaran->execute([$q, $jenis]);
             $sasaran = $sasaran->fetchAll(PDO::FETCH_COLUMN) ?: [];

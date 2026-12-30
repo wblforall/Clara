@@ -1411,8 +1411,12 @@ function offer_view(PDO $pdo): void
             <a class="btn light" href="?r=offers">← Daftar Penawaran</a>
             <?php if ($offer['offer_no']): ?><a class="btn light" href="?r=offer_print&id=<?= (int)$offer['id'] ?>" target="_blank">🖨 PDF</a><?php endif; ?>
             <a class="btn light" href="?r=offer_form&id=<?= (int)$offer['id'] ?>"><?= $editable ? '✎ Edit' : '👁 Lihat Detail' ?></a>
-            <?php if ($offer['status'] === 'deal' && can('manage_skp')): ?>
-            <a class="btn" style="background:#0369a1;margin-left:auto" href="?r=skp_form&offer_id=<?= (int)$offer['id'] ?>">→ Buat <?= h(skp_doc_short(skp_doc_type((string) $offer['module']))) ?> (Konfirmasi)</a>
+            <?php /* Yang SKP-nya sudah ada disebut "Buka": tombol "Buat" yang
+                     berujung ke dokumen yang sudah menunggu paraf membingungkan. */ ?>
+            <?php if ($offer['status'] === 'deal' && can('manage_skp')):
+                $skpAda = skp_aktif_id($pdo, $pid, (int) $offer['id']);
+                $dokNm  = skp_doc_short(skp_doc_type((string) $offer['module'])); ?>
+            <a class="btn" style="background:#0369a1;margin-left:auto" href="?r=skp_form&<?= $skpAda ? 'id=' . $skpAda : 'offer_id=' . (int) $offer['id'] ?>">→ <?= $skpAda ? 'Buka ' . h($dokNm) : 'Buat ' . h($dokNm) . ' (Konfirmasi)' ?></a>
             <?php endif; ?>
         </div>
 

@@ -318,7 +318,8 @@ final class ApprovalLine
         try {
             $st = $pdo->prepare("SELECT id, status, doc_type, approval_level
                                    FROM skp_documents
-                                  WHERE property_id = ? AND status = 'submitted'");
+                                  WHERE property_id = ? AND status = 'submitted'
+                                    AND deleted_at IS NULL");
             $st->execute([$pid]);
             $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
         } catch (Throwable $e) {
@@ -526,7 +527,7 @@ final class ApprovalLine
         try {
             $st = $pdo->prepare("SELECT r.skp_id, d.doc_type
                                    FROM skp_revision_requests r
-                                   JOIN skp_documents d ON d.id = r.skp_id
+                                   JOIN skp_documents d ON d.id = r.skp_id AND d.deleted_at IS NULL
                                   WHERE r.property_id = ? AND r.status = 'pending'");
             $st->execute([$pid]);
             $rows = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];

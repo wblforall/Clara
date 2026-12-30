@@ -665,6 +665,7 @@ function skp_pick(PDO $pdo): void
             FROM transactions t
             LEFT JOIN master_clients c ON c.id = t.client_id
             LEFT JOIN skp_documents s  ON s.transaction_id = t.id AND s.property_id = t.property_id
+                                      AND s.deleted_at IS NULL
             WHERE t.property_id = ? AND t.module = ? AND t.deleted_at IS NULL";
     $par = [$pid, $module];
     if ($q !== '') {
@@ -891,10 +892,8 @@ function skp_form(PDO $pdo): void
 
     // Dokumen dari transaksi (Gudang/Media) — cegah duplikat: bila transaksi ini
     // sudah punya dokumen, buka yang itu, jangan bikin yang kedua.
-    if (!$id && $trxId) {
-        $ex = $pdo->prepare('SELECT id FROM skp_documents WHERE transaction_id = ? AND property_id = ? LIMIT 1');
-        $ex->execute([$trxId, $pid]);
-        if ($exId = $ex->fetchColumn()) redirect_to('skp_form', ['id' => (int) $exId]);
+    if (!$id && $trxId && ($exId = skp_aktif_id($pdo, $pid, 0, $trxId))) {
+        redirect_to('skp_form', ['id' => $exId]);
     }
 
     if ($id) {
@@ -903,15 +902,11 @@ function skp_form(PDO $pdo): void
         $skp = $st->fetch();
         if (!$skp) { flash('Dokumen tidak ditemukan.'); redirect_to('skp'); }
         $trxId   = (int) $skp['transaction_id'];
-        $offerId = (int) $skp['offer_id'];
-    } elseif ($offerId) {
-        $ex = $pdo->prepare('SELECT id FROM skp_documents WHERE offer_id = ? AND property_id = ?');
-        $ex->execute([$offerId, $pid]);
-        if ($exId = $ex->fetchColumn()) { redirect_to('skp_form', ['id' => (int)$exId]); }
-    } elseif ($trxId) {
-        $ex = $pdo->prepare('SELECT id FROM skp_documents WHERE transaction_id = ? AND property_id = ?');
-        $ex->execute([$trxId, $pid]);
-        if ($exId = $ex->fetchColumn()) { redirect_to('skp_form', ['id' => (int)$exId]); }
+        // offer_id_lama: dokumen terhapus yang penawarannya sudah dipakai
+        // dokumen baru tetap dibaca dari penawaran asalnya.
+        $offerId = (int) ($skp['offer_id'] ?: ($skp['offer_id_lama'] ?? 0));
+    } elseif ($offerId && ($exId = skp_aktif_id($pdo, $pid, $offerId))) {
+        redirect_to('skp_form', ['id' => $exId]);
     }
 
     // Gudang & Media: dokumen berdiri sendiri — tidak lewat Surat Penawaran dan
@@ -1005,7 +1000,15 @@ function skp_form(PDO $pdo): void
             if (in_array($j['action'] ?? '', ['batal', 'tolak'], true)) { $dibatalkan = ($j['action'] === 'batal'); break; }
         }
     }
-    $editable = ($skp === null || in_array($skp['status'], ['draft', 'rejected'], true)) && $sayaPic && !$dibatalkan;
+    // Dokumen yang sudah dibuang atau dihapus hanya bisa dibaca. Dulu draft
+    // terbuang masih bisa diisi dan disubmit dari sini, padahal daftar SKP dan
+    // antrean pemeriksa menyaringnya — dokumennya "menunggu paraf" tanpa pernah
+    // sampai ke siapa pun. Halamannya sekarang mengarahkan ke dokumen yang
+    // berlaku, atau ke formulir baru bila penggantinya belum ada.
+    $terhapus = $skp && !empty($skp['deleted_at']);
+    $skpGanti = $terhapus ? skp_aktif_id($pdo, $pid, $offerId, $trxId) : 0;
+    $editable = ($skp === null || in_array($skp['status'], ['draft', 'rejected'], true))
+        && $sayaPic && !$dibatalkan && !$terhapus;
 
     // ─── Pratinjau LIVE ──────────────────────────────────────────────────────
     //
@@ -1285,6 +1288,12 @@ function skp_form(PDO $pdo): void
     $revRiwayat = $skp ? ApprovalLine::revisiRiwayat($pdo, (int) $skp['id']) : [];
     $revBolehAjukan = $skp && ApprovalLine::bolehAjukanRevisi($skp) && !$revPending && $sayaPic;
     $revBolehPutus  = ($skp && $revPending) ? ApprovalLine::bolehPutusRevisi($pdo, $pid, (string) ($skp['doc_type'] ?? 'skp')) : false;
+    // Dokumen terhapus tidak sedang menunggu siapa pun.
+    if ($terhapus) {
+        $alurBoleh = $alurWakil = $revBolehAjukan = $revBolehPutus = false;
+        $alurTahap = $revPending = null;
+        $alurTunggu = [];
+    }
 
     $picAktif = $pdo->prepare("SELECT name, (show_achievement = 1 AND target_share > 0) AS di_laporan
                                FROM master_pic WHERE property_id = ? AND status = 'active' ORDER BY name");
@@ -1340,7 +1349,7 @@ function skp_form(PDO $pdo): void
         ? '?r=transaction_edit&id=' . $trxId . '&skp=' . (int) $skp['id'] : '';
 
 
-    layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($pdo, $skp, $src, $trxId, $offerId, $docType, $docLabel, $editable, $days, $total, $amt, $area, $defDeposit, $defDepPaid, $defPpn, $defSc, $defScRp, $scBulan, $picAktif, $bagi, $bagiItem, $nilaiAcuan, $atts, $reuse, $val, $pid, $isRenew, $detail, $standalone, $modKind, $alur, $alurTahap, $alurKet, $alurJejak, $alurBoleh, $alurWakil, $alurTunggu, $alurAkhir, $revTahap, $revPending, $revRiwayat, $revBolehAjukan, $revBolehPutus, $dibatalkan, $sumberHilang, $ubahPeriode, $satuanTarif, $ubahTrxUrl, $tampilTotalManual, $batasUnggahMb, $komponenPaket, $luasPaket, $defDiskon, $defPublish, $listrikAll, $lokasiPaket, $gayaRinciDoc, $bulananWajarDoc, $dpPeriodeDoc) {
+    layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($pdo, $skp, $src, $terhapus, $skpGanti, $trxId, $offerId, $docType, $docLabel, $editable, $days, $total, $amt, $area, $defDeposit, $defDepPaid, $defPpn, $defSc, $defScRp, $scBulan, $picAktif, $bagi, $bagiItem, $nilaiAcuan, $atts, $reuse, $val, $pid, $isRenew, $detail, $standalone, $modKind, $alur, $alurTahap, $alurKet, $alurJejak, $alurBoleh, $alurWakil, $alurTunggu, $alurAkhir, $revTahap, $revPending, $revRiwayat, $revBolehAjukan, $revBolehPutus, $dibatalkan, $sumberHilang, $ubahPeriode, $satuanTarif, $ubahTrxUrl, $tampilTotalManual, $batasUnggahMb, $komponenPaket, $luasPaket, $defDiskon, $defPublish, $listrikAll, $lokasiPaket, $gayaRinciDoc, $bulananWajarDoc, $dpPeriodeDoc) {
         $statusSewaDefault = ($isRenew || (!empty($src['renewal_status']) && $src['renewal_status'] !== 'none')) ? 'Perpanjangan' : 'Baru';
         ?>
         <?php /* Sumbernya hilang → tombol kembali ke sumber ikut buntu, jadi
@@ -1359,7 +1368,23 @@ function skp_form(PDO $pdo): void
                  dibaca dan diparaf dari datanya sendiri, tetapi orang harus tahu —
                  kalau disembunyikan, angka yang tampil terlihat seperti hasil
                  hitung ulang dari sumber padahal bukan. */ ?>
-        <?php if ($sumberHilang): ?>
+        <?php if ($terhapus): $hapusOleh = trim((string) ($skp['deleted_by'] ?? '')); ?>
+        <div class="panel" style="margin-top:10px;background:#fef2f2;border:1px solid #fecaca">
+            <strong style="color:#991b1b">Dokumen ini sudah <?= $hapusOleh === '' ? 'dibuang' : 'dihapus' ?></strong>
+            <span style="color:#7f1d1d">pada <?= h(date('d/m/Y H:i', strtotime((string) $skp['deleted_at']))) ?><?= $hapusOleh !== '' ? ' oleh ' . h($hapusOleh) : '' ?>.</span><br>
+            <span style="color:#7f1d1d">Isinya hanya bisa dibaca. Dokumen ini tidak ada di daftar dan tidak bisa disubmit atau disetujui.</span>
+            <div style="margin-top:9px;display:flex;gap:8px;flex-wrap:wrap">
+                <?php if ($skpGanti): ?>
+                <a class="btn" style="background:#0369a1" href="?r=skp_form&id=<?= $skpGanti ?>">Buka <?= h(skp_doc_short($docType)) ?> yang berlaku</a>
+                <?php elseif (!$sumberHilang && ($offerId || $trxId)): ?>
+                <a class="btn" style="background:#0369a1" href="?r=skp_form&<?= $offerId ? 'offer_id=' . (int) $offerId : 'transaction_id=' . (int) $trxId ?>">Buat <?= h(skp_doc_short($docType)) ?> baru</a>
+                <?php endif; ?>
+                <?php if (in_array($skp['status'], ['approved', 'signed'], true)): ?>
+                <a class="btn light" href="?r=skp_print&id=<?= (int) $skp['id'] ?>" target="_blank">Lihat suratnya</a>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php elseif ($sumberHilang): ?>
         <div class="panel" style="margin-top:10px;background:#fffbeb;border:1px solid #fde68a">
             <strong style="color:#92400e">Transaksi/penawaran asal dokumen ini sudah tidak ada.</strong><br>
             <span style="color:#78350f">Isinya ditampilkan apa adanya dari dokumen ini sendiri, jadi tetap bisa dibaca,
@@ -2196,7 +2221,7 @@ function skp_form(PDO $pdo): void
                          Tanpa ini, perpanjangan yang ditinggal di tengah jalan
                          menumpuk sebagai draft kosong di daftar dokumen — dan
                          transaksinya ikut menggantung tanpa nilai. */ ?>
-                <?php $bolehBuang = $skp && ($skp['status'] ?? '') === 'draft'
+                <?php $bolehBuang = $skp && !$terhapus && ($skp['status'] ?? '') === 'draft'
                         && empty($skp['skp_no']) && (int) ($skp['revisi_ke'] ?? 0) === 0; ?>
                 <?php if ($bolehBuang): ?>
                 <?php /* Tombol milik formulir INI, bukan <form> sendiri.
@@ -2270,7 +2295,7 @@ function skp_form(PDO $pdo): void
             </div>
             <?php endif; ?>
         </div>
-        <?php elseif ($skp && ($skp['status'] ?? '') === 'signed'): ?>
+        <?php elseif ($skp && !$terhapus && ($skp['status'] ?? '') === 'signed'): ?>
         <div class="panel" style="margin-top:12px;color:var(--muted);font-size:12.5px">
             Dokumen sudah <strong>ditandatangani client</strong> &mdash; tidak bisa direvisi lagi.
             Bila memang ada perubahan, terbitkan dokumen baru.
@@ -2463,6 +2488,7 @@ function skp_form(PDO $pdo): void
             </form>
         </details>
         <?php endif; ?>
+        <?php elseif ($terhapus): /* keterangannya sudah di atas */ ?>
         <?php elseif ($skp && $skp['status'] === 'submitted'): ?>
         <div class="panel" style="margin-top:12px;background:#fffbeb;border:1px solid #fde68a;color:#92400e">
             <strong>&#9203; <?= h($alurKet ?: 'Masih menunggu persetujuan Manager.') ?></strong>
@@ -3576,16 +3602,27 @@ function skp_save(PDO $pdo): void
     // menyuruh dokumen A membaca data transaksi/penawaran milik dokumen B —
     // dan isinya tertulis ke dokumen yang salah.
     $asalRow = null;
+    $dariTerbuang = false;
     if ($id) {
         // status/pic_name/created_by ikut diambil: dipakai memeriksa ulang di
         // server apakah dokumen ini memang masih boleh diubah masa sewa & harganya.
-        $asal = $pdo->prepare('SELECT id, offer_id, transaction_id, doc_type, status, pic_name, created_by
-                                 FROM skp_documents WHERE id = ? AND property_id = ?');
+        $asal = $pdo->prepare('SELECT * FROM skp_documents WHERE id = ? AND property_id = ?');
         $asal->execute([$id, $pid]);
         if ($asalRow = $asal->fetch()) {
-            $offerId = (int) ($asalRow['offer_id'] ?? 0);
+            $offerId = (int) ($asalRow['offer_id'] ?: ($asalRow['offer_id_lama'] ?? 0));
             $trxId   = (int) ($asalRow['transaction_id'] ?? 0);
             $docType = in_array($asalRow['doc_type'] ?? '', ['sks', 'fu'], true) ? (string) $asalRow['doc_type'] : 'skp';
+            // Dokumennya terhapus sementara formulir ini masih terbuka di tab
+            // lain. Menyimpan ke barisnya berarti isian orang masuk ke dokumen
+            // yang tidak tampil di mana pun. Draft yang dibuang sendiri: isiannya
+            // disimpan sebagai dokumen BARU, tidak ada yang hilang. Yang dihapus
+            // lewat pengajuan: ditolak, keputusannya tidak boleh dilompati.
+            if (!empty($asalRow['deleted_at'])) {
+                if (trim((string) ($asalRow['deleted_by'] ?? '')) !== '') _skp_tolak_terhapus($asalRow, $id);
+                $dariTerbuang = true;
+                $id = 0;
+                $asalRow = null;
+            }
         }
     }
     // Dokumen Gudang/Media yang berdiri sendiri: sumbernya kolom dokumen ini.
@@ -3635,7 +3672,11 @@ function skp_save(PDO $pdo): void
     } else {
         $src = $offerId ? _skp_source_from_offer($pdo, $offerId, $pid) : _skp_source($pdo, $trxId, $pid);
     }
-    if (!$src) { flash('Sumber (penawaran/transaksi) tidak valid.'); redirect_to($offerId ? 'offers' : 'skp'); }
+    if (!$src) {
+        flash($dariTerbuang ? 'Draft ini sudah dibuang dan sumbernya sudah tidak ada, jadi tidak bisa disimpan lagi.'
+                            : 'Sumber (penawaran/transaksi) tidak valid.');
+        redirect_to($offerId ? 'offers' : 'skp');
+    }
     // Masa sewa terbalik tidak boleh tersimpan. Dokumen yang terlanjur begitu
     // membuat perhitungan alokasi melempar galat, dan halaman formulirnya —
     // satu-satunya tempat yang bisa membetulkannya — ikut mati.
@@ -3789,10 +3830,9 @@ function skp_save(PDO $pdo): void
     // Idempotensi (anti double-submit): bila penawaran ini sudah punya SKP,
     // jangan buat duplikat — arahkan ke yang sudah ada. Mirror guard di
     // skp_form() (render-path) + dilindungi UNIQUE index (migrasi 036).
-    if ($offerId) {
-        $dup = $pdo->prepare('SELECT id FROM skp_documents WHERE offer_id = ? AND property_id = ? LIMIT 1');
-        $dup->execute([$offerId, $pid]);
-        if ($dupId = $dup->fetchColumn()) { redirect_to('skp_form', ['id' => (int) $dupId]); }
+    if ($dupId = skp_aktif_id($pdo, $pid, $offerId, $trxId)) {
+        if ($dariTerbuang) flash('Draft yang tadi dibuka sudah dibuang, dan dokumen penggantinya sudah ada. Isian barusan tidak disimpan; ini dokumen yang berlaku.');
+        redirect_to('skp_form', ['id' => $dupId]);
     }
 
     // INSERT baru (offer-based atau legacy transaksi). Selalu draft dulu →
@@ -3803,23 +3843,44 @@ function skp_save(PDO $pdo): void
          . implode(', ', $cols) . ')
          VALUES (:pid, :doc, :offer, :trx, \'draft\', :uname, '
          . implode(', ', $place) . ')';
+    // Draft lama yang sudah dibuang/dihapus melepas penawarannya lebih dulu,
+    // satu transaksi dengan INSERT-nya: kalau dokumen barunya gagal terbit,
+    // yang lama tidak ikut tercerabut. Penawaran/transaksinya dikunci supaya dua
+    // kiriman bersamaan diproses bergiliran — yang kedua diarahkan ke dokumen
+    // yang baru saja dibuat oleh yang pertama.
+    $pdo->beginTransaction();
     try {
+        if ($offerId || $trxId) {
+            $kunci = $pdo->prepare('SELECT id FROM ' . ($offerId ? 'offers' : 'transactions') . ' WHERE id = ? FOR UPDATE');
+            $kunci->execute([$offerId ?: $trxId]);
+            $kunci->fetchAll();
+            if ($dupId = skp_aktif_id($pdo, $pid, $offerId, $trxId)) {
+                $pdo->rollBack();
+                redirect_to('skp_form', ['id' => $dupId]);
+            }
+        }
+        $dilepas = skp_lepas_terhapus($pdo, $pid, $offerId, $trxId);
         $pdo->prepare($sql)->execute(array_merge($fields, [
             ':pid' => $pid, ':doc' => $docType, ':offer' => $offerId ?: null,
             ':trx' => $offerId ? null : ($trxId ?: null), ':uname' => $uname,
         ]));
+        $newId = (int) $pdo->lastInsertId();
+        $pdo->commit();
     } catch (PDOException $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
         // Race double-submit yang lolos guard di atas → UNIQUE uniq_skp_offer
-        // (migrasi 036) menolak. Tangani anggun: arahkan ke SKP yang sudah ada,
-        // jangan biarkan jadi fatal 500.
-        if ($offerId && ($e->errorInfo[1] ?? 0) === 1062) {
-            $dup = $pdo->prepare('SELECT id FROM skp_documents WHERE offer_id = ? AND property_id = ? LIMIT 1');
-            $dup->execute([$offerId, $pid]);
-            if ($dupId = $dup->fetchColumn()) { redirect_to('skp_form', ['id' => (int) $dupId]); }
+        // (migrasi 036) menolak, atau basis datanya meminta diulang (1020, 1205,
+        // 1213). Tangani anggun: arahkan ke SKP yang sudah ada, jangan biarkan
+        // jadi fatal 500.
+        if (in_array($e->errorInfo[1] ?? 0, [1062, 1020, 1205, 1213], true) && ($dupId = skp_aktif_id($pdo, $pid, $offerId, $trxId))) {
+            redirect_to('skp_form', ['id' => $dupId]);
         }
         throw $e;
     }
-    $newId = (int) $pdo->lastInsertId();
+    foreach ($dilepas as $lamaId) {
+        audit($pdo, 'digantikan', 'skp_documents', (string) $lamaId, ['pengganti' => $newId],
+            array_filter(['offer_id' => $offerId, 'transaction_id' => $offerId ? 0 : $trxId]));
+    }
     _skp_simpan_bagi($pdo, $pid, $newId, $trxId ?: null, $bagi, $uname);
     _skp_simpan_item_pic($pdo, $pid, $newId, $itemPic['peta'], $uname);
     $gagalUnggah = _skp_handle_uploads($pdo, $newId, $uname, $clientId);
@@ -3827,16 +3888,17 @@ function skp_save(PDO $pdo): void
     audit($pdo, 'create', 'skp_documents', (string) $newId, $fields);
 
     // Berkas yang ditolak disebut lebih dulu — lihat catatan di _skp_handle_uploads().
-    $awalan = $gagalUnggah ? 'Lampiran GAGAL diunggah → ' . implode(' | ', $gagalUnggah) . '. ' : '';
+    $awalan = ($dariTerbuang ? 'Draft yang tadi dibuka sudah dibuang, jadi isiannya disimpan sebagai dokumen baru. ' : '')
+            . ($gagalUnggah ? 'Lampiran GAGAL diunggah → ' . implode(' | ', $gagalUnggah) . '. ' : '');
     if ($doSubmit && ($miss = array_merge($missNum, _skp_missing_required($pdo, $newId)))) {
         flash($awalan . 'Dibuat sebagai draft. Belum bisa submit — lengkapi dulu: ' . implode(', ', $miss) . '.');
     } elseif ($gagalUnggah) {
         flash($awalan . 'Sisanya tersimpan.');
     } elseif ($doSubmit) {
         $pdo->prepare("UPDATE skp_documents SET status='submitted', submitted_at=CURRENT_TIMESTAMP WHERE id=? AND property_id=?")->execute([$newId, $pid]);
-        flash('Dokumen dibuat & disubmit untuk approval.');
+        flash($awalan . 'Dokumen dibuat & disubmit untuk approval.');
     } else {
-        flash('Draft dibuat.');
+        flash($awalan . 'Draft dibuat.');
     }
     redirect_to('skp_form', ['id' => $newId]);
 }
@@ -4000,6 +4062,21 @@ function _skp_bangun_alokasi(PDO $pdo, int $skpId, int $pid): int
     return $n;
 }
 
+/**
+ * Dokumen yang sudah dibuang/dihapus tidak boleh diproses lagi: disetujui,
+ * ditolak, direvisi, maupun ditandatangani. Dipanggil tepat setelah barisnya
+ * dibaca, sebelum pemeriksaan status.
+ *
+ * @param array|false|null $skp
+ */
+function _skp_tolak_terhapus($skp, int $id): void
+{
+    if (!$skp || empty($skp['deleted_at'])) return;
+    flash('Dokumen ini sudah ' . (trim((string) ($skp['deleted_by'] ?? '')) === '' ? 'dibuang' : 'dihapus')
+        . ' pada ' . date('d/m/Y H:i', strtotime((string) $skp['deleted_at'])) . ', jadi tidak bisa diproses lagi.');
+    redirect_to('skp_form', ['id' => $id]);
+}
+
 // ─── Approve (manager) ───────────────────────────────────────────────────────
 function skp_approve(PDO $pdo): void
 {
@@ -4011,6 +4088,7 @@ function skp_approve(PDO $pdo): void
     $st = $pdo->prepare('SELECT * FROM skp_documents WHERE id = ? AND property_id = ?');
     $st->execute([$id, $pid]);
     $skp = $st->fetch();
+    _skp_tolak_terhapus($skp, $id);
     if (!$skp || $skp['status'] !== 'submitted') { flash('SKP tidak dalam status menunggu approval.'); redirect_to('skp_form', ['id' => $id]); }
 
     // ── Rantai persetujuan berjenjang ──────────────────────────────────────
@@ -4515,9 +4593,10 @@ function skp_reject(PDO $pdo): void
     $pid = current_property_id();
     $id  = (int) post('id');
     $note = trim((string) post('reject_note')) ?: 'Tidak ada catatan.';
-    $st = $pdo->prepare('SELECT status, transaction_id, approval_level, doc_type, pic_name, created_by FROM skp_documents WHERE id = ? AND property_id = ?');
+    $st = $pdo->prepare('SELECT status, transaction_id, approval_level, doc_type, pic_name, created_by, deleted_at, deleted_by FROM skp_documents WHERE id = ? AND property_id = ?');
     $st->execute([$id, $pid]);
     $cur = $st->fetch();
+    _skp_tolak_terhapus($cur, $id);
     if (!$cur || $cur['status'] !== 'submitted') { flash('SKP tidak dalam status menunggu approval.'); redirect_to('skp_form', ['id' => $id]); }
 
     // Penolakan boleh dilakukan di tahap mana pun oleh orang yang sedang
@@ -4707,6 +4786,7 @@ function skp_revision_request(PDO $pdo): void
     $st->execute([$id, $pid]);
     $skp = $st->fetch();
     if (!$skp) { flash('Dokumen tidak ditemukan.'); redirect_to('skp'); }
+    _skp_tolak_terhapus($skp, $id);
 
     if (($skp['status'] ?? '') === 'signed') {
         flash('Dokumen sudah ditandatangani client — tidak bisa direvisi lagi. Terbitkan dokumen baru bila memang ada perubahan.');
@@ -4768,6 +4848,7 @@ function skp_revision_decide(PDO $pdo): void
     $st->execute([$id, $pid]);
     $skp = $st->fetch();
     if (!$skp) { flash('Dokumen tidak ditemukan.'); redirect_to('skp'); }
+    _skp_tolak_terhapus($skp, $id);
 
     require_once dirname(__DIR__) . '/ApprovalLine.php';
     $minta = ApprovalLine::revisiPending($pdo, $id);
@@ -4868,6 +4949,7 @@ function skp_cancel_deal(PDO $pdo): void
     $st = $pdo->prepare('SELECT * FROM skp_documents WHERE id = ? AND property_id = ?');
     $st->execute([$id, $pid]);
     $skp = $st->fetch();
+    _skp_tolak_terhapus($skp, $id);
     if (!$skp || !in_array($skp['status'], ['submitted', 'rejected'], true)) {
         flash('Pembatalan hanya untuk dokumen yang belum disetujui.');
         redirect_to('skp_form', ['id' => $id]);
@@ -4927,6 +5009,7 @@ function skp_sign_upload(PDO $pdo): void
     $st = $pdo->prepare('SELECT * FROM skp_documents WHERE id=? AND property_id=?');
     $st->execute([$id, $pid]);
     $skp = $st->fetch();
+    _skp_tolak_terhapus($skp, $id);
     if (!$skp || $skp['status'] !== 'approved') { flash('SKP harus berstatus Disetujui & belum ditandatangani.'); redirect_to('skp_form', ['id' => $id]); }
 
     $name = trim((string) post('sign_name'));
@@ -5141,11 +5224,16 @@ function skp_print(PDO $pdo): void
 }
 
 // ─── Tanda tangan customer (PUBLIK, tanpa login — akses via sign_token) ───────
-/** Cari SKP dari token. */
-function _skp_by_token(PDO $pdo, string $token): ?array
+/**
+ * Cari SKP dari token. $untukTtd: dokumen terhapus dianggap tidak ada, supaya
+ * client tidak menandatangani surat yang sudah ditarik. Halaman validasi QR
+ * tetap membacanya.
+ */
+function _skp_by_token(PDO $pdo, string $token, bool $untukTtd = false): ?array
 {
     if ($token === '' || strlen($token) > 64) return null;
-    $st = $pdo->prepare('SELECT * FROM skp_documents WHERE sign_token = ? LIMIT 1');
+    $st = $pdo->prepare('SELECT * FROM skp_documents WHERE sign_token = ?'
+        . ($untukTtd ? ' AND deleted_at IS NULL' : '') . ' LIMIT 1');
     $st->execute([$token]);
     return $st->fetch() ?: null;
 }
@@ -5154,7 +5242,7 @@ function _skp_by_token(PDO $pdo, string $token): ?array
 function skp_sign_save(PDO $pdo): void
 {
     $token = (string) post('token', getv('token', ''));
-    $skp = _skp_by_token($pdo, $token);
+    $skp = _skp_by_token($pdo, $token, true);
     if (!$skp || !in_array($skp['status'], ['approved'], true)) {
         http_response_code(403); exit('Tautan tidak valid atau dokumen sudah ditandatangani.');
     }
@@ -5209,7 +5297,7 @@ function skp_sign_save(PDO $pdo): void
 function skp_sign_page(PDO $pdo): void
 {
     $token = (string) getv('token', '');
-    $skp = _skp_by_token($pdo, $token);
+    $skp = _skp_by_token($pdo, $token, true);
     if (!$skp || !in_array($skp['status'], ['approved', 'signed'], true) || empty($skp['snapshot_json'])) {
         http_response_code(404);
         exit('Tautan tanda tangan tidak valid atau sudah kedaluwarsa.');

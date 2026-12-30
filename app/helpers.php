@@ -1949,3 +1949,75 @@ function transaksi_sah_sql(string $alias = 't'): string
                              AND (s9.transaction_id = $a.id OR s9.id = $a.skp_id)
                            ORDER BY s9.id DESC LIMIT 1), '') <> 'rejected'";
 }
+
+/**
+ * Dokumen (SKP/SKS/Form Utilities) yang MASIH BERLAKU untuk satu penawaran atau
+ * transaksi. 0 = belum ada.
+ *
+ * Dokumen yang dibuang atau dihapus hanya ditandai deleted_at; barisnya tetap
+ * ada dan tetap menunjuk penawarannya. Pencarian yang lupa menyaringnya membuat
+ * "Buat SKP" membuka kembali draft yang sudah dibuang: bisa diisi dan disubmit,
+ * tetapi tidak pernah tampil di daftar SKP maupun di antrean pemeriksa.
+ */
+function skp_aktif_id(PDO $pdo, int $pid, int $offerId, int $trxId = 0): int
+{
+    $kolom = $offerId > 0 ? 'offer_id' : 'transaction_id';
+    $nilai = $offerId > 0 ? $offerId : $trxId;
+    if ($nilai <= 0) return 0;
+    $st = $pdo->prepare("SELECT id FROM skp_documents
+                          WHERE $kolom = ? AND property_id = ? AND deleted_at IS NULL
+                          ORDER BY id DESC LIMIT 1");
+    $st->execute([$nilai, $pid]);
+    return (int) $st->fetchColumn();
+}
+
+/**
+ * Lepaskan dokumen TERHAPUS dari penawaran/transaksinya supaya dokumen
+ * penggantinya bisa dibuat. Mengembalikan id dokumen yang dilepas.
+ *
+ * offer_id dan transaction_id di skp_documents masing-masing unik, jadi dokumen
+ * terhapus tetap menduduki tempatnya dan penggantinya ditolak basis data.
+ * Penawaran asalnya disimpan di offer_id_lama (migrasi 123): dari situ
+ * "Pulihkan" tahu bahwa penawaran itu sudah punya dokumen baru. Identitas yang
+ * selama ini dibaca lewat penawarannya disalin ke barisnya sendiri, supaya
+ * jejaknya tetap terbaca dan scan KTP/NPWP-nya masih bisa dipakai ulang.
+ */
+function skp_lepas_terhapus(PDO $pdo, int $pid, int $offerId, int $trxId = 0): array
+{
+    $kolom = $offerId > 0 ? 'offer_id' : 'transaction_id';
+    $nilai = $offerId > 0 ? $offerId : $trxId;
+    if ($nilai <= 0) return [];
+    $st = $pdo->prepare("SELECT id FROM skp_documents
+                          WHERE $kolom = ? AND property_id = ? AND deleted_at IS NOT NULL");
+    $st->execute([$nilai, $pid]);
+    $ids = array_map('intval', $st->fetchAll(PDO::FETCH_COLUMN));
+    if (!$ids) return [];
+
+    $asal = $pdo->prepare('SELECT client_id, contact_id, master_code, start_date, end_date, pic_name
+                             FROM ' . ($offerId > 0 ? 'offers' : 'transactions') . ' WHERE id = ? AND property_id = ?');
+    $asal->execute([$nilai, $pid]);
+    $a = $asal->fetch(PDO::FETCH_ASSOC) ?: [];
+    foreach ($ids as $id) {
+        $pdo->prepare("UPDATE skp_documents
+                          SET client_id = COALESCE(client_id, ?), contact_id = COALESCE(contact_id, ?),
+                              master_code = COALESCE(master_code, ?), start_date = COALESCE(start_date, ?),
+                              end_date = COALESCE(end_date, ?), pic_name = COALESCE(NULLIF(pic_name, ''), ?)
+                        WHERE id = ?")
+            ->execute([$a['client_id'] ?? null, $a['contact_id'] ?? null, $a['master_code'] ?? null,
+                       $a['start_date'] ?? null, $a['end_date'] ?? null, $a['pic_name'] ?? null, $id]);
+        if ($offerId <= 0) {
+            $pdo->prepare('UPDATE skp_documents SET transaction_id = NULL WHERE id = ?')->execute([$id]);
+            continue;
+        }
+        try {
+            $pdo->prepare('UPDATE skp_documents SET offer_id_lama = offer_id, offer_id = NULL
+                            WHERE id = ? AND offer_id IS NOT NULL')->execute([$id]);
+        } catch (PDOException $e) {
+            // Migrasi 123 belum dijalankan: kolom asalnya belum ada. Dokumen
+            // barunya tetap harus bisa dibuat.
+            if (($e->errorInfo[1] ?? 0) !== 1054) throw $e;
+            $pdo->prepare('UPDATE skp_documents SET offer_id = NULL WHERE id = ?')->execute([$id]);
+        }
+    }
+    return $ids;
+}

@@ -179,6 +179,7 @@ function contract_request_form(PDO $pdo): void
         $skpId = (int) getv('skp_id');
         $ctx = _cr_skp_context($pdo, $skpId, $pid);
         if (!$ctx) { flash('SKP tidak ditemukan.'); redirect_to('skp'); }
+        if (!empty($ctx['skp']['deleted_at'])) { flash('SKP ini sudah dihapus, jadi permintaan kontraknya tidak bisa dibuat.'); redirect_to('skp_form', ['id' => $skpId]); }
         if ($ctx['skp']['status'] !== 'signed') { flash('Permintaan kontrak hanya bisa dibuat setelah SKP ditandatangani customer.'); redirect_to('skp_form', ['id' => $skpId]); }
         // Cegah duplikat: bila sudah ada formulir utk SKP ini → buka yang ada.
         $ex = $pdo->prepare('SELECT id FROM contract_requests WHERE skp_id = ? AND property_id = ? LIMIT 1');
@@ -411,6 +412,7 @@ function contract_request_save(PDO $pdo): void
         $vals[':id'] = $id; $vals[':pid'] = $pid;
         $pdo->prepare('UPDATE contract_requests SET ' . implode(', ', $sets) . ' WHERE id=:id AND property_id=:pid')->execute($vals);
     } else {
+        if (!empty($ctx['skp']['deleted_at'])) { flash('SKP ini sudah dihapus, jadi permintaan kontraknya tidak bisa dibuat.'); redirect_to('skp_form', ['id' => $skpId]); }
         if ($ctx['skp']['status'] !== 'signed') { flash('SKP belum ditandatangani customer.'); redirect_to('skp_form', ['id' => $skpId]); }
         $cols = array_keys($data);
         $place = array_map(fn($c) => ':' . $c, $cols);

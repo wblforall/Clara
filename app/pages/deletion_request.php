@@ -1666,17 +1666,32 @@ function deletion_request_restore(PDO $pdo): void
         redirect_to('deletion_request');
     }
 
+    // Setelah dokumen ini dihapus, penawarannya bisa sudah dibuatkan SKP baru.
+    // Memulihkan yang lama berarti dua dokumen untuk satu kesepakatan, dan
+    // nilainya masuk laporan dua kali.
+    $dok = [];
+    $offerAsal = 0;
+    if ($skpId > 0) {
+        $sq = $pdo->prepare('SELECT * FROM skp_documents WHERE id = ? AND property_id = ?');
+        $sq->execute([$skpId, $pid]);
+        $dok = $sq->fetch(PDO::FETCH_ASSOC) ?: [];
+        $offerAsal = (int) (($dok['offer_id'] ?? 0) ?: ($dok['offer_id_lama'] ?? 0));
+        $ganti = skp_aktif_id($pdo, $pid, $offerAsal) ?: skp_aktif_id($pdo, $pid, 0, $trxId);
+        if ($ganti && $ganti !== $skpId) {
+            $gq = $pdo->prepare('SELECT skp_no FROM skp_documents WHERE id = ?');
+            $gq->execute([$ganti]);
+            flash('Tidak dipulihkan: kesepakatan ini sudah punya dokumen baru (' . ((string) $gq->fetchColumn() ?: 'draft #' . $ganti)
+                . '). Hapus dulu yang baru kalau yang lama memang mau dipakai lagi, supaya nilainya tidak terhitung dua kali.');
+            redirect_to('deletion_request', ['tab' => 'riwayat']);
+        }
+    }
+
     $pdo->beginTransaction();
     try {
         // Tanpa dokumen tidak ada status TTD yang bisa dibaca. Transaksi seperti
         // itu memang tidak pernah melewati alur tanda tangan, jadi alokasinya
         // dibangun apa adanya — persis keadaan sebelum dihapus.
-        $statusDok = 'signed';
-        if ($skpId > 0) {
-            $sq = $pdo->prepare('SELECT status FROM skp_documents WHERE id = ? AND property_id = ?');
-            $sq->execute([$skpId, $pid]);
-            $statusDok = (string) ($sq->fetchColumn() ?: '');
-        }
+        $statusDok = $skpId > 0 ? (string) ($dok['status'] ?? '') : 'signed';
 
         // Transaksi yang ikut terhapus oleh pengajuan INI — dikenali dari
         // cancel_reason yang ditulis saat penghapusan, supaya transaksi yang
@@ -1710,6 +1725,13 @@ function deletion_request_restore(PDO $pdo): void
         if ($skpId > 0) {
             $pdo->prepare('UPDATE skp_documents SET deleted_at = NULL, deleted_by = NULL WHERE id = ? AND property_id = ?')
                 ->execute([$skpId, $pid]);
+            // Penawarannya sempat dilepas untuk dokumen lain yang kini juga
+            // sudah terhapus: dikembalikan ke dokumen yang dipulihkan ini.
+            if ($offerAsal > 0 && empty($dok['offer_id'])) {
+                skp_lepas_terhapus($pdo, $pid, $offerAsal);
+                $pdo->prepare('UPDATE skp_documents SET offer_id = ?, offer_id_lama = NULL WHERE id = ? AND property_id = ?')
+                    ->execute([$offerAsal, $skpId, $pid]);
+            }
         }
         if ($offerId > 0) {
             $pdo->prepare('UPDATE offers SET deleted_at = NULL, deleted_by = NULL WHERE id = ? AND property_id = ?')

@@ -868,7 +868,7 @@ function mobile_skp_page(PDO $pdo): void
     require_permission('manage_skp');
     $pid    = current_property_id();
     $status = getv('status', '');
-    $where  = ['s.property_id = ?']; $params = [$pid];
+    $where  = ['s.property_id = ?', 's.deleted_at IS NULL']; $params = [$pid];
     if (in_array($status, ['draft', 'submitted', 'approved', 'signed', 'rejected'], true)) {
         $where[] = 's.status = ?'; $params[] = $status;
     }
