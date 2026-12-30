@@ -6,6 +6,17 @@ declare(strict_types=1);
    fungsi pembacanya. */
 require_once __DIR__ . '/pic_pengalihan.php';
 
+/**
+ * Siapa yang menginput sebuah transaksi. Transaksi terbitan dokumen ("Dari SKP
+ * ...") dibuat sistem saat dokumennya disetujui; penginputnya pembuat dokumen.
+ */
+function trx_penginput(array $t): string
+{
+    $pembuat = trim((string) ($t['skp_pembuat'] ?? ''));
+    $dariDok = preg_match('/^Dari (SKP|SKS|FU|Form)/i', (string) ($t['remarks'] ?? '')) === 1;
+    return $dariDok && $pembuat !== '' ? $pembuat : (trim((string) ($t['created_by'] ?? '')) ?: '-');
+}
+
 function transactions_page(PDO $pdo): void
 {
     $module     = getv('module', 'media');
@@ -141,6 +152,8 @@ function transactions_page(PDO $pdo): void
                     ' . $skpSub('skp_no') . ' AS skp_no,
                     ' . $skpSub('status') . ' AS skp_status,
                     ' . $skpSub('signed_at') . ' AS skp_signed_at,
+                    ' . $skpSub('created_by') . ' AS skp_pembuat,
+                    ' . $skpSub('approved_by') . ' AS skp_penyetuju,
                     -- Ada tidaknya alokasi bulanan. Transaksi tanpa alokasi
                     -- berdiri di daftar ini lengkap dengan nilainya, tetapi
                     -- TIDAK menyumbang serupiah pun ke laporan mana pun — dan
@@ -350,10 +363,17 @@ function transactions_page(PDO $pdo): void
                             </div>
                             <?php endif; ?>
                         </td>
-                        <td style="font-size:11px;color:var(--muted)">
-                            <?= h($row['created_by'] ?? '-') ?>
-                            <?= $row['updated_by'] ? '<br><span title="Terakhir diedit">↻ ' . h($row['updated_by']) . '</span>' : '' ?>
-                            <br><?= h(substr($row['created_at'] ?? '', 0, 16)) ?>
+                        <td style="font-size:11px;color:var(--muted);white-space:nowrap;line-height:1.5">
+                            <?php /* Transaksi terbitan dokumen lahir saat dokumennya disetujui,
+                                     jadi created_by lama berisi nama PENYETUJU. Yang menginput
+                                     adalah pembuat dokumennya. */
+                            $penginput = trx_penginput($row);
+                            $penyetuju = trim((string) ($row['skp_penyetuju'] ?? ''));
+                            $pengubah  = trim((string) ($row['updated_by'] ?? '')); ?>
+                            <strong style="color:var(--ink);font-weight:600"><?= h($penginput) ?></strong>
+                            <br><?= h(substr((string) ($row['created_at'] ?? ''), 0, 16)) ?>
+                            <?php if ($penyetuju !== ''): ?><br>Disetujui: <?= h($penyetuju) ?><?php endif; ?>
+                            <?php if ($pengubah !== ''): ?><br>Diubah: <?= h($pengubah) ?><?php endif; ?>
                         </td>
                         <td style="white-space:nowrap">
                             <?php if (can('manage_transactions')): ?><a class="btn light" href="?r=transaction_edit&id=<?= h((string) $row['id']) ?>">Edit</a> <?php endif; ?>
@@ -3733,7 +3753,10 @@ function transaction_overlaps_page(PDO $pdo): void
     if ($semuaId) {
         $tanda = implode(',', array_fill(0, count($semuaId), '?'));
         $aSt = $pdo->prepare("SELECT t.id, COALESCE(t.pic_name, '—') pic, t.created_at,
-                                     COALESCE(t.created_by, '—') oleh,
+                                     t.created_by, t.remarks,
+                                     (SELECT s.created_by FROM skp_documents s
+                                       WHERE (s.id = t.skp_id OR s.transaction_id = t.id) AND s.property_id = t.property_id
+                                       ORDER BY s.id DESC LIMIT 1) skp_pembuat,
                                      (SELECT s.skp_no FROM skp_documents s
                                        WHERE s.transaction_id = t.id AND s.deleted_at IS NULL
                                        ORDER BY s.id DESC LIMIT 1) skp_no,
@@ -3742,7 +3765,7 @@ function transaction_overlaps_page(PDO $pdo): void
                                        ORDER BY s.id DESC LIMIT 1) skp_id
                                 FROM transactions t WHERE t.id IN ($tanda) ORDER BY t.id");
         $aSt->execute($semuaId);
-        foreach ($aSt->fetchAll() as $a) $anggota[(int) $a['id']] = $a;
+        foreach ($aSt->fetchAll() as $a) $anggota[(int) $a['id']] = $a + ['oleh' => trx_penginput($a)];
     }
 
     // Nama unit & client, supaya kartunya terbaca tanpa harus hafal kode.

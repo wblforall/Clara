@@ -3926,7 +3926,9 @@ function _skp_create_transaction(PDO $pdo, array $skp, array $src, int $pid, ?ar
         'referrer_name'    => $src['referrer_name'] ?? null,
         'remarks'          => 'Dari ' . skp_doc_short((string) ($skp['doc_type'] ?? 'skp')) . ' ' . ($skp['skp_no'] ?? '') . ($noteAdd ? ' · ' . $noteAdd : ''),
         'invoice_no'       => null,
-        'created_by'       => clara_pelaku('system', null,
+        // Yang menginput adalah pembuat dokumennya, bukan yang menyetujui —
+        // fungsi ini memang berjalan di sesi penyetuju.
+        'created_by'       => trim((string) ($skp['created_by'] ?? '')) ?: clara_pelaku('system', null,
                                 (string) ($item['pic_name'] ?? $src['pic_name'] ?? '')),
     ];
     $cols = array_keys($trx);
