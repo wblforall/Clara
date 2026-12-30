@@ -2536,7 +2536,7 @@ function offer_form(PDO $pdo): void
             <h3 id="sp-bayar">Pembayaran <span style="font-weight:400;font-size:12px;color:var(--muted)">(DP &amp; deposit terisi otomatis dari nilai per bulan; bisa diubah)</span></h3>
             <div id="tpl-note" style="display:none;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:9px 13px;margin-bottom:10px;font-size:12.5px;color:#075985"></div>
             <div class="form-grid">
-                <div><label>DP (bulan, min 1)</label><input type="number" step="0.5" min="1" name="dp_months" id="dp_months" value="<?= $v('dp_months', '1') ?>" <?= $disabled ?>></div>
+                <div><label>DP (bulan, min 1)</label><input type="number" step="0.5" min="<?= $isBundle ? '0' : '1' ?>" name="dp_months" id="dp_months" value="<?= $v('dp_months', '1') ?>" <?= $disabled ?>></div>
                 <div><label>Nominal DP <span class="muted" style="font-weight:400">(otomatis, bisa diubah)</span></label><input type="text" inputmode="numeric" id="dp_fmt" placeholder="0" <?= $disabled ?>><input type="hidden" name="dp_amount" id="dp_amount" value="<?= $existing ? (int)($offer['dp_amount'] ?? 0) : '' ?>"></div>
                 <div><label>Deposit (bulan)</label><input type="number" step="0.5" min="0" name="deposit_months" id="deposit_months" value="<?= $v('deposit_months', '1') ?>" <?= $disabled ?>></div>
                 <div><label>Nominal Deposit <span class="muted" style="font-weight:400">(otomatis, bisa diubah)</span></label><input type="text" inputmode="numeric" id="dep_fmt" placeholder="0" <?= $disabled ?>><input type="hidden" name="deposit_amount" id="deposit_amount" value="<?= $existing ? (int)($offer['deposit_amount'] ?? 0) : '' ?>"></div>
@@ -2663,6 +2663,10 @@ function offer_form(PDO $pdo): void
                 setVis(document.getElementById('bundle-fields'), on);
                 setVis(document.getElementById('single-fields'), !on);
                 setVis(document.getElementById('single-pay'), !on);
+                // Paket menyimpan DP 0. Kolomnya tersembunyi, jadi batas minimal 1 akan
+                // membuat peramban menahan Simpan tanpa pesan apa pun.
+                var dpBln = document.getElementById('dp_months');
+                if (dpBln) dpBln.min = on ? '0' : '1';
                 setVis(document.getElementById('ph-price-hd'), !on);
                 document.querySelectorAll('.single-price').forEach(function (el) {
                     // hormati elemen yg memang disembunyikan default (spread/overlap)
