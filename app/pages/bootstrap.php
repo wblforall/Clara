@@ -245,9 +245,41 @@ function clara_skrip_bagikan_pdf(): void
 <?php
 }
 
+/**
+ * Pesan "kode sudah baru, databasenya belum", hanya untuk yang bisa
+ * menjalankannya. Sampai `php db_migrate.php` dijalankan, setiap penyimpanan
+ * yang menyentuh kolom baru gagal dengan HTTP 500 tanpa keterangan; di sini
+ * itu menjadi satu kalimat yang bisa ditindak.
+ */
+function clara_pesan_migrasi($pdo): void
+{
+    $sisa = ($pdo instanceof PDO && in_array(current_role(), ['superadmin', 'admin'], true))
+        ? clara_migrasi_tertunda($pdo) : [];
+    if (!$sisa) return;
+    ?>
+            <div style="margin:0 0 12px;padding:12px 16px;border-radius:10px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;font-size:13px;line-height:1.55">
+                <strong>&#9888; Database belum diperbarui &mdash; <?= count($sisa) ?> migrasi belum dijalankan.</strong><br>
+                Kode di server ini sudah versi baru, tetapi kolom barunya belum ada. Penyimpanan dokumen
+                (terutama Gudang &amp; Media) akan <b>gagal dengan Error 500</b> sampai ini dijalankan.
+                Buka <b>cPanel &rarr; Terminal</b>, lalu:
+                <div style="margin:7px 0 4px;padding:7px 10px;background:#fff;border:1px solid #fecaca;border-radius:7px;font-family:monospace;font-size:12px">cd ~/public_html/clara &amp;&amp; php db_migrate.php</div>
+                <span style="font-size:11.5px;color:#7f1d1d">Belum jalan: <?= h(implode(', ', array_slice($sisa, 0, 6))) ?><?= count($sisa) > 6 ? ' &hellip;' : '' ?></span>
+            </div>
+    <?php
+}
+
+/**
+ * Kerangka halaman.
+ *
+ * $opts['polos'] = true memberi halaman penuh tanpa menu samping, menu bawah
+ * HP, maupun app.css. Dipakai formulir bertampilan baru, yang membawa gayanya
+ * sendiri lewat $opts['css'] dan menampilkan sendiri pesan kilatnya: $body
+ * dipanggil dengan pesan itu sebagai argumen pertama.
+ */
 function layout(string $title, callable $body, array $opts = []): void
 {
     global $route, $config, $pdo;
+    $polos = !empty($opts['polos']);
     if (mobile2_aktif()) require_once __DIR__ . '/mobile2.php';
     // Halaman HTML dimampatkan dari PHP: LiteSpeed di hosting tidak memampatkan
     // keluaran dinamis walau .htaccess memintanya, sehingga Kalender (±570 KB)
@@ -346,15 +378,19 @@ function layout(string $title, callable $body, array $opts = []): void
     $currentPid   = current_property_id();
     ?>
     <!doctype html>
-    <html lang="id"<?= (($_COOKIE['clara_sb'] ?? '') === 'mini') ? ' class="sb-mini"' : '' ?>>
+    <html lang="id"<?= (!$polos && ($_COOKIE['clara_sb'] ?? '') === 'mini') ? ' class="sb-mini"' : '' ?>>
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         <title><?= h($title) ?> — <?= h($appName) ?></title>
         <link rel="icon" type="image/png" href="assets/clara-logo.png">
         <?php pwa_head(); ?>
+        <?php if ($polos): foreach ((array) ($opts['css'] ?? []) as $_css): ?>
+        <link rel="stylesheet" href="assets/<?= h($_css) ?>?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/' . $_css) ?>">
+        <?php endforeach; else: ?>
         <link rel="stylesheet" href="assets/app.css?v=<?= CSS_VER ?>">
-        <?php if (mobile2_aktif()): ?><link rel="stylesheet" href="assets/mobile2.css?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/mobile2.css') ?>"><?php endif; ?>
+        <?php endif; ?>
+        <?php if (!$polos && mobile2_aktif()): ?><link rel="stylesheet" href="assets/mobile2.css?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/mobile2.css') ?>"><?php endif; ?>
         <link rel="stylesheet" href="assets/flatpickr.min.css">
         <script src="assets/count-up.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/count-up.js') ?>" defer></script>
         <style>
@@ -393,7 +429,7 @@ function layout(string $title, callable $body, array $opts = []): void
         .flatpickr-day.fp-cuti.selected{color:#fff;background:#F97316;border-color:#F97316}
         .flatpickr-day.fp-cuti.selected::after{background:#fff}
         </style>
-        <?php if ($isMulti): ?>
+        <?php if ($isMulti && !$polos): ?>
         <style>
             .prop-tabs{display:flex;gap:4px;align-items:center}
             .prop-tab{padding:5px 14px;border-radius:6px;font-size:12px;font-weight:700;color:var(--ink2,#3D4A5C);text-decoration:none;transition:background .15s,color .15s;white-space:nowrap;border:1px solid var(--line,#e2e8f0);background:#fff}
@@ -401,7 +437,7 @@ function layout(string $title, callable $body, array $opts = []): void
             .prop-tab:hover:not(.active){background:var(--soft,#f0fdf4);color:var(--primary-dark,#0A7267)}
         </style>
         <?php endif; ?>
-        <?php if (mobile_view_active()): ?>
+        <?php if (mobile_view_active() && !$polos): ?>
         <style>
         :root { --m-nav-h: 62px; }
         .m-shell { min-height: 100vh; padding-bottom: calc(var(--m-nav-h) + env(safe-area-inset-bottom, 0px) + 14px); }
@@ -457,7 +493,7 @@ function layout(string $title, callable $body, array $opts = []): void
         </style>
         <?php endif; ?>
     </head>
-    <body>
+    <body<?= $polos ? ' class="fb-body"' : '' ?>>
     <script>
     /* Kontinuitas dari layar transisi login: tirai teal memudar (tanpa JS / reduced-motion: tidak ada) */
     (function(){try{
@@ -474,7 +510,9 @@ function layout(string $title, callable $body, array $opts = []): void
     </script>
     <?php ViewAs::banner(); ?>
     <?php $isMobile = mobile_view_active(); ?>
-    <?php if (mobile2_aktif()): ?>
+    <?php if ($polos): ?>
+        <?php clara_pesan_migrasi($pdo ?? null); $body($flash); ?>
+    <?php elseif (mobile2_aktif()): ?>
         <script>document.body.classList.add('m2-body-on');</script>
         <div class="m2-app">
             <?php if (!empty($opts['m2'])): ?>
@@ -663,30 +701,12 @@ function layout(string $title, callable $body, array $opts = []): void
                 </div>
             </header>
             <?php if ($flash): ?><div class="flash"><?= h($flash) ?></div><?php endif; ?>
-            <?php
-            /* Kode sudah diperbarui, databasenya belum.
-               Sampai `php db_migrate.php` dijalankan, setiap penyimpanan yang
-               menyentuh kolom baru gagal dengan HTTP 500 tanpa keterangan.
-               Peringatan ini mengubahnya jadi satu kalimat yang bisa ditindak,
-               dan hanya diperlihatkan kepada yang bisa menjalankannya. */
-            $_migrasiSisa = (isset($pdo) && $pdo instanceof PDO && in_array(current_role(), ['superadmin', 'admin'], true))
-                ? clara_migrasi_tertunda($pdo) : [];
-            ?>
-            <?php if ($_migrasiSisa): ?>
-            <div style="margin:0 0 12px;padding:12px 16px;border-radius:10px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;font-size:13px;line-height:1.55">
-                <strong>&#9888; Database belum diperbarui &mdash; <?= count($_migrasiSisa) ?> migrasi belum dijalankan.</strong><br>
-                Kode di server ini sudah versi baru, tetapi kolom barunya belum ada. Penyimpanan dokumen
-                (terutama Gudang &amp; Media) akan <b>gagal dengan Error 500</b> sampai ini dijalankan.
-                Buka <b>cPanel &rarr; Terminal</b>, lalu:
-                <div style="margin:7px 0 4px;padding:7px 10px;background:#fff;border:1px solid #fecaca;border-radius:7px;font-family:monospace;font-size:12px">cd ~/public_html/clara &amp;&amp; php db_migrate.php</div>
-                <span style="font-size:11.5px;color:#7f1d1d">Belum jalan: <?= h(implode(', ', array_slice($_migrasiSisa, 0, 6))) ?><?= count($_migrasiSisa) > 6 ? ' &hellip;' : '' ?></span>
-            </div>
-            <?php endif; ?>
+            <?php clara_pesan_migrasi($pdo ?? null); ?>
             <?php $body(); ?>
         </main>
     </div>
     <?php endif; ?>
-    <?php if (!$isMobile && !empty($_SESSION['_show_welcome']) && isset($pdo)):
+    <?php if (!$polos && !$isMobile && !empty($_SESSION['_show_welcome']) && isset($pdo)):
         unset($_SESSION['_show_welcome']);
         $wpPeriod = date('Y-m');
         $wpPid    = current_property_id();
@@ -819,7 +839,7 @@ function layout(string $title, callable $body, array $opts = []): void
     </script>
     <?php endif; ?>
     <script>
-    <?php if (!$isMobile): ?>
+    <?php if (!$isMobile && !$polos): ?>
     function openSidebar(){document.getElementById('sidebar').classList.add('open');document.getElementById('sidebar-overlay').classList.add('active');document.body.style.overflow='hidden';}
     function closeSidebar(){document.getElementById('sidebar').classList.remove('open');document.getElementById('sidebar-overlay').classList.remove('active');document.body.style.overflow='';}
     (function(){var sb=document.querySelector('#sidebar .nav')||document.getElementById('sidebar');var ss=sessionStorage.getItem('_sb_scroll');if(ss)sb.scrollTop=parseInt(ss,10);document.querySelectorAll('.nav a').forEach(function(a){a.addEventListener('click',function(){sessionStorage.setItem('_sb_scroll',sb.scrollTop);closeSidebar();});});})();
@@ -872,14 +892,22 @@ function layout(string $title, callable $body, array $opts = []): void
     })();
     <?php endif; ?>
     (function(){
-        var timeout=<?= SESSION_TIMEOUT ?>,warnBefore=120,warnAt=(timeout-warnBefore)*1000,logoutAt=timeout*1000;
+        var timeout=<?= SESSION_TIMEOUT ?>,warnBefore=120,warnAt=(timeout-warnBefore)*1000,logoutAt=timeout*1000,t1,t2,tick;
         var overlay=document.createElement('div');
         overlay.id='session-warn';
         overlay.style.cssText='display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;align-items:center;justify-content:center';
-        overlay.innerHTML='<div style="background:#fff;border-radius:14px;padding:32px 36px;max-width:360px;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,.18)"><div style="font-size:32px;margin-bottom:12px">⏳</div><div style="font-weight:800;font-size:16px;margin-bottom:8px;color:#0F1623">Sesi Hampir Berakhir</div><div style="color:#7B8A9C;font-size:13px;margin-bottom:20px">Anda akan otomatis keluar dalam <b id="secs">120</b> detik.<br>Klik tombol di bawah untuk tetap masuk.</div><button onclick="location.reload()" style="background:#0D9488;color:#fff;border:none;border-radius:8px;padding:10px 28px;font-weight:700;font-size:14px;cursor:pointer">Tetap Masuk</button></div>';
+        overlay.innerHTML='<div style="background:#fff;border-radius:14px;padding:32px 36px;max-width:360px;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,.18)"><div style="font-size:32px;margin-bottom:12px">⏳</div><div style="font-weight:800;font-size:16px;margin-bottom:8px;color:#0F1623">Sesi Hampir Berakhir</div><div style="color:#7B8A9C;font-size:13px;margin-bottom:20px">Anda akan otomatis keluar dalam <b id="secs">120</b> detik.<br>Klik tombol di bawah untuk tetap masuk.</div><button type="button" onclick="window.claraTetapMasuk?claraTetapMasuk():location.reload()" style="background:#0D9488;color:#fff;border:none;border-radius:8px;padding:10px 28px;font-weight:700;font-size:14px;cursor:pointer">Tetap Masuk</button></div>';
         document.body.appendChild(overlay);
-        setTimeout(function(){overlay.style.display='flex';var secs=warnBefore;var tick=setInterval(function(){secs--;var el=document.getElementById('secs');if(el)el.textContent=secs;if(secs<=0)clearInterval(tick);},1000);},warnAt);
-        setTimeout(function(){window.location.href='?r=logout';},logoutAt);
+        function mulai(){
+            clearTimeout(t1);clearTimeout(t2);clearInterval(tick);overlay.style.display='none';
+            t1=setTimeout(function(){overlay.style.display='flex';var secs=warnBefore;tick=setInterval(function(){secs--;var el=document.getElementById('secs');if(el)el.textContent=secs;if(secs<=0)clearInterval(tick);},1000);},warnAt);
+            t2=setTimeout(function(){window.claraSesiHabis=true;window.location.href='?r=logout';},logoutAt);
+        }
+        mulai();
+        /* Formulir panjang memperpanjang sesinya sendiri (form-baru.js) lalu
+           memulai ulang hitungan ini, supaya "Tetap Masuk" tidak perlu memuat
+           ulang halaman dan menghapus isian yang belum disimpan. */
+        window.claraSesiUlang=mulai;
     })();
     /* Anti klik-ganda. e.defaultPrevented wajib diperiksa: validasi milik
        halaman (mis. "pembagian income belum pas") memanggil preventDefault di
@@ -1031,13 +1059,25 @@ function layout(string $title, callable $body, array $opts = []): void
            ke input tanggal biasa, baru dipasangi kalender lagi. */
         function pasangTanggal(el) {
             if (!el || el._flatpickr) return;
+            // Tampilan "1 Februari 2027": kotak yang terlihat dibuat flatpickr
+            // di samping kotak aslinya, nilai yang terkirim tetap 2027-02-01.
+            var panjang = el.dataset.tampil === 'panjang';
+            var sisa = el.nextElementSibling;
+            if (panjang && sisa && sisa.classList.contains('tgl-alt')) sisa.remove();
             if (el.classList.contains('flatpickr-input')) {
                 el.classList.remove('flatpickr-input');
                 el.removeAttribute('readonly');
                 el.readOnly = false;
                 try { el.type = 'date'; } catch (e) {}
             }
-            flatpickr(el, Object.assign({}, fpCfg));
+            flatpickr(el, Object.assign({}, fpCfg, panjang ? {
+                altInput: true, altFormat: 'j F Y', altInputClass: 'tgl-alt',
+                locale: { firstDayOfWeek: 1,
+                    months: { shorthand: ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'],
+                              longhand: ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'] },
+                    weekdays: { shorthand: ['Min','Sen','Sel','Rab','Kam','Jum','Sab'],
+                                longhand: ['Minggu','Senin','Selasa','Rabu','Kamis','Jumat','Sabtu'] } }
+            } : {}));
         }
         window.claraTanggal = function (scope) {
             (scope || document).querySelectorAll('input[type=date], input.flatpickr-input')
