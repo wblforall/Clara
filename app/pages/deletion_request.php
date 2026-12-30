@@ -139,15 +139,18 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
                    COALESCE(' . $nilaiSql . ', NULLIF(s.total_amount, 0),
                             NULLIF(o.total_calculated, 0), 0)               AS total_amount,
                    ' . $incomeSql . '                                       AS income_aktif,
+                   o.id AS offer_id, o.offer_no,
+                   ' . _dr_sql_ntrx('s') . '                                AS n_trx,
+                   ' . _dr_sql_dibayar('s') . '                             AS dibayar,
                    COALESCE(c.company_name, tc.company_name, oc.company_name) AS client_name
               FROM skp_documents s
               LEFT JOIN master_clients c  ON c.id = s.client_id
               LEFT JOIN transactions t    ON t.id = s.transaction_id
               LEFT JOIN master_clients tc ON tc.id = t.client_id
-              LEFT JOIN offers o          ON o.id = s.offer_id
+              LEFT JOIN offers o          ON o.id = s.offer_id AND o.deleted_at IS NULL
               LEFT JOIN master_clients oc ON oc.id = o.client_id
              WHERE ' . implode(' AND ', $where) . '
-             ORDER BY s.id ASC LIMIT ' . ($batas + 1);
+             ORDER BY s.id DESC LIMIT ' . ($batas + 1);
     $st = $pdo->prepare($sql);
     $st->execute($par);
 
@@ -192,11 +195,13 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
                     t.pic_name, COALESCE(NULLIF(t.final_amount, 0), t.total_calculated) AS total_amount,
                     (SELECT COALESCE(SUM(a2.amount), 0) FROM transaction_allocations a2
                       WHERE a2.transaction_id = t.id) AS income_aktif,
+                    (SELECT COALESCE(SUM(pb.amount), 0) FROM transaction_payments pb
+                      WHERE pb.transaction_id = t.id AND pb.deleted_at IS NULL) AS dibayar,
                     tc2.company_name AS client_name
                FROM transactions t
                LEFT JOIN master_clients tc2 ON tc2.id = t.client_id
               WHERE " . implode(' AND ', $w2) . " AND t.module = ?
-              ORDER BY t.id ASC LIMIT " . ($batas + 1);
+              ORDER BY t.id DESC LIMIT " . ($batas + 1);
     $st2 = $pdo->prepare($sql2);
 
     $baris2 = [];
@@ -226,6 +231,7 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
             'end_date'       => $r['end_date'],
             'total_amount'   => $r['total_amount'],
             'income_aktif'   => $r['income_aktif'],
+            'dibayar'        => $r['dibayar'],
             'client_name'    => $r['client_name'],
             'pic_name'       => $r['pic_name'],
         ];
@@ -237,10 +243,8 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
     // ada tombol hapus di mana pun, dan begitu DEAL isinya terkunci. Yang salah
     // input menetap selamanya di daftar.
     //
-    // Hanya yang BELUM punya SKP hidup. Kalau SKP-nya sudah terbit, yang berlaku
-    // adalah dokumen itu — transaksinya menggantung di sana, bukan di penawaran.
-    // Menghapus penawarannya saja akan meninggalkan SKP tanpa induk. Urutannya
-    // jadi jelas: hapus SKP-nya dulu, penawarannya baru muncul di sini.
+    // Hanya yang BELUM punya SKP hidup. Kalau SKP-nya sudah terbit, yang diajukan
+    // adalah SKP itu dan penawarannya ikut terhapus bersamanya.
     $w3 = ['o.property_id = ?', 'o.deleted_at IS NULL'];
     $p3 = [$pid];
     if (!$semua) {
@@ -260,11 +264,13 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
                     o.start_date, o.end_date,
                     COALESCE(NULLIF(o.override_amount, 0), o.total_calculated) AS total_amount,
                     0 AS income_aktif,
+                    EXISTS (SELECT 1 FROM skp_documents sx
+                             WHERE sx.offer_id = o.id AND sx.deleted_at IS NOT NULL) AS skp_dihapus,
                     oc3.company_name AS client_name
                FROM offers o
                LEFT JOIN master_clients oc3 ON oc3.id = o.client_id
               WHERE ' . implode(' AND ', $w3) . '
-              ORDER BY o.id ASC LIMIT ' . ($batas + 1);
+              ORDER BY o.id DESC LIMIT ' . ($batas + 1);
     $st3 = $pdo->prepare($sql3);
     $st3->execute($p3);
     $baris3 = $st3->fetchAll(PDO::FETCH_ASSOC);
@@ -287,19 +293,17 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
             'end_date'       => $r['end_date'],
             'total_amount'   => $r['total_amount'],
             'income_aktif'   => 0,
+            'skp_dihapus'    => (int) $r['skp_dihapus'],
             'client_name'    => $r['client_name'],
             'pic_name'       => $r['pic_name'],
         ];
     }
 
-    // Urutan tampil: dokumen dulu, lalu Exhibition, Media, Gudang, terakhir
-    // Surat Penawaran — masing-masing dari ID terkecil ke terbesar, supaya nomor
-    // yang dicari bisa ditelusuri berurutan dan tidak melompat antar modul.
-    $urutanGrup = ['dok' => 0, 'cl' => 1, 'media' => 2, 'gudang' => 3, 'penawaran' => 4];
-    usort($hasil, function (array $a, array $b) use ($urutanGrup) {
-        return [$urutanGrup[$a['grup']] ?? 9, (int) $a['id']]
-           <=> [$urutanGrup[$b['grup']] ?? 9, (int) $b['id']];
-    });
+    // Urutan tampil: dokumen dulu, lalu penawaran, lalu transaksi tanpa dokumen;
+    // masing-masing yang terbaru di atas karena itulah yang biasanya dikoreksi.
+    $urutanGrup = ['dok' => 0, 'penawaran' => 1, 'cl' => 2, 'media' => 3, 'gudang' => 4];
+    usort($hasil, fn(array $a, array $b) => [$urutanGrup[$a['grup']] ?? 9, -(int) $a['id']]
+                                        <=> [$urutanGrup[$b['grup']] ?? 9, -(int) $b['id']]);
     return $hasil;
 }
 
@@ -352,7 +356,7 @@ function _dr_income_berjalan(PDO $pdo, int $pid, array $baris): array
         $skpId = (int) ($r['skp_id'] ?? 0);
         // Surat Penawaran belum melahirkan transaksi — tidak ada alokasi untuk
         // dijumlah, dan menanyakannya ke transaction_id NULL hanya kueri sia-sia.
-        if ((int) ($r['offer_id'] ?? 0) > 0) { $out[$id] = 0.0; }
+        if ($skpId <= 0 && (int) ($r['offer_id'] ?? 0) > 0) { $out[$id] = 0.0; }
         elseif ($skpId > 0) { $dok->execute([$pid, $skpId, $skpId]); $out[$id] = (float) $dok->fetchColumn(); }
         else            { $trx->execute([$pid, (int) ($r['transaction_id'] ?? 0)]); $out[$id] = (float) $trx->fetchColumn(); }
     }
@@ -429,75 +433,63 @@ function _dr_badge(string $status): string
 
 // ─── Halaman ────────────────────────────────────────────────────────────────
 
+/**
+ * Apa saja yang ikut terhapus bersama satu dokumen: Surat Penawaran asalnya,
+ * seluruh transaksinya, serta pembayaran dan permintaan kontrak yang sudah
+ * telanjur ada. Dibaca langsung saat ditampilkan, supaya pemutus melihat
+ * keadaan sekarang dan bukan keadaan saat diajukan.
+ */
+function _dr_rantai(PDO $pdo, int $pid, int $skpId): array
+{
+    $kosong = ['offer_id' => 0, 'offer_no' => '', 'n_trx' => 0, 'dibayar' => 0.0, 'kontrak' => 0];
+    if ($skpId <= 0) return $kosong;
+    $st = $pdo->prepare('SELECT o.id AS offer_id, o.offer_no,
+                                ' . _dr_sql_ntrx('s') . ' AS n_trx,
+                                ' . _dr_sql_dibayar('s') . ' AS dibayar,
+                                (SELECT COUNT(*) FROM contract_requests cr WHERE cr.skp_id = s.id) AS kontrak
+                           FROM skp_documents s
+                           LEFT JOIN offers o ON o.id = s.offer_id AND o.property_id = s.property_id AND o.deleted_at IS NULL
+                          WHERE s.id = ? AND s.property_id = ?');
+    $st->execute([$skpId, $pid]);
+    return array_merge($kosong, $st->fetch(PDO::FETCH_ASSOC) ?: []);
+}
+
+/** Jumlah transaksi hidup di bawah satu dokumen. */
+function _dr_sql_ntrx(string $s): string
+{
+    return "(SELECT COUNT(*) FROM transactions tn
+              WHERE tn.property_id = $s.property_id AND tn.deleted_at IS NULL
+                AND (tn.skp_id = $s.id OR tn.id = $s.transaction_id))";
+}
+
+/** Pembayaran yang sudah tercatat pada transaksi di bawah satu dokumen. */
+function _dr_sql_dibayar(string $s): string
+{
+    return "(SELECT COALESCE(SUM(pb.amount), 0) FROM transaction_payments pb
+               JOIN transactions tb ON tb.id = pb.transaction_id
+              WHERE pb.deleted_at IS NULL AND tb.property_id = $s.property_id AND tb.deleted_at IS NULL
+                AND (tb.skp_id = $s.id OR tb.id = $s.transaction_id))";
+}
+
+/** Rantai dalam bentuk kalimat pendek, untuk konfirmasi dan ringkasan pilihan. */
+function _dr_rantai_teks(array $r): string
+{
+    $b = [];
+    if ((int) ($r['offer_id'] ?? 0) > 0) $b[] = 'Penawaran ' . (($r['offer_no'] ?? '') ?: 'draft #' . (int) $r['offer_id']);
+    if ((int) ($r['n_trx'] ?? 0) > 0)    $b[] = (int) $r['n_trx'] . ' transaksi';
+    return implode(' + ', $b);
+}
+
 function deletion_request_page(PDO $pdo): void
 {
     require_permission('request_delete');
-    $pid   = current_property_id();
-    $peran = current_role();
+    $pid        = current_property_id();
     $bolehPutus = _dr_boleh_putus($pdo, $pid);
     $bolehHapus = can('manage_deleted');
-    $uid   = (int) ($_SESSION['user']['id'] ?? 0);
+    $bolehPulih = $bolehHapus || $bolehPutus;   // sama dengan deletion_request_restore()
+    $uid        = (int) ($_SESSION['user']['id'] ?? 0);
+    $set        = _dr_pemutus($pdo, $pid);
 
-    $set = _dr_pemutus($pdo, $pid);
-    // Disiapkan dulu: dilewatkan by-reference, dan PHP 8 menolak null untuk
-    // parameter bertipe array.
-    $terpotong = [];
-    $dokumen = _dr_dokumen_saya($pdo, $pid, $terpotong);
-
-    // Batas 200 dibuat terdeteksi, bukan diam: diambil 201, dan kalau memang
-    // ada yang ke-201 berarti daftarnya belum lengkap — itu harus dikatakan.
-    $adaLagi = [];
-    $ambil = function (string $where, array $par, string $tandai = '') use ($pdo, &$adaLagi): array {
-        $st = $pdo->prepare('SELECT * FROM deletion_requests WHERE ' . $where . ' ORDER BY id DESC LIMIT 201');
-        $st->execute($par);
-        $r = $st->fetchAll(PDO::FETCH_ASSOC);
-        if (count($r) > 200) { if ($tandai !== '') $adaLagi[$tandai] = true; $r = array_slice($r, 0, 200); }
-        return $r;
-    };
-    $punyaSaya = $ambil('property_id = ? AND requested_user_id = ?', [$pid, $uid]);
-    $perluPutus = $bolehPutus ? $ambil("property_id = ? AND status = 'menunggu'", [$pid]) : [];
-    $siapHapus  = $bolehHapus ? $ambil("property_id = ? AND status = 'disetujui'", [$pid]) : [];
-    $riwayat    = $ambil("property_id = ? AND status IN ('dihapus','batal','dipulihkan')", [$pid], 'riwayat');
-    // Income yang benar-benar berjalan untuk tiap pengajuan yang menunggu —
-    // dibaca sekarang, bukan dari salinan saat diajukan, karena di antara
-    // pengajuan dan keputusan dokumennya bisa saja baru ditandatangani client.
-    $incomeKini = _dr_income_berjalan($pdo, $pid, $perluPutus);
-    // Boleh memulihkan: pemutus atau pemegang manage_deleted — aturan yang sama
-    // dengan yang diperiksa deletion_request_restore().
-    $bolehPulih = $bolehHapus || $bolehPutus;
-
-    // Rekap per PENGAJU — dilihat SEMUA orang yang bisa membuka halaman ini,
-    // bukan hanya superadmin. Terbuka begitu justru gunanya: orang tahu
-    // catatannya sendiri terlihat rekan sekerja, dan itu menekan kebiasaan asal
-    // input lebih efektif daripada teguran.
-    //
-    // Dikelompokkan per requested_by, BUKAN per pic_name. Judul panelnya
-    // bertanya "siapa yang mengajukan", dan yang mengajukan adalah orang yang
-    // menekan tombolnya — tercatat di requested_by dan selalu terisi. pic_name
-    // itu pemilik datanya, boleh kosong; memakainya di sini membuat pengajuan
-    // bernama jelas tetap tampil sebagai "(tanpa PIC)".
-    $rk = $pdo->prepare(
-        "SELECT COALESCE(NULLIF(TRIM(requested_by),''),'(tidak tercatat)') AS pengaju,
-                GROUP_CONCAT(DISTINCT NULLIF(TRIM(pic_name),'')
-                             ORDER BY pic_name SEPARATOR ', ')             AS pic_data,
-                COUNT(*)                                                   AS total,
-                SUM(jenis = 'dobel')                                       AS dobel,
-                SUM(jenis = 'salah_input')                                 AS salah_input,
-                SUM(jenis = 'batal')                                       AS batal,
-                SUM(jenis = 'lainnya')                                     AS lainnya,
-                SUM(status = 'dihapus')                                    AS jadi_dihapus,
-                SUM(status = 'batal')                                      AS ditolak,
-                COALESCE(SUM(CASE WHEN status = 'dihapus' THEN nilai END), 0) AS nilai_dihapus
-           FROM deletion_requests
-          WHERE property_id = ?
-          GROUP BY pengaju
-          ORDER BY dobel DESC, total DESC, nilai_dihapus DESC"
-    );
-    $rk->execute([$pid]);
-    $rekap = $rk->fetchAll(PDO::FETCH_ASSOC);
-
-    // Angka ringkasan untuk dashboard kecil di atas halaman. Dihitung satu kueri
-    // supaya membuka halaman ini tidak menambah beban yang terasa.
     $rs = $pdo->prepare(
         "SELECT COUNT(DISTINCT CASE WHEN status = 'menunggu'
                     THEN COALESCE(NULLIF(batch_no, ''), CONCAT('x', id)) END)      AS n_menunggu,
@@ -505,628 +497,476 @@ function deletion_request_page(PDO $pdo): void
                 SUM(status = 'dihapus')                                             AS dok_dihapus,
                 SUM(status = 'dipulihkan')                                          AS dok_pulih,
                 SUM(status = 'batal')                                               AS dok_tolak,
+                SUM(status = 'disetujui')                                           AS dok_sisa,
+                SUM(requested_user_id = ?)                                          AS dok_saya,
                 COALESCE(SUM(CASE WHEN status = 'dihapus' THEN rupiah_dilepas END), 0) AS nilai_hilang,
                 COALESCE(SUM(CASE WHEN status = 'dihapus' THEN nilai END), 0)       AS kontrak_hilang
            FROM deletion_requests WHERE property_id = ?"
     );
-    $rs->execute([$pid]);
-    $stat = $rs->fetch(PDO::FETCH_ASSOC) ?: [];
+    $rs->execute([$uid, $pid]);
+    $stat = array_map('floatval', $rs->fetch(PDO::FETCH_ASSOC) ?: []);
+    $nRiwayat = (int) ($stat['dok_dihapus'] + $stat['dok_pulih'] + $stat['dok_tolak']);
 
-    // Jabatan yang bisa dipilih sebagai pemutus — diambil dari Master PIC aktif,
-    // sama seperti halaman Alur Approval Dokumen.
-    $jabatan = [];
-    if ($bolehHapus) {
+    // Satu tab satu pekerjaan. Yang tidak berhak tidak melihat tabnya.
+    $tabs = [];
+    if ($bolehPutus) $tabs['putus'] = ['Perlu keputusan', (int) $stat['n_menunggu']];
+    $tabs['ajukan']  = ['Ajukan hapus', null];
+    $tabs['saya']    = ['Pengajuan saya', (int) $stat['dok_saya']];
+    $tabs['riwayat'] = ['Riwayat', $nRiwayat];
+    $tabs['rekap']   = ['Rekap', null];
+    if ($bolehHapus) $tabs['atur'] = ['Pengaturan', $stat['dok_sisa'] > 0 ? (int) $stat['dok_sisa'] : null];
+    $tab = (string) getv('tab', '');
+    if (!isset($tabs[$tab])) $tab = $bolehPutus && $stat['n_menunggu'] > 0 ? 'putus' : 'ajukan';
+
+    $ambil = function (string $where, array $par, int $batas = 500) use ($pdo): array {
+        $st = $pdo->prepare('SELECT * FROM deletion_requests WHERE ' . $where . ' ORDER BY id DESC LIMIT ' . $batas);
+        $st->execute($par);
+        return $st->fetchAll(PDO::FETCH_ASSOC);
+    };
+
+    // Hanya data tab yang dibuka yang diambil.
+    $terpotong = $dokumen = $rows = $incomeKini = $rantai = $rekap = $jabatan = [];
+    $q = trim((string) getv('q', ''));
+    $fStatus = (string) getv('status', '');
+    if (!in_array($fStatus, ['dihapus', 'batal', 'dipulihkan'], true)) $fStatus = '';
+    $hal = 1; $nHal = 1; $nCocok = 0; $perHal = 10;
+
+    if ($tab === 'ajukan') {
+        $dokumen = _dr_dokumen_saya($pdo, $pid, $terpotong);
+    } elseif ($tab === 'putus') {
+        $rows = $ambil("property_id = ? AND status = 'menunggu'", [$pid]);
+        // Dibaca sekarang, bukan dari salinan saat diajukan: di antaranya
+        // dokumennya bisa saja baru ditandatangani client.
+        $incomeKini = _dr_income_berjalan($pdo, $pid, $rows);
+        foreach ($rows as $r) $rantai[(int) $r['id']] = _dr_rantai($pdo, $pid, (int) ($r['skp_id'] ?? 0));
+    } elseif ($tab === 'saya') {
+        $rows = $ambil('property_id = ? AND requested_user_id = ?', [$pid, $uid]);
+    } elseif ($tab === 'riwayat') {
+        // Dicari dan dipotong di basis data, jadi seluruh riwayat terjangkau.
+        $w = "property_id = ? AND status IN ('dihapus','batal','dipulihkan')";
+        $p = [$pid];
+        if ($fStatus !== '') { $w .= ' AND status = ?'; $p[] = $fStatus; }
+        if ($q !== '') {
+            $kol = ['doc_no', 'client_name', 'master_code', 'periode', 'pic_name', 'alasan', 'requested_by', 'decided_by'];
+            $w  .= ' AND (' . implode(' OR ', array_map(fn($k) => "$k LIKE ?", $kol))
+                 . ' OR offer_id IN (SELECT o.id FROM offers o WHERE o.offer_no LIKE ?))';
+            $cari = '%' . addcslashes($q, '%_\\') . '%';
+            foreach ($kol as $_) $p[] = $cari;
+            $p[] = $cari;
+        }
+        $c = $pdo->prepare('SELECT COUNT(*) FROM deletion_requests WHERE ' . $w);
+        $c->execute($p);
+        $nCocok = (int) $c->fetchColumn();
+        $nHal   = max(1, (int) ceil($nCocok / $perHal));
+        $hal    = min($nHal, max(1, (int) getv('hal', 1)));
+        $st = $pdo->prepare('SELECT d.*, (SELECT o.offer_no FROM offers o WHERE o.id = d.offer_id) AS offer_no
+                               FROM deletion_requests d WHERE ' . $w . '
+                              ORDER BY d.id DESC LIMIT ' . $perHal . ' OFFSET ' . (($hal - 1) * $perHal));
+        $st->execute($p);
+        $rows = $st->fetchAll(PDO::FETCH_ASSOC);
+    } elseif ($tab === 'rekap') {
+        // Per PENGAJU (requested_by, selalu terisi), bukan per pic_name yang
+        // boleh kosong. Sengaja terlihat semua orang.
+        $rk = $pdo->prepare(
+            "SELECT COALESCE(NULLIF(TRIM(requested_by),''),'(tidak tercatat)') AS pengaju,
+                    COUNT(*)                                                   AS total,
+                    SUM(jenis = 'dobel')                                       AS dobel,
+                    SUM(jenis = 'salah_input')                                 AS salah_input,
+                    SUM(jenis = 'batal')                                       AS batal,
+                    SUM(jenis = 'lainnya')                                     AS lainnya,
+                    SUM(status = 'dihapus')                                    AS jadi_dihapus,
+                    SUM(status = 'batal')                                      AS ditolak,
+                    COALESCE(SUM(CASE WHEN status = 'dihapus' THEN nilai END), 0) AS nilai_dihapus
+               FROM deletion_requests
+              WHERE property_id = ?
+              GROUP BY pengaju
+              ORDER BY total DESC, nilai_dihapus DESC"
+        );
+        $rk->execute([$pid]);
+        $rekap = $rk->fetchAll(PDO::FETCH_ASSOC);
+    } elseif ($tab === 'atur') {
         $jq = $pdo->prepare("SELECT DISTINCT role_name FROM master_pic
                               WHERE property_id = ? AND status = 'active'
                                 AND COALESCE(role_name,'') <> '' ORDER BY role_name");
         $jq->execute([$pid]);
         $jabatan = $jq->fetchAll(PDO::FETCH_COLUMN);
+        $rows = $ambil("property_id = ? AND status = 'disetujui'", [$pid]);
     }
 
     layout('Pengajuan Hapus Data', function () use (
-        $dokumen, $punyaSaya, $perluPutus, $siapHapus, $riwayat, $rekap,
-        $bolehPutus, $bolehHapus, $bolehPulih, $set, $jabatan, $stat, $incomeKini, $terpotong, $adaLagi
+        $tabs, $tab, $stat, $set, $bolehPulih, $dokumen, $terpotong, $rows, $incomeKini, $rantai,
+        $rekap, $jabatan, $q, $fStatus, $hal, $nHal, $nCocok, $perHal
     ) {
-        $rp = fn($v) => 'Rp ' . number_format((float) $v, 0, ',', '.');
         $tgl = function (?string $t): string {
             $t = trim((string) $t);
             return $t !== '' ? date('d/m/y H:i', strtotime($t)) : '—';
         };
-        // Sel dokumen dipakai beberapa tabel: nomor di atas, client & unit di
-        // bawahnya. data-urut diisi nilai mentah supaya pengurutan kolom tidak
-        // ikut format tampilan.
         $selDok = function (array $d): string {
-            $no    = (string) ($d['doc_no'] ?? ($d['skp_no'] ?? ''));
-            $offer = (int) ($d['offer_id'] ?? 0);
+            $no    = (string) ($d['doc_no'] ?? '');
+            $skp   = (int) ($d['skp_id'] ?? 0);
+            // Baris dokumen yang sudah dihapus juga menyimpan offer_id asalnya,
+            // jadi yang menentukan jenisnya skp_id lebih dulu.
+            $offer = $skp > 0 ? 0 : (int) ($d['offer_id'] ?? 0);
             if ($no === '') {
-                // Penawaran diperiksa lebih dulu: tanpa ini penawaran yang belum
-                // bernomor akan ditulis "Transaksi #<id penawaran>" — nomor yang
-                // menunjuk transaksi milik orang lain.
-                if ($offer > 0)                        $no = 'Penawaran draft #' . $offer;
-                elseif ((int) ($d['skp_id'] ?? 0) > 0) $no = 'draft #' . (int) $d['skp_id'];
-                else                                   $no = 'Transaksi #' . (int) ($d['transaction_id'] ?? $d['id']);
+                if ($offer > 0)   $no = 'Penawaran draft #' . $offer;
+                elseif ($skp > 0) $no = 'Draft #' . $skp;
+                else              $no = 'Transaksi #' . (int) ($d['transaction_id'] ?? $d['id']);
             }
-            // Nomor penawaran bentuknya mirip nomor SKP; jenisnya ditulis supaya
-            // yang membaca riwayat tahu berkas mana yang hilang.
-            $jenis = $offer > 0 ? '<div class="muted" style="font-size:11px">Surat Penawaran</div>' : '';
-            return '<td data-urut="' . h($no) . '"><b>' . h($no) . '</b>' . $jenis
-                 . '<div class="muted" style="font-size:11px">' . h($d['client_name'] ?: '—') . '</div></td>';
+            $modul = _dr_modul($d['module'] ?? null);
+            $sub   = ($offer > 0 ? 'Surat Penawaran · ' : '') . ($modul !== '—' ? $modul : '');
+            return '<td class="dr-dok" data-urut="' . h($no) . '"><div class="dr-no">' . h($no) . '</div>'
+                 . '<div class="dr-sub">' . h($d['client_name'] ?: '—') . '</div>'
+                 . (trim($sub, ' ·') !== '' ? '<div class="dr-sub">' . h(trim($sub, ' ·')) . '</div>' : '') . '</td>';
         };
+        $selUnit = fn(array $d): string => '<td><div class="dr-kuat">' . h($d['master_code'] ?: '—') . '</div>'
+            . '<div class="dr-sub dr-rapat">' . h($d['periode'] ?: '—') . '</div></td>';
+        $url = fn(array $x): string => '?' . http_build_query(array_filter(
+            array_merge(['r' => 'deletion_request', 'tab' => $tab, 'status' => $fStatus, 'q' => $q], $x), fn($v) => $v !== '' && $v !== null));
+        $jenisUrut = ['dobel' => 'Dobel / duplikat', 'salah_input' => 'Salah input',
+                      'batal' => 'Client batal',     'lainnya' => 'Lainnya'];
         ?>
         <style>
-        /* Gaya khusus halaman ini. Memakai token aplikasi (--line, --ink, --muted,
-           --primary, --r) supaya tetap satu bahasa dengan halaman lain — tidak
-           ada warna atau radius baru yang diperkenalkan di luar palet grafik. */
+        /* Memakai token aplikasi (--line, --ink, --muted, --primary, --r). */
+        .dr-kpi { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); background:#fff;
+                  border:1px solid var(--line); border-radius:14px; margin-bottom:18px }
+        .dr-kpi > div { padding:16px 20px; border-left:1px solid var(--line) }
+        .dr-kpi > div:first-child { border-left:0 }
+        .dr-kpi span { display:block; font-size:12.5px; color:var(--muted); font-weight:600 }
+        .dr-kpi b { display:block; font-size:22px; line-height:1.25; color:var(--ink); margin:4px 0 2px;
+                    font-variant-numeric:tabular-nums }
+        .dr-kpi small { font-size:12px; color:var(--muted) }
 
-        /* ── Grafik "siapa paling sering" ──────────────────────────────────
-           Empat warna kategori, urutannya tetap — tidak pernah diputar ulang
-           saat jumlah seri berubah. Lolos pemeriksaan keterbacaan buta warna
-           (ΔE terburuk 9,1 protan). Kontras tiga di antaranya di bawah 3:1
-           terhadap latar putih, jadi legenda dan tabel rinciannya WAJIB ada —
-           warna tidak pernah jadi satu-satunya penanda.
-           Aplikasi ini tidak punya mode gelap, jadi tidak ada langkah gelapnya. */
-        .panel, .dr-graf { --dr-dobel:#2a78d6; --dr-salah_input:#eb6834; --dr-batal:#1baf7a; --dr-lainnya:#eda100 }
-        .dr-graf i, .dr-seg { background-clip:padding-box }
-        .dr-grow  { display:flex; align-items:center; gap:12px; margin-bottom:9px }
-        .dr-nama  { width:150px; flex:none; font-size:12.5px; font-weight:600; color:var(--ink2);
-                    text-align:right; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-        .dr-track { display:flex; gap:2px; height:20px; min-width:3px;
-                    transition:filter .12s ease }
-        .dr-grow:hover .dr-track { filter:saturate(1.15) }
-        .dr-seg   { min-width:3px; border-radius:2px }
-        .dr-track > .dr-seg:first-child { border-radius:5px 2px 2px 5px }
-        .dr-track > .dr-seg:last-child  { border-radius:2px 5px 5px 2px }
-        .dr-track > .dr-seg:only-child  { border-radius:5px }
-        .dr-tot   { font-size:13px; font-weight:800; color:var(--ink); min-width:24px }
-        .dr-legenda { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:14px }
-        .dr-legenda span { display:inline-flex; align-items:center; gap:7px; font-size:12px; color:var(--ink2) }
-        .dr-legenda i { width:11px; height:11px; border-radius:3px; display:inline-block; flex:none }
+        .dr-tabs { display:flex; gap:4px; border-bottom:1px solid var(--line); margin-bottom:16px; overflow-x:auto }
+        .dr-tabs a { display:inline-flex; align-items:center; gap:7px; padding:10px 14px; font-size:13.5px; font-weight:600;
+                     color:var(--ink2); text-decoration:none; white-space:nowrap; border-bottom:2px solid transparent; margin-bottom:-1px }
+        .dr-tabs a:hover { color:var(--ink) }
+        .dr-tabs a:focus-visible, .dr-seg a:focus-visible, .dr-seg button:focus-visible { outline:2px solid var(--primary); outline-offset:-2px }
+        .dr-tabs a.aktif { color:var(--primary); border-bottom-color:var(--primary) }
+        .dr-jml { font-size:11.5px; font-weight:700; padding:1px 7px; border-radius:9px; background:#E9EEF5; color:var(--ink2) }
+        .dr-jml.penting { background:#dc2626; color:#fff }
 
-        /* ── Kepala bagian: judul + alat bantu di satu baris ──────────────── */
-        .dr-kepala { display:flex; gap:12px; align-items:baseline; justify-content:space-between;
-                     flex-wrap:wrap; margin-bottom:6px }
-        .dr-kepala h3 { margin:0 }
+        .dr-kepala { display:flex; gap:10px 16px; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; margin-bottom:14px }
+        .dr-kepala h3 { margin:0 0 3px }
+        .dr-kepala p, .dr-nota { font-size:13px; line-height:1.6; color:var(--muted); margin:0; max-width:72ch }
+        .dr-alat { display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-bottom:12px }
+        .dr-alat form { display:flex; gap:8px; flex:1 1 260px; max-width:420px }
+        .dr-cari { flex:1 1 260px; max-width:420px; height:38px; padding:0 12px }
+        .dr-alat select { width:auto; height:38px; padding:0 32px 0 11px }
+        .dr-seg { display:inline-flex; flex-wrap:wrap; gap:2px; background:#EEF2F7; border-radius:var(--r); padding:3px }
+        .dr-seg a, .dr-seg button { border:0; background:none; box-shadow:none; color:var(--ink2); font-size:12.5px; font-weight:600;
+                     padding:6px 11px; border-radius:8px; text-decoration:none; cursor:pointer; min-height:0; white-space:nowrap }
+        .dr-seg a:hover, .dr-seg button:hover { color:var(--ink); box-shadow:none; opacity:1 }
+        .dr-seg .aktif { background:#fff; color:var(--ink); box-shadow:0 1px 2px rgba(15,22,35,.12) }
 
-        /* ── Baris alat: pencarian, saringan, jumlah ──────────────────────── */
-        .dr-bar  { display:flex; gap:10px; align-items:center; flex-wrap:wrap;
-                   background:#F8FAFC; border:1px solid var(--line); border-radius:var(--r);
-                   padding:9px 11px; margin-bottom:10px }
-        .dr-bar input, .dr-bar select { height:36px; padding:0 11px }
-        .dr-cari { width:100%; max-width:300px }
-        .dr-hitung { font-size:12px; color:var(--ink2); font-weight:600; white-space:nowrap }
-        .dr-petunjuk { font-size:11.5px; color:var(--muted); margin-left:auto; white-space:nowrap }
+        .dr-tabel { min-width:880px }
+        .dr-tabel td, .dr-tabel th { padding:11px 14px; vertical-align:top }
+        .dr-tabel th { text-transform:none; letter-spacing:0; font-size:12.5px }
+        .dr-tabel th[data-sort] { cursor:pointer; user-select:none }
+        .dr-tabel th[data-sort]:hover { background:#EEF2F7 }
+        .dr-tabel .kanan { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
+        .dr-no { font-weight:700; color:var(--ink); font-size:13.5px; overflow-wrap:anywhere }
+        .dr-dok { min-width:220px }
+        .dr-kuat { font-weight:600; color:var(--ink) }
+        .dr-sub { font-size:12px; color:var(--muted); line-height:1.5 }
+        .dr-rapat { white-space:nowrap }
+        .dr-merah { color:#991b1b; font-weight:700 }
+        .dr-tabel tr:has(.dr-pick:checked) td { background:#FEF5F5 }
+        .dr-pick, .dr-kotak { width:16px; height:16px; margin:2px 0 0; cursor:pointer; accent-color:#dc2626 }
+        .dr-pil { display:inline-block; padding:3px 9px; border-radius:9px; font-size:11.5px; font-weight:700; white-space:nowrap }
+        .dr-jejak { min-width:270px; max-width:400px; font-size:12.5px; line-height:1.55 }
+        .dr-jejak ul { list-style:none; margin:6px 0 0; padding:0; color:var(--muted); font-size:12px }
+        .dr-jejak ul b { color:var(--ink2) }
+        .dr-awas { color:#92400e; font-size:12px; font-weight:600; line-height:1.5 }
 
-        /* ── Tabel ─────────────────────────────────────────────────────────── */
-        /* Di layar sempit tabelnya DIGULIR mendatar, bukan diremas: sembilan kolom
-           dalam 360px membuat tiap sel pecah jadi beberapa baris dan angkanya
-           tidak bisa dibandingkan lagi. */
-        .dr-tabel { min-width:900px }
-        .dr-tabel td, .dr-tabel th { padding:9px 12px }
-        .dr-tabel th[data-sort] { cursor:pointer; user-select:none; transition:background .12s ease }
-        .dr-tabel th[data-sort]:hover { background:#E7EDF5 }
-        .dr-tabel tbody tr:hover td { background:#F7FAFC }
-        /* Baris yang dicentang diberi warna & garis kiri: saat menggulir daftar
-           panjang, pilihan yang sudah dibuat harus tetap terlihat sekilas. */
-        .dr-tabel tr:has(.dr-pick:checked) td { background:#FEF2F2 }
-        .dr-tabel tr:has(.dr-pick:checked) td:first-child { box-shadow:inset 3px 0 0 #dc2626 }
-        .dr-tabel tr:has(.dr-pick:checked):hover td { background:#FEE7E7 }
-        /* .dr-pick dipakai JS untuk menghitung pilihan, jadi kotak "pilih semua"
-           memakai kelas lain meski tampilannya sama. */
-        .dr-pick, .dr-kotak { width:16px; height:16px; margin:0; cursor:pointer; accent-color:#dc2626 }
+        .dr-hal { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;
+                  margin-top:12px; font-size:12.5px; color:var(--muted) }
+        .dr-hal nav { display:flex; gap:4px; flex-wrap:wrap }
+        .dr-hal nav > * { min-width:34px; height:34px; min-height:0; padding:0 10px; display:inline-flex; align-items:center; justify-content:center;
+                  border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink2); box-shadow:none;
+                  font-size:12.5px; font-weight:600; text-decoration:none }
+        .dr-hal nav > a:hover, .dr-hal nav > button:hover:not(:disabled) { border-color:var(--primary); color:var(--primary); box-shadow:none; opacity:1 }
+        .dr-hal nav > .aktif { background:var(--primary); border-color:var(--primary); color:#fff }
+        .dr-hal nav > .mati, .dr-hal nav > button:disabled { opacity:.4; cursor:default }
+        .dr-hal nav > .titik { border:0; min-width:18px; padding:0 }
 
-        /* Pemisah golongan: menempel di atas saat digulir supaya selalu jelas
-           sedang berada di bagian mana. */
-        .dr-judul-grup td { background:#EDF1F7; font-size:11px; font-weight:800; color:#334155;
-                            text-transform:uppercase; letter-spacing:.05em; padding:8px 12px;
-                            position:sticky; top:0; z-index:2;
-                            border-top:1px solid var(--line); border-bottom:1px solid #DCE3EC }
-        .dr-judul-grup:first-child td { border-top:none }
-        .dr-judul-grup:hover td { background:#EDF1F7 }
+        .dr-kosong { padding:34px 16px; text-align:center; color:var(--muted); font-size:13.5px }
+        .dr-kosong b { display:block; color:var(--ink); font-size:14.5px; margin-bottom:3px }
 
-        /* Kotak gulir daftar: tinggi lega, dan bayangan tipis di bawah sebagai
-           tanda masih ada isi di bawahnya. */
-        .dr-gulir { max-height:430px; overflow:auto; position:relative }
-        .dr-gulir::after { content:''; position:sticky; bottom:0; display:block; height:22px;
-                           background:linear-gradient(to top, rgba(255,255,255,.95), rgba(255,255,255,0));
-                           pointer-events:none; margin-top:-22px }
+        .dr-ringkas { margin-top:14px; border:1px solid var(--line); border-radius:var(--r); padding:13px 15px; font-size:13px; line-height:1.6; background:#F8FAFC }
+        .dr-ringkas[hidden] { display:none }
+        .dr-ringkas.ada { background:#FEF2F2; border-color:#FECACA }
+        .dr-ringkas header { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; color:var(--ink) }
+        .dr-ringkas ul { margin:8px 0 0; padding-left:18px; color:var(--ink2); max-height:150px; overflow:auto }
+        .dr-tautan { border:0; background:none; box-shadow:none; color:var(--primary); padding:0; min-height:0; font-size:12.5px; font-weight:700; cursor:pointer }
+        .dr-tautan:hover { box-shadow:none; text-decoration:underline }
 
-        /* ── Ringkasan pilihan: kotak, bukan teks lepas ───────────────────── */
-        .dr-ringkas { margin-top:10px; border-radius:var(--r); padding:11px 13px; font-size:12.5px;
-                      line-height:1.6; border:1px solid transparent }
-        .dr-ringkas:empty { display:none }
-        .dr-ringkas.ada  { background:#FEF2F2; border-color:#FECACA; color:#991b1b }
-        .dr-ringkas.nol  { background:#F8FAFC; border-color:var(--line); color:var(--ink2) }
+        .dr-isian { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:16px; margin-top:16px }
+        .dr-isian.sama { grid-template-columns:repeat(2,minmax(0,1fr)); margin-top:0 }
+        .dr-kaki { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:16px }
+        .dr-hapus { background:#b91c1c; box-shadow:none }
+        .dr-hapus:hover { background:#991b1b; box-shadow:none }
 
-        /* ── Kaki formulir: tindakan utama dipisah garis ──────────────────── */
-        .dr-kaki { display:flex; gap:12px; align-items:center; flex-wrap:wrap;
-                   border-top:1px solid var(--line); margin-top:15px; padding-top:14px }
+        .dr-kartu { border:1px solid var(--line); border-radius:12px; margin-top:14px }
+        .dr-kartu > header { display:flex; justify-content:space-between; gap:12px; flex-wrap:wrap; padding:14px 16px }
+        .dr-kartu > .table-wrap { border-radius:0; border-width:1px 0 }
+        .dr-kartu > form { display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:12px 16px }
+        .dr-kartu > form input[name=catatan] { flex:1 1 220px; max-width:360px; height:38px }
 
-        /* Grid isian. Kelas .grid2 yang dipakai sebelumnya tidak pernah ada di
-           app.css, jadi semua isian menumpuk selebar panel. */
-        .dr-isian  { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:16px; margin-top:14px }
-        .dr-isian2 { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:16px }
-        .dr-isian2 .wide { grid-column:1 / -1 }
-        @media (max-width: 760px) {
-            .dr-isian, .dr-isian2 { grid-template-columns:1fr }
+        .dr-dialog { margin:auto; border:0; border-radius:14px; padding:0; width:min(460px, calc(100vw - 32px)); color:var(--ink2);
+                     box-shadow:0 24px 60px rgba(15,22,35,.28) }
+        .dr-dialog::backdrop { background:rgba(15,22,35,.45) }
+        .dr-dialog > div { padding:22px }
+        .dr-dialog h3 { margin:0 0 8px; color:var(--ink); font-size:17px }
+        .dr-dialog p { margin:0; font-size:13.5px; line-height:1.65; white-space:pre-line }
+        .dr-dialog label { margin:14px 0 6px }
+        .dr-dialog footer { display:flex; justify-content:flex-end; gap:8px; margin-top:20px }
+
+        /* Empat warna kategori; legenda & tabel wajib ada karena warna bukan satu-satunya penanda. */
+        .dr-graf { --dr-dobel:#2a78d6; --dr-salah_input:#eb6834; --dr-batal:#1baf7a; --dr-lainnya:#eda100; margin-bottom:18px }
+        .dr-grow { display:flex; align-items:center; gap:12px; margin-bottom:9px }
+        .dr-nama { width:130px; flex:none; font-size:13px; font-weight:600; color:var(--ink2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+        .dr-lintas { flex:1; min-width:0 }
+        .dr-track { display:flex; gap:2px; height:18px; border-radius:5px; overflow:hidden }
+        .dr-track i { min-width:3px }
+        .dr-tot { font-size:13px; font-weight:700; color:var(--ink); width:28px; text-align:right }
+        .dr-legenda { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:14px; font-size:12.5px }
+        .dr-legenda i { width:11px; height:11px; border-radius:3px; display:inline-block; margin-right:6px }
+
+        @media (max-width:820px) {
+            .dr-kpi { grid-template-columns:repeat(2,minmax(0,1fr)) }
+            .dr-kpi > div:nth-child(3) { border-left:0 }
+            .dr-kpi > div:nth-child(n+3) { border-top:1px solid var(--line) }
+            .dr-isian, .dr-isian.sama { grid-template-columns:1fr }
+            .dr-alat form, .dr-cari { max-width:none; flex-basis:100% }
         }
-
-        /* Keterangan panjang di bawah tabel: dibuat tenang supaya tidak bersaing
-           dengan angka dan tombol di sekitarnya. */
-        .dr-nota { font-size:11.5px; line-height:1.65; color:var(--muted); margin:8px 0 0 }
-        .dr-nota strong { color:var(--ink2); font-weight:700 }
-
-        .dr-kosong { padding:16px 2px; color:var(--muted); font-size:12.5px }
-        .dr-pil { display:inline-block; padding:2px 8px; border-radius:9px; font-size:10.5px;
-                  font-weight:700; white-space:nowrap; line-height:1.5 }
-        .dr-jejak { font-size:11px; line-height:1.65; max-width:340px }
-        .dr-jejak b { color:var(--ink2) }
-
-        @media (max-width: 820px) {
-            .dr-cari { max-width:none }
-            .dr-petunjuk { display:none }
-            .dr-nama { width:100px }
-        }
-        /* Di bawah 768px aplikasi mengubah tabel jadi kartu bertumpuk
-           (mobile-tables.js). Kotak gulir setinggi 430px jadi tidak masuk akal:
-           satu kartu saja hampir setinggi itu. Dibiarkan mengalir di halaman. */
-        @media (max-width: 768px) {
-            .dr-gulir { max-height:none; overflow:visible }
-            .dr-gulir::after { display:none }
-            .dr-judul-grup td { position:static }
+        @media (max-width:768px) {
+            .dr-tabel { min-width:0 }
+            /* Sel berisi beberapa baris: label di atas, isinya utuh di bawahnya. */
+            .main table.dr-tabel.mobile-cards tbody td { display:block; text-align:left; white-space:normal }
+            .main table.dr-tabel.mobile-cards tbody td::before { display:block; margin-bottom:2px; text-align:left }
+            .main table.dr-tabel.mobile-cards tbody td:empty { display:none }
+            .dr-dok { min-width:0 }
+            .dr-kpi b { font-size:17px }
+            .dr-jejak { max-width:none; min-width:0 }
         }
         </style>
 
-        <?php /* ── 1. Dashboard kecil + rekap per PIC ─────────────────────── */ ?>
-        <div class="grid grid-4" style="margin-bottom:14px">
-            <div class="card">
-                <div class="kpi-label">Menunggu Keputusan</div>
-                <div class="kpi-value"><?= (int) ($stat['n_menunggu'] ?? 0) ?></div>
-                <div class="help" style="margin-top:3px"><?= (int) ($stat['dok_menunggu'] ?? 0) ?> dokumen</div>
-            </div>
-            <div class="card">
-                <div class="kpi-label">Sudah Dihapus</div>
-                <div class="kpi-value"><?= (int) ($stat['dok_dihapus'] ?? 0) ?></div>
-                <div class="help" style="margin-top:3px"><?= (int) ($stat['dok_tolak'] ?? 0) ?> pengajuan ditolak</div>
-            </div>
-            <div class="card">
-                <div class="kpi-label">Dipulihkan</div>
-                <div class="kpi-value"><?= (int) ($stat['dok_pulih'] ?? 0) ?></div>
-                <div class="help" style="margin-top:3px">dikembalikan setelah terlanjur dihapus</div>
-            </div>
-            <div class="card">
-                <div class="kpi-label">Income Yang Hilang</div>
-                <div class="kpi-value" style="color:#991b1b"><?= h(money($stat['nilai_hilang'] ?? 0)) ?></div>
-                <?php /* Yang dihitung di sini adalah alokasi yang benar-benar dilepas,
-                         bukan nilai kontraknya. Dokumen yang belum pernah masuk laporan
-                         tidak menambah angka ini sepeser pun. */ ?>
-                <div class="help" style="margin-top:3px">benar-benar lepas dari laporan<?php
-                    $kh = (float) ($stat['kontrak_hilang'] ?? 0);
-                    if ($kh > (float) ($stat['nilai_hilang'] ?? 0)): ?><br>nilai kontrak <?= h(money($kh)) ?><?php endif; ?></div>
-            </div>
+        <div class="dr-kpi">
+            <div><span>Menunggu keputusan</span><b><?= (int) $stat['n_menunggu'] ?></b><small><?= (int) $stat['dok_menunggu'] ?> dokumen</small></div>
+            <div><span>Sudah dihapus</span><b><?= (int) $stat['dok_dihapus'] ?></b><small><?= (int) $stat['dok_tolak'] ?> pengajuan ditolak</small></div>
+            <div><span>Dipulihkan</span><b><?= (int) $stat['dok_pulih'] ?></b><small>dikembalikan setelah dihapus</small></div>
+            <div><span>Income yang lepas</span><b><?= h(money($stat['nilai_hilang'])) ?></b><small>nilai kontrak <?= h(money($stat['kontrak_hilang'])) ?></small></div>
         </div>
 
-        <div class="panel">
-            <h3 style="margin-top:0">Siapa yang paling sering mengajukan hapus</h3>
-            <?php if (!$rekap): ?>
-                <p class="dr-kosong" style="margin:0">Belum ada pengajuan sama sekali.</p>
-            <?php else: ?>
-            <?php
-            // Diurutkan dari yang paling banyak mengajukan. Yang dibaca orang
-            // pertama kali adalah peringkat dan sebabnya — rincian angkanya
-            // disediakan di bawah bagi yang memang mencarinya.
-            $urut = $rekap;
-            usort($urut, fn($a, $b) => (int) $b['total'] <=> (int) $a['total']);
-            $jenisUrut = ['dobel' => 'Dobel / duplikat', 'salah_input' => 'Salah input',
-                          'batal' => 'Client batal',     'lainnya' => 'Lainnya'];
-            $puncak    = $urut[0];
-            $maxTotal  = max(1, (int) $puncak['total']);
-            // Alasan terbanyak si puncak — itulah kalimat pembukanya.
-            $alasanTop = 'lainnya'; $nTop = -1;
-            foreach ($jenisUrut as $k => $_) if ((int) $puncak[$k] > $nTop) { $nTop = (int) $puncak[$k]; $alasanTop = $k; }
-            $tampil = array_slice($urut, 0, 8);
-            ?>
-            <p style="margin:0 0 12px;font-size:13.5px;color:var(--ink2)">
-                Paling sering: <strong style="color:var(--ink)"><?= h($puncak['pengaju']) ?></strong>
-                &mdash; <strong><?= (int) $puncak['total'] ?> pengajuan</strong>,
-                terbanyak karena <strong><?= h(mb_strtolower($jenisUrut[$alasanTop], 'UTF-8')) ?></strong>
-                (<?= $nTop ?>&times;).
-            </p>
+        <nav class="dr-tabs" aria-label="Bagian halaman">
+            <?php foreach ($tabs as $k => [$label, $n]): ?>
+            <a href="?r=deletion_request&amp;tab=<?= h($k) ?>" class="<?= $k === $tab ? 'aktif' : '' ?>"<?= $k === $tab ? ' aria-current="page"' : '' ?>>
+                <?= h($label) ?><?php if ($n !== null): ?><span class="dr-jml<?= $k === 'putus' && $n > 0 ? ' penting' : '' ?>"><?= (int) $n ?></span><?php endif; ?></a>
+            <?php endforeach; ?>
+        </nav>
 
-            <?php /* Legenda selalu ada: warna saja tidak boleh jadi satu-satunya
-                     penanda identitas, dan tiga dari empat warna ini kontrasnya
-                     di bawah 3:1 terhadap latar putih. */ ?>
-            <div class="dr-legenda">
-                <?php foreach ($jenisUrut as $k => $label): ?>
-                <span><i style="background:var(--dr-<?= h($k) ?>)"></i><?= h($label) ?></span>
-                <?php endforeach; ?>
-            </div>
-
-            <div class="dr-graf">
-                <?php foreach ($tampil as $r): $tot = max(1, (int) $r['total']); ?>
-                <div class="dr-grow">
-                    <div class="dr-nama" title="<?= h($r['pengaju']) ?>"><?= h($r['pengaju']) ?></div>
-                    <div class="dr-track" style="width:<?= round((int) $r['total'] / $maxTotal * 100, 1) ?>%">
-                        <?php foreach ($jenisUrut as $k => $label): $n = (int) $r[$k]; if (!$n) continue; ?>
-                        <div class="dr-seg" style="flex:<?= $n ?>;background:var(--dr-<?= h($k) ?>)"
-                             title="<?= h($r['pengaju']) ?> — <?= h($label) ?>: <?= $n ?> pengajuan"></div>
-                        <?php endforeach; ?>
-                    </div>
-                    <div class="dr-tot"><?= (int) $r['total'] ?></div>
-                </div>
-                <?php endforeach; ?>
-            </div>
-            <?php if (count($urut) > count($tampil)): ?>
-            <p class="help" style="margin:8px 0 0"><?= count($urut) - count($tampil) ?> pengaju lain dengan pengajuan lebih sedikit
-               tidak digambar &mdash; semuanya ada di rincian di bawah.</p>
-            <?php endif; ?>
-
-            <?php /* Tabel lengkapnya tetap ada, tinggal dibuka. Grafik menjawab
-                     "siapa dan kenapa"; yang butuh angka per kolom membuka ini. */ ?>
-            <details style="margin-top:12px">
-                <summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:var(--ink2)">
-                    Lihat angka lengkapnya (<?= count($rekap) ?> pengaju)</summary>
-                <p class="help" style="margin:8px 0 7px">
-                    Dihitung dari <strong>jenis alasan</strong> yang dipilih saat mengajukan, bukan dari tebakan atas teksnya.
-                    Klik judul kolom untuk mengurutkan. Terlihat oleh semua orang.
-                </p>
-                <div class="table-wrap" data-dr-tabel>
-                    <table class="dr-tabel">
-                        <thead><tr>
-                            <th data-sort="text">Pengaju <span class="dr-arr"></span></th>
-                            <th data-sort="text">PIC datanya <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Dobel <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Salah input <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Client batal <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Lainnya <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Total <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Jadi dihapus <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Ditolak <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Nilai kontrak dihapus <span class="dr-arr"></span></th>
-                        </tr></thead>
-                        <tbody>
-                        <?php
-                        $t = ['dobel'=>0,'salah_input'=>0,'batal'=>0,'lainnya'=>0,'total'=>0,
-                              'jadi_dihapus'=>0,'ditolak'=>0,'nilai_dihapus'=>0];
-                        foreach ($rekap as $r): foreach ($t as $k => $_) $t[$k] += (float) $r[$k]; ?>
-                            <tr>
-                                <td><?= h($r['pengaju']) ?></td>
-                                <td class="muted"><?= h($r['pic_data'] ?: '—') ?></td>
-                                <td style="text-align:right"><?= (int) $r['dobel'] ?></td>
-                                <td style="text-align:right"><?= (int) $r['salah_input'] ?></td>
-                                <td style="text-align:right"><?= (int) $r['batal'] ?></td>
-                                <td style="text-align:right"><?= (int) $r['lainnya'] ?></td>
-                                <td style="text-align:right;font-weight:700"><?= (int) $r['total'] ?></td>
-                                <td style="text-align:right"><?= (int) $r['jadi_dihapus'] ?></td>
-                                <td style="text-align:right"><?= (int) $r['ditolak'] ?></td>
-                                <td style="text-align:right;white-space:nowrap" data-urut="<?= (float) $r['nilai_dihapus'] ?>"><?= h(money($r['nilai_dihapus'])) ?></td>
-                            </tr>
-                        <?php endforeach; ?>
-                        </tbody>
-                        <tfoot><tr style="background:#f1f5f9;font-weight:700">
-                            <td>TOTAL</td>
-                            <td></td>
-                            <td style="text-align:right"><?= (int) $t['dobel'] ?></td>
-                            <td style="text-align:right"><?= (int) $t['salah_input'] ?></td>
-                            <td style="text-align:right"><?= (int) $t['batal'] ?></td>
-                            <td style="text-align:right"><?= (int) $t['lainnya'] ?></td>
-                            <td style="text-align:right"><?= (int) $t['total'] ?></td>
-                            <td style="text-align:right"><?= (int) $t['jadi_dihapus'] ?></td>
-                            <td style="text-align:right"><?= (int) $t['ditolak'] ?></td>
-                            <td style="text-align:right;white-space:nowrap"><?= h(money($t['nilai_dihapus'])) ?></td>
-                        </tr></tfoot>
-                    </table>
-                </div>
-                <p class="help" style="margin:8px 0 0">
-                    Angka <strong>Ditolak</strong> juga perlu dibaca: pengajuan yang sering ditolak berarti
-                    alasannya kurang kuat, bukan datanya yang salah.
-                </p>
-            </details>
-            <?php endif; ?>
-        </div>
-
-        <?php /* ── 2. Pemutus: yang menunggu keputusan ─────────────────────── */ ?>
-        <?php if ($bolehPutus): ?>
+        <?php if ($tab === 'putus'): ?>
         <?php
-        // Dikelompokkan per pengajuan, bukan per dokumen: satu pengajuan boleh
-        // berisi beberapa dokumen dengan satu alasan, dan keputusannya satu.
+        // Satu pengajuan boleh berisi beberapa dokumen dengan satu keputusan.
         $grup = [];
-        foreach ($perluPutus as $d) {
+        foreach ($rows as $d) {
             $k = trim((string) ($d['batch_no'] ?? '')) !== '' ? 'b' . $d['batch_no'] : 'x' . $d['id'];
             $grup[$k][] = $d;
         }
         ?>
-        <div class="panel" style="border:1px solid #fcd34d;background:#fffbeb">
-            <h3 style="margin-top:0;color:#92400e">Menunggu keputusan Anda<?= $grup ? ' (' . count($grup) . ')' : '' ?></h3>
-            <p class="help" style="margin:0 0 9px;color:#92400e">
-                <strong>Menyetujui = data langsung terhapus.</strong> Tidak ada langkah berikutnya.
-                Perhatikan kolom <strong>Income Berjalan</strong>: itulah yang benar-benar hilang dari laporan.
-                Dokumen yang belum ditandatangani client tertulis <em>belum masuk</em> &mdash; menghapusnya
-                tidak memotong income siapa pun, hanya membersihkan dokumennya.
-            </p>
+        <div class="panel">
+            <div class="dr-kepala"><div>
+                <h3>Menunggu keputusan Anda</h3>
+                <p>Menyetujui berarti dokumen beserta penawaran dan transaksinya langsung terhapus. Keliru bisa dipulihkan dari tab Riwayat.</p>
+            </div></div>
             <?php if (!$grup): ?>
-                <p class="dr-kosong" style="margin:0">Tidak ada yang menunggu.</p>
-            <?php else: ?>
-            <?php foreach ($grup as $rows): $u = $rows[0];
-                $nilaiGrup  = array_sum(array_map(fn($r) => (float) $r['nilai'], $rows));
-                $incomeGrup = array_sum(array_map(fn($r) => (float) ($incomeKini[(int) $r['id']] ?? 0), $rows)); ?>
-            <div style="border:1px solid #fde68a;background:#fff;border-radius:9px;padding:11px;margin-bottom:10px">
-                <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;justify-content:space-between">
-                    <div style="font-size:12px;color:#92400e">
-                        <?php if (count($rows) > 1): ?>
-                        <strong><?= count($rows) ?> dokumen dalam satu pengajuan</strong>
-                        <span class="muted">(batch <?= h((string) $u['batch_no']) ?>)</span>
-                        <?php else: ?>
-                        <strong>1 dokumen</strong>
-                        <?php endif; ?>
-                        &middot; diajukan <strong><?= h($u['requested_by']) ?></strong> &middot; <?= h($tgl($u['requested_at'])) ?>
+            <div class="dr-kosong"><b>Tidak ada yang menunggu</b>Pengajuan baru akan muncul di sini.</div>
+            <?php endif; ?>
+            <?php foreach ($grup as $isi): $u = $isi[0];
+                $nilaiGrup  = array_sum(array_map(fn($r) => (float) $r['nilai'], $isi));
+                $incomeGrup = array_sum(array_map(fn($r) => (float) ($incomeKini[(int) $r['id']] ?? 0), $isi));
+                $bayarGrup  = array_sum(array_map(fn($r) => (float) ($rantai[(int) $r['id']]['dibayar'] ?? 0), $isi));
+                $nOffer     = count(array_filter($isi, fn($r) => (int) ($rantai[(int) $r['id']]['offer_id'] ?? 0) > 0));
+                $nTrx       = array_sum(array_map(fn($r) => (int) ($r['skp_id'] ?? 0) > 0
+                                  ? (int) ($rantai[(int) $r['id']]['n_trx'] ?? 0) : ((int) ($r['offer_id'] ?? 0) > 0 ? 0 : 1), $isi));
+                $tanya = count($isi) . ' data yang diajukan'
+                       . ($nOffer ? "\n+ " . $nOffer . ' Surat Penawaran asalnya' : '')
+                       . ($nTrx ? "\n+ " . $nTrx . ' transaksi' : '')
+                       . "\n\nIncome berkurang " . money($incomeGrup) . '.'
+                       . ($bayarGrup > 0 ? "\nPERHATIAN: sudah ada pembayaran tercatat " . money($bayarGrup) . '.' : '');
+            ?>
+            <section class="dr-kartu">
+                <header>
+                    <div>
+                        <div class="dr-kuat"><?= h($u['requested_by']) ?> <span class="dr-sub">&middot; <?= h($tgl($u['requested_at'])) ?> &middot; <?= count($isi) ?> data</span></div>
+                        <div style="margin-top:6px;font-size:13px"><?= _dr_tanda_jenis($u['jenis'] ?? '') ?><?= h($u['alasan']) ?></div>
                     </div>
-                    <div style="text-align:right">
-                        <div style="font-size:13px;font-weight:800;color:<?= $incomeGrup > 0 ? '#991b1b' : '#475569' ?>">
-                            Income berkurang <?= h(money($incomeGrup)) ?></div>
-                        <div class="help" style="margin:0">nilai kontrak <?= h(money($nilaiGrup)) ?></div>
+                    <div class="kanan" style="text-align:right">
+                        <div class="<?= $incomeGrup > 0 ? 'dr-merah' : 'dr-kuat' ?>">Income berkurang <?= h(money($incomeGrup)) ?></div>
+                        <div class="dr-sub">nilai kontrak <?= h(money($nilaiGrup)) ?></div>
                     </div>
-                </div>
-                <div style="margin:7px 0 9px;font-size:12px">
-                    <?= _dr_tanda_jenis($u['jenis'] ?? '') ?><?= h($u['alasan']) ?>
-                </div>
-                <div class="table-wrap" style="margin:0 0 9px">
+                </header>
+                <div class="table-wrap">
                     <table class="dr-tabel">
-                        <thead><tr><th>Modul</th><th>Dokumen</th><th>Unit</th><th>Periode</th>
-                            <th style="text-align:right">Nilai Kontrak</th>
-                            <th style="text-align:right">Income Berjalan</th><th>PIC</th></tr></thead>
+                        <thead><tr><th>Dokumen</th><th>Unit &amp; periode</th><th>Ikut terhapus</th><th>PIC</th>
+                            <th class="kanan">Nilai kontrak</th><th class="kanan">Income berjalan</th></tr></thead>
                         <tbody>
-                        <?php foreach ($rows as $d): $inc = (float) ($incomeKini[(int) $d['id']] ?? 0); ?>
+                        <?php foreach ($isi as $d): $inc = (float) ($incomeKini[(int) $d['id']] ?? 0); $rt = $rantai[(int) $d['id']] ?? []; ?>
                             <tr>
-                                <td><?= h(_dr_modul($d['module'] ?? null)) ?></td>
                                 <?= $selDok($d) ?>
-                                <td><?= h($d['master_code'] ?: '—') ?></td>
-                                <td style="white-space:nowrap"><?= h($d['periode'] ?: '—') ?></td>
-                                <td style="text-align:right;white-space:nowrap"><?= h(money($d['nilai'])) ?></td>
-                                <td style="text-align:right;white-space:nowrap">
-                                    <?php if ($inc > 0): ?><strong style="color:#991b1b"><?= h(money($inc)) ?></strong>
-                                    <?php else: ?><span class="muted" style="font-size:11.5px">belum masuk</span><?php endif; ?>
-                                </td>
+                                <?= $selUnit($d) ?>
+                                <td><?= h(_dr_rantai_teks($rt) ?: '—') ?>
+                                    <?php if ((float) ($rt['dibayar'] ?? 0) > 0): ?><div class="dr-awas">Sudah dibayar <?= h(money($rt['dibayar'])) ?></div><?php endif; ?>
+                                    <?php if ((int) ($rt['kontrak'] ?? 0) > 0): ?><div class="dr-awas">Ada permintaan kontrak ke Legal</div><?php endif; ?></td>
                                 <td><?= h($d['pic_name'] ?: '—') ?></td>
+                                <td class="kanan"><?= h(money($d['nilai'])) ?></td>
+                                <td class="kanan"><?= $inc > 0 ? '<span class="dr-merah">' . h(money($inc)) . '</span>' : '<span class="dr-sub">belum masuk</span>' ?></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
                     </table>
                 </div>
-                <form method="post" action="?r=deletion_request_decide" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                <form method="post" action="?r=deletion_request_decide">
                     <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
                     <input type="hidden" name="id" value="<?= (int) $u['id'] ?>">
-                    <input name="catatan" placeholder="Catatan (opsional)" style="width:200px">
-                    <button type="submit" name="putusan" value="setuju" class="btn warn" style="background:#991b1b"
-                            onclick="return confirm('SETUJUI dan HAPUS SEKARANG?\n\n· <?= count($rows) ?> dokumen\n· Nilai kontrak Rp <?= h(number_format($nilaiGrup, 0, ',', '.')) ?>\n· Income PIC berkurang <?= $incomeGrup > 0 ? 'Rp ' . h(number_format($incomeGrup, 0, ',', '.')) : 'Rp 0 — belum pernah masuk laporan' ?>\n· Hilang dari Exhibition/Media/Gudang\n\nMasih bisa dipulihkan lewat tombol Pulihkan di Riwayat.')">
-                        ✓ Setujui &amp; Hapus<?= count($rows) > 1 ? ' (' . count($rows) . ')' : '' ?>
-                    </button>
-                    <button type="submit" name="putusan" value="tolak"
-                            onclick="return confirm('Tolak pengajuan ini?\n\nDatanya tidak jadi dihapus.')">✗ Tolak</button>
+                    <input name="catatan" placeholder="Catatan (opsional)" aria-label="Catatan keputusan">
+                    <button type="submit" name="putusan" value="tolak" class="btn light"
+                            data-judul="Tolak pengajuan ini?" data-isi="Datanya tidak jadi dihapus." data-ya="Tolak">Tolak</button>
+                    <button type="submit" name="putusan" value="setuju" class="btn dr-hapus"
+                            data-judul="Setujui dan hapus sekarang?" data-isi="<?= h($tanya) ?>" data-ya="Setujui &amp; hapus" data-bahaya="1">Setujui &amp; hapus</button>
                 </form>
-            </div>
+            </section>
             <?php endforeach; ?>
-            <?php endif; ?>
         </div>
-        <?php endif; ?>
 
-        <?php /* ── 3. Formulir pengajuan ───────────────────────────────────── */ ?>
+        <?php elseif ($tab === 'ajukan'): ?>
         <div class="panel">
-            <h3 style="margin-top:0">Ajukan penghapusan</h3>
-            <p class="help" style="margin:0 0 4px">
-                Data yang salah input tidak dihapus sendiri. Ajukan di sini, lalu <strong>pemutus</strong> menyetujui
-                atau menolak &mdash; supaya ada jejak siapa meminta apa dan kenapa.
-                <strong>Begitu pemutus menyetujui, datanya langsung terhapus:</strong> hilang dari Exhibition / Media / Gudang
-                dan income PIC berkurang sebesar nilai dokumennya. Keliru? Ada tombol <strong>Pulihkan</strong> di Riwayat.
-            </p>
+            <div class="dr-kepala"><div>
+                <h3>Ajukan penghapusan</h3>
+                <p>Cukup pilih satu dokumennya. Surat Penawaran dan transaksi yang terkait ikut terhapus, jadi penawaran baru bisa langsung dibuat setelah disetujui.</p>
+            </div></div>
             <?php if (!$dokumen): ?>
-                <p class="dr-kosong" style="margin:0">Tidak ada data milik Anda yang bisa diajukan.
-                   Yang pengajuannya sedang berjalan atau sudah dihapus tidak muncul di sini.</p>
-            <?php else: ?>
-            <form method="post" action="?r=deletion_request_save">
+            <div class="dr-kosong"><b>Tidak ada data yang bisa diajukan</b>Yang sedang diajukan atau sudah dihapus tidak muncul di sini.</div>
+            <?php else:
+                $namaGrup = ['dok' => 'SKP / SKS / FU', 'penawaran' => 'Penawaran', 'cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'];
+                $jmlGrup  = array_count_values(array_map(fn($x) => (string) $x['grup'], $dokumen)); ?>
+            <form method="post" action="?r=deletion_request_save" id="dr-form">
                 <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
-
-                <label style="display:block;margin-bottom:5px">Data yang mau dihapus <span style="color:#b91c1c">*</span></label>
-                <?php
-                // Jumlah per modul untuk label saringan — angka di tombolnya
-                // membuat orang tahu ada berapa tanpa harus menekannya dulu.
-                $perModul = ['' => count($dokumen), 'cl' => 0, 'media' => 0, 'gudang' => 0];
-                foreach ($dokumen as $d) {
-                    $m = (string) ($d['module'] ?? '');
-                    if (isset($perModul[$m])) $perModul[$m]++;
-                }
-                ?>
-                <div class="dr-bar">
-                    <input class="dr-cari" data-cari placeholder="Cari nomor SKP / transaksi, client, atau unit…">
-                    <select id="dr-modul" style="width:auto;min-width:150px">
-                        <option value="">Semua modul (<?= (int) $perModul[''] ?>)</option>
-                        <option value="cl">Exhibition (<?= (int) $perModul['cl'] ?>)</option>
-                        <option value="media">Media (<?= (int) $perModul['media'] ?>)</option>
-                        <option value="gudang">Gudang (<?= (int) $perModul['gudang'] ?>)</option>
-                    </select>
-                    <span class="dr-hitung" data-hitung><?= count($dokumen) ?> data</span>
-                    <span class="dr-petunjuk">Klik judul kolom untuk mengurutkan &mdash; di dalam golongannya</span>
+                <div class="dr-alat">
+                    <input class="dr-cari" type="search" data-cari placeholder="Cari nomor, client, atau unit" aria-label="Cari data">
+                    <div class="dr-seg" data-saring role="group" aria-label="Golongan data">
+                        <button type="button" class="aktif" data-nilai="">Semua <?= count($dokumen) ?></button>
+                        <?php foreach ($namaGrup as $k => $label): if (empty($jmlGrup[$k])) continue; ?>
+                        <button type="button" data-nilai="<?= h($k) ?>"<?= isset(['cl'=>1,'media'=>1,'gudang'=>1][$k]) ? ' title="Transaksi yang belum punya SKP/SKS"' : '' ?>><?= h($label) ?> <?= (int) $jmlGrup[$k] ?></button>
+                        <?php endforeach; ?>
+                    </div>
                 </div>
-                <?php /* Tabel berkolom, bukan satu baris teks panjang: nomor, client, unit,
-                         periode dan nilai masing-masing punya kolomnya sendiri supaya bisa
-                         dibandingkan sekilas dan diurutkan. */ ?>
-                <div class="table-wrap dr-gulir" data-dr-tabel>
+                <?php if ($terpotong): ?>
+                <p class="dr-awas" style="margin:0 0 10px">Daftar terlalu panjang: <?= h(implode(', ', array_map(fn($k) => $namaGrup[$k] ?? $k, array_keys($terpotong)))) ?> hanya menampilkan 1.000 data terbaru.</p>
+                <?php endif; ?>
+                <div class="table-wrap" data-dr-tabel data-per="12">
                     <table class="dr-tabel">
                         <thead><tr>
-                            <th style="width:34px"><input type="checkbox" id="dr-semua" class="dr-kotak" title="Pilih semua yang tampil"></th>
-                            <th data-sort="text">Modul <span class="dr-arr"></span></th>
+                            <th style="width:40px"><input type="checkbox" id="dr-semua" class="dr-kotak" aria-label="Pilih semua di halaman ini" title="Pilih semua di halaman ini"></th>
                             <th data-sort="text">Dokumen <span class="dr-arr"></span></th>
-                            <th data-sort="text">Client <span class="dr-arr"></span></th>
-                            <th data-sort="text">Unit <span class="dr-arr"></span></th>
-                            <th data-sort="text">Periode <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Nilai Kontrak <span class="dr-arr"></span></th>
-                            <th data-sort="num" style="text-align:right">Income Berjalan <span class="dr-arr"></span></th>
+                            <th data-sort="text">Unit &amp; periode <span class="dr-arr"></span></th>
+                            <th>Ikut terhapus</th>
+                            <th data-sort="num" class="kanan">Nilai kontrak <span class="dr-arr"></span></th>
+                            <th data-sort="num" class="kanan">Income berjalan <span class="dr-arr"></span></th>
                             <th data-sort="text">Status <span class="dr-arr"></span></th>
                         </tr></thead>
                         <tbody>
-                        <?php
-                        // Baris pemisah dicetak saat golongannya berganti. Urutannya
-                        // tetap: dokumen, lalu Exhibition, Media, Gudang — masing-masing
-                        // menaik menurut ID.
-                        $judulGrup = [
-                            'dok'    => 'Berdasarkan dokumen SKP / SKS / Form Utilities',
-                            'cl'     => 'Exhibition — berdasarkan ID transaksi (belum berdokumen)',
-                            'media'  => 'Media — berdasarkan ID transaksi (belum berdokumen)',
-                            'gudang' => 'Gudang — berdasarkan ID transaksi (belum berdokumen)',
-                            'penawaran' => 'Surat Penawaran — yang belum dibuatkan SKP',
-                        ];
-                        $jumlahGrup = array_count_values(array_map(fn($x) => (string) ($x['grup'] ?? ''), $dokumen));
-                        $grupKini = null; $noGrup = -1;
-                        ?>
                         <?php foreach ($dokumen as $d):
+                            $inc  = (float) ($d['income_aktif'] ?? 0);
+                            $jb   = (string) $d['jenis_baris'];
+                            $nama = match ($jb) {
+                                'trx'   => 'Transaksi #' . (int) $d['trx_id'],
+                                'offer' => $d['skp_no'] ?: 'Penawaran draft #' . (int) $d['id'],
+                                default => $d['skp_no'] ?: _dr_jenis($d['doc_type']) . ' draft #' . (int) $d['id'],
+                            };
+                            $rt      = $jb === 'dok' ? _dr_rantai_teks($d) : '';
+                            $dibayar = (float) ($d['dibayar'] ?? 0);
                             $periode = ($d['start_date'] && $d['end_date'])
-                                ? date('d/m/y', strtotime($d['start_date'])) . ' – ' . date('d/m/y', strtotime($d['end_date']))
-                                : '—';
-                            $inc = (float) ($d['income_aktif'] ?? 0);
-                            $g   = (string) ($d['grup'] ?? 'dok');
-                            if ($g !== $grupKini): $grupKini = $g; $noGrup++; ?>
-                            <tr class="dr-judul-grup" data-grup-judul="<?= (int) $noGrup ?>">
-                                <td colspan="9">
-                                    <?= h($judulGrup[$g] ?? $g) ?>
-                                    <span class="muted" style="font-weight:400">&middot; <?= (int) ($jumlahGrup[$g] ?? 0) ?> data</span>
-                                    <?php if (isset($terpotong[$g])): ?>
-                                    <span style="background:#fee2e2;color:#991b1b;padding:1px 7px;border-radius:9px;margin-left:6px;text-transform:none;letter-spacing:0">
-                                        hanya <?= (int) $terpotong[$g] ?> teratas &mdash; masih ada lagi, persempit dengan pencarian</span>
-                                    <?php endif; ?>
-                                </td>
-                            </tr>
-                            <?php endif; ?>
-                            <tr data-grup="<?= (int) $noGrup ?>" data-modul="<?= h((string) ($d['module'] ?? '')) ?>">
-                                <td><input type="checkbox" name="pilih[]" value="<?= h((string) $d['kunci']) ?>"
-                                           class="dr-pick" data-nilai="<?= (float) $d['total_amount'] ?>"
-                                           data-income="<?= $inc ?>"></td>
-                                <td><?= h(_dr_modul($d['module'] ?? null)) ?></td>
-                                <?php /* Transaksi tanpa dokumen dikenali dari nomor transaksinya —
-                                         itu satu-satunya nomor yang dimilikinya. */ ?>
-                                <td data-urut="<?= h((string) ($d['skp_no'] ?: $d['id'])) ?>">
-                                    <?php if (($d['jenis_baris'] ?? '') === 'trx'): ?>
-                                    <b>Transaksi #<?= (int) $d['trx_id'] ?></b>
-                                    <?php elseif (($d['jenis_baris'] ?? '') === 'offer'): ?>
-                                    <b>Surat Penawaran <?= h($d['skp_no'] ?: 'draft #' . $d['id']) ?></b>
-                                    <?php else: ?>
-                                    <b><?= h(_dr_jenis($d['doc_type'])) ?> <?= h($d['skp_no'] ?: 'draft #' . $d['id']) ?></b>
-                                    <?php endif; ?></td>
-                                <td><?= h($d['client_name'] ?: '—') ?></td>
-                                <td><?= h($d['master_code'] ?: '—') ?></td>
-                                <td style="white-space:nowrap" data-urut="<?= h((string) $d['start_date']) ?>"><?= h($periode) ?></td>
-                                <td style="text-align:right;white-space:nowrap" data-urut="<?= (float) $d['total_amount'] ?>"><?= h(money($d['total_amount'])) ?></td>
-                                <?php /* Angka inilah yang benar-benar akan hilang dari laporan. Dokumen
-                                         yang belum diteken client belum punya alokasi sama sekali — nol,
-                                         dan itu harus terlihat jelas supaya tidak ada yang mengira
-                                         income-nya ikut terpotong. */ ?>
-                                <td style="text-align:right;white-space:nowrap" data-urut="<?= $inc ?>">
-                                    <?php if ($inc > 0): ?>
-                                        <strong style="color:#991b1b"><?= h(money($inc)) ?></strong>
-                                    <?php else: ?>
-                                        <span class="muted" style="font-size:11.5px">belum masuk</span>
-                                    <?php endif; ?>
-                                </td>
+                                ? date('d/m/y', strtotime($d['start_date'])) . ' – ' . date('d/m/y', strtotime($d['end_date'])) : '—'; ?>
+                            <tr data-saring-nilai="<?= h((string) $d['grup']) ?>">
+                                <td><input type="checkbox" name="pilih[]" value="<?= h((string) $d['kunci']) ?>" class="dr-pick"
+                                           aria-label="Pilih <?= h($nama) ?>" data-nama="<?= h($nama) ?>" data-rantai="<?= h($rt) ?>"
+                                           data-nilai="<?= (float) $d['total_amount'] ?>" data-income="<?= $inc ?>" data-dibayar="<?= $dibayar ?>"></td>
+                                <td class="dr-dok" data-urut="<?= h($nama) ?>">
+                                    <div class="dr-no"><?= h($nama) ?></div>
+                                    <div class="dr-sub"><?= h($d['client_name'] ?: '—') ?></div>
+                                    <div class="dr-sub"><?= $jb === 'offer' ? 'Surat Penawaran · ' : '' ?><?= h(_dr_modul($d['module'] ?? null)) ?></div></td>
+                                <td data-urut="<?= h((string) $d['start_date']) ?>">
+                                    <div class="dr-kuat"><?= h($d['master_code'] ?: '—') ?></div>
+                                    <div class="dr-sub dr-rapat"><?= h($periode) ?></div></td>
+                                <td><?= $rt !== '' ? h($rt) : '<span class="dr-sub">—</span>' ?>
+                                    <?php if (!empty($d['skp_dihapus'])): ?><div class="dr-sub">SKP-nya sudah dihapus</div><?php endif; ?>
+                                    <?php if ($dibayar > 0): ?><div class="dr-awas">Sudah dibayar <?= h(money($dibayar)) ?></div><?php endif; ?></td>
+                                <td class="kanan" data-urut="<?= (float) $d['total_amount'] ?>"><?= h(money($d['total_amount'])) ?></td>
+                                <td class="kanan" data-urut="<?= $inc ?>"><?= $inc > 0 ? '<span class="dr-merah">' . h(money($inc)) . '</span>' : '<span class="dr-sub">belum masuk</span>' ?></td>
                                 <td><?= _dr_badge_skp((string) $d['status']) ?></td>
                             </tr>
                         <?php endforeach; ?>
                         </tbody>
                     </table>
                 </div>
-                <p class="dr-nota">Hanya data <strong>atas nama Anda sebagai PIC</strong>.
-                    Milik rekan tidak muncul &mdash; income-nya milik dia, jadi dia yang mengajukan.
-                    Boleh pilih <strong>beberapa sekaligus</strong> bila alasannya sama; pemutus memutuskannya sekali.
-                    Baris berlabel <strong>Tanpa dokumen</strong> adalah transaksi yang diinput langsung dari menu
-                    Exhibition / Media / Gudang dan belum pernah dibuatkan SKP/SKS &mdash; sekarang ikut bisa diajukan.
-                    Golongan <strong>Surat Penawaran</strong> berisi penawaran yang <strong>belum dibuatkan SKP</strong>,
-                    termasuk yang sudah DEAL. Income-nya selalu <em>belum masuk</em> karena penawaran memang belum
-                    melahirkan transaksi &mdash; menghapusnya tidak memotong income siapa pun. Kalau SKP-nya sudah
-                    terbit, hapus dulu SKP-nya; penawarannya baru muncul di sini.</p>
-                <div id="dr-ringkas" class="dr-ringkas"></div>
+
+                <div id="dr-ringkas" class="dr-ringkas" aria-live="polite" hidden></div>
 
                 <div class="dr-isian">
                     <div>
-                        <label>Jenis alasan <span style="color:#b91c1c">*</span></label>
-                        <select name="jenis" required>
-                            <?php foreach (_dr_jenis_alasan() as $k => $v): ?>
-                            <option value="<?= h($k) ?>"><?= h($v) ?></option>
-                            <?php endforeach; ?>
+                        <label for="dr-jenis">Jenis alasan <span style="color:#b91c1c">*</span></label>
+                        <select name="jenis" id="dr-jenis" required>
+                            <?php foreach (_dr_jenis_alasan() as $k => $v): ?><option value="<?= h($k) ?>"><?= h($v) ?></option><?php endforeach; ?>
                         </select>
-                        <span class="help">Dipakai untuk rekap di atas &mdash; pilih yang paling mendekati.</span>
                     </div>
-                    <div class="wide">
-                        <label>Alasan dihapus <span style="color:#b91c1c">*</span></label>
-                        <textarea name="alasan" rows="3" required
-                                  placeholder="Jelaskan kenapa data ini harus dihapus — mis. salah input client, dobel dengan dokumen lain, client batal sebelum dokumen terbit."></textarea>
-                        <span class="help">Alasan ini yang dibaca pemutus. Tanpa alasan yang jelas, pengajuan biasanya ditolak.</span>
+                    <div>
+                        <label for="dr-alasan">Alasan dihapus <span style="color:#b91c1c">*</span></label>
+                        <textarea name="alasan" id="dr-alasan" rows="3" required placeholder="Contoh: salah input tanggal sewa, akan dibuat penawaran baru."></textarea>
                     </div>
                 </div>
                 <div class="dr-kaki">
-                    <button type="submit" id="dr-kirim">Kirim Pengajuan</button>
-                    <span class="help" style="margin:0">Akan diputuskan oleh
-                        <strong><?= h($set['role_name'] ?: 'belum disetel') ?><?= $set['pic_name'] ? ' — ' . h($set['pic_name']) : '' ?></strong>.</span>
+                    <button type="submit" id="dr-kirim" data-judul="Kirim pengajuan hapus?" data-ya="Kirim pengajuan">Kirim pengajuan</button>
+                    <span class="dr-nota">Diputuskan oleh <strong><?= h($set['role_name'] ?: 'belum disetel') ?><?= $set['pic_name'] ? ' — ' . h($set['pic_name']) : '' ?></strong>. Data belum terhapus sampai disetujui.</span>
                 </div>
             </form>
             <?php endif; ?>
         </div>
 
-        <?php /* ── 4. Pengajuan saya ───────────────────────────────────────── */ ?>
+        <?php elseif ($tab === 'saya'): ?>
         <div class="panel">
-            <div class="dr-kepala">
-                <h3>Pengajuan saya<?= $punyaSaya ? ' (' . count($punyaSaya) . ')' : '' ?></h3>
-                <?php if ($punyaSaya): ?>
-                <input class="dr-cari" data-cari placeholder="Cari dokumen atau alasan…" style="max-width:240px">
-                <?php endif; ?>
-            </div>
-            <?php if (!$punyaSaya): ?>
-                <p class="dr-kosong" style="margin:0">Belum ada.</p>
+            <div class="dr-kepala"><h3>Pengajuan saya</h3></div>
+            <?php if (!$rows): ?>
+            <div class="dr-kosong"><b>Belum ada pengajuan</b>Yang Anda ajukan akan tercatat di sini beserta keputusannya.</div>
             <?php else: ?>
-            <div class="table-wrap" data-dr-tabel>
+            <div class="dr-alat"><input class="dr-cari" type="search" data-cari placeholder="Cari dokumen atau alasan" aria-label="Cari pengajuan"></div>
+            <div class="table-wrap" data-dr-tabel data-per="10">
                 <table class="dr-tabel">
                     <thead><tr>
-                        <th data-sort="text">Dokumen <span class="dr-arr"></span></th>
-                        <th data-sort="text">Unit <span class="dr-arr"></span></th>
-                        <th data-sort="text">Periode <span class="dr-arr"></span></th>
-                        <th data-sort="num" style="text-align:right">Nilai <span class="dr-arr"></span></th>
+                        <th data-sort="text">Dokumen <span class="dr-arr"></span></th><th>Unit &amp; periode</th>
+                        <th data-sort="num" class="kanan">Nilai <span class="dr-arr"></span></th>
                         <th data-sort="text">Status <span class="dr-arr"></span></th>
-                        <th data-sort="text">Diajukan <span class="dr-arr">▼</span></th>
-                        <th>Alasan / Catatan</th>
-                        <th></th>
+                        <th data-sort="text">Diajukan <span class="dr-arr"></span></th><th>Alasan</th><th></th>
                     </tr></thead>
                     <tbody>
-                    <?php foreach ($punyaSaya as $d): ?>
+                    <?php foreach ($rows as $d): ?>
                         <tr>
                             <?= $selDok($d) ?>
-                            <td><?= h($d['master_code'] ?: '—') ?></td>
-                            <td style="white-space:nowrap"><?= h($d['periode'] ?: '—') ?></td>
-                            <td style="text-align:right;white-space:nowrap" data-urut="<?= (float) $d['nilai'] ?>"><?= h(money($d['nilai'])) ?></td>
-                            <td data-urut="<?= h($d['status']) ?>"><?= _dr_badge($d['status']) ?></td>
-                            <td style="white-space:nowrap" data-urut="<?= h((string) $d['requested_at']) ?>"><?= h($tgl($d['requested_at'])) ?></td>
-                            <td style="font-size:11.5px;max-width:300px;line-height:1.6">
-                                <?= _dr_tanda_jenis($d['jenis'] ?? '') ?><?= h($d['alasan']) ?>
-                                <?php if (trim((string) ($d['batch_no'] ?? '')) !== ''): ?>
-                                <div class="muted" style="font-size:10.5px;margin-top:2px">satu pengajuan dengan dokumen lain &middot; batch <?= h((string) $d['batch_no']) ?></div>
-                                <?php endif; ?>
-                                <?php if ($d['decision_note']): ?>
-                                <div style="color:#991b1b;margin-top:3px">Catatan pemutus: <?= h($d['decision_note']) ?></div>
-                                <?php endif; ?>
-                            </td>
-                            <td>
-                                <?php /* Pengingat WhatsApp. Aplikasi ini tidak punya pengirim WA otomatis,
-                                         jadi dipakai cara yang sudah ada di Permintaan Kontrak: tautan
-                                         wa.me dengan pesan siap kirim, kontaknya dipilih sendiri. */ ?>
-                                <?php if ($d['status'] === 'menunggu'):
-                                    $waPesan = rawurlencode(
-                                        'Mohon bantu putuskan pengajuan penghapusan data di CLARA.' . "\n\n"
+                            <?= $selUnit($d) ?>
+                            <td class="kanan" data-urut="<?= (float) $d['nilai'] ?>"><?= h(money($d['nilai'])) ?></td>
+                            <td><?= _dr_badge($d['status']) ?></td>
+                            <td class="dr-rapat" data-urut="<?= h((string) $d['requested_at']) ?>"><?= h($tgl($d['requested_at'])) ?></td>
+                            <td class="dr-jejak"><?= _dr_tanda_jenis($d['jenis'] ?? '') ?><?= h($d['alasan']) ?>
+                                <?php if ($d['decision_note']): ?><ul><li>Catatan pemutus: <b><?= h($d['decision_note']) ?></b></li></ul><?php endif; ?></td>
+                            <td><?php if ($d['status'] === 'menunggu'):
+                                    $wa = rawurlencode('Mohon bantu putuskan pengajuan penghapusan data di CLARA.' . "\n\n"
                                         . 'Dokumen: ' . ($d['doc_no'] ?: 'draft #' . $d['skp_id']) . "\n"
                                         . 'Client: ' . ($d['client_name'] ?: '-') . "\n"
                                         . 'Nilai: ' . money($d['nilai']) . "\n"
                                         . 'Alasan: ' . $d['alasan'] . "\n\n"
-                                        . 'Buka menu Pengajuan Hapus Data di CLARA. Terima kasih.'
-                                    ); ?>
-                                <a class="btn light" target="_blank" rel="noopener"
-                                   style="padding:2px 7px;font-size:10.5px;border-color:#bbf7d0;color:#15803d;white-space:nowrap"
-                                   href="https://wa.me/?text=<?= $waPesan ?>">Ingatkan</a>
-                                <?php endif; ?>
-                            </td>
+                                        . 'Buka menu Pengajuan Hapus Data di CLARA. Terima kasih.'); ?>
+                                <a class="btn light" target="_blank" rel="noopener" href="https://wa.me/?text=<?= $wa ?>">Ingatkan via WA</a>
+                                <?php endif; ?></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -1135,319 +975,314 @@ function deletion_request_page(PDO $pdo): void
             <?php endif; ?>
         </div>
 
-        <?php /* ── 5. Sisa alur lama ───────────────────────────────────────── */ ?>
-        <?php /* Alur sekarang menghapus langsung saat pemutus menyetujui, jadi status
-                 'disetujui' tidak terbit lagi. Panel ini hanya muncul kalau masih ada
-                 baris lama yang tertinggal — supaya tidak ada pengajuan yang
-                 menggantung tanpa penyelesaian. */ ?>
-        <?php if ($bolehHapus && $siapHapus): ?>
-        <div class="panel" style="border:1px solid #fecaca;background:#fef2f2">
-            <h3 style="margin-top:0;color:#991b1b">Sisa pengajuan alur lama (<?= count($siapHapus) ?>)</h3>
-            <p class="help" style="margin:0 0 8px">
-                Pengajuan ini sudah disetujui di alur lama tetapi belum pernah dieksekusi.
-                Alur baru menghapus langsung saat disetujui, jadi daftar ini akan habis dan tidak terisi lagi.
-            </p>
+        <?php elseif ($tab === 'riwayat'): ?>
+        <div class="panel">
+            <div class="dr-kepala"><div>
+                <h3>Riwayat</h3>
+                <p>Semua yang sudah dihapus, ditolak, atau dipulihkan. Jejaknya tidak pernah dibuang.</p>
+            </div></div>
+            <div class="dr-alat">
+                <form method="get" role="search">
+                    <input type="hidden" name="r" value="deletion_request"><input type="hidden" name="tab" value="riwayat">
+                    <?php if ($fStatus !== ''): ?><input type="hidden" name="status" value="<?= h($fStatus) ?>"><?php endif; ?>
+                    <input class="dr-cari" type="search" name="q" value="<?= h($q) ?>" placeholder="Cari dokumen, client, PIC, alasan" aria-label="Cari riwayat">
+                    <button type="submit" class="btn light">Cari</button>
+                </form>
+                <div class="dr-seg" role="group" aria-label="Status">
+                    <?php foreach (['' => 'Semua', 'dihapus' => 'Dihapus', 'batal' => 'Ditolak', 'dipulihkan' => 'Dipulihkan'] as $k => $label): ?>
+                    <a href="<?= h($url(['status' => $k])) ?>" class="<?= $fStatus === $k ? 'aktif' : '' ?>"<?= $fStatus === $k ? ' aria-current="true"' : '' ?>><?= h($label) ?></a>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+            <?php if (!$rows): ?>
+            <div class="dr-kosong"><b><?= $q !== '' || $fStatus !== '' ? 'Tidak ada yang cocok' : 'Riwayat masih kosong' ?></b>
+                <?php if ($q !== '' || $fStatus !== ''): ?><a href="?r=deletion_request&amp;tab=riwayat">Tampilkan semua riwayat</a><?php endif; ?></div>
+            <?php else: ?>
             <div class="table-wrap">
                 <table class="dr-tabel">
-                    <thead><tr><th>Dokumen</th><th>Unit</th><th>Periode</th><th style="text-align:right">Nilai</th><th>Alasan</th><th>Tindakan</th></tr></thead>
+                    <thead><tr><th>Dokumen</th><th>Unit &amp; periode</th><th class="kanan">Nilai</th><th>PIC</th><th>Status</th><th>Jejak</th>
+                        <?php if ($bolehPulih): ?><th></th><?php endif; ?></tr></thead>
                     <tbody>
-                    <?php foreach ($siapHapus as $d): ?>
+                    <?php foreach ($rows as $d): $ikutOffer = (int) ($d['skp_id'] ?? 0) > 0 && (int) ($d['offer_id'] ?? 0) > 0; ?>
                         <tr>
                             <?= $selDok($d) ?>
-                            <td><?= h($d['master_code'] ?: '—') ?></td>
-                            <td style="white-space:nowrap"><?= h($d['periode'] ?: '—') ?></td>
-                            <td style="text-align:right;white-space:nowrap"><?= h(money($d['nilai'])) ?></td>
-                            <td style="font-size:11.5px"><?= _dr_tanda_jenis($d['jenis'] ?? '') ?><?= h($d['alasan']) ?>
-                                <div class="muted" style="font-size:10.5px;margin-top:2px">
-                                    disetujui <?= h($d['decided_by']) ?> &middot; <?= h($tgl($d['decided_at'])) ?></div>
-                            </td>
-                            <td>
-                                <form method="post" action="?r=deletion_request_execute">
-                                    <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
-                                    <input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
-                                    <button type="submit" class="btn warn" style="background:#991b1b"
-                                            onclick="return confirm('HAPUS data ini sekarang?\n\n· Income PIC berkurang <?= h(number_format((float) $d['nilai'], 0, ',', '.')) ?>\n· Hilang dari Exhibition/Media/Gudang\n\nMasih bisa dipulihkan lewat tombol Pulihkan di Riwayat.')">Hapus Sekarang</button>
-                                </form>
-                            </td>
-                        </tr>
-                    <?php endforeach; ?>
-                    </tbody>
-                </table>
-            </div>
-        </div>
-        <?php endif; ?>
-
-        <?php /* ── 6. Siapa pemutusnya ─────────────────────────────────────── */ ?>
-        <?php if ($bolehHapus): ?>
-        <div class="panel">
-            <h3 style="margin-top:0">Siapa yang memutuskan</h3>
-            <form method="post" action="?r=deletion_approver_save" class="dr-isian2">
-                <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
-                <div>
-                    <label>Jabatan pemutus</label>
-                    <select name="role_name" required>
-                        <?php foreach ($jabatan as $j): ?>
-                        <option value="<?= h($j) ?>" <?= ($set['role_name'] ?? '') === $j ? 'selected' : '' ?>><?= h($j) ?></option>
-                        <?php endforeach; ?>
-                        <?php if (($set['role_name'] ?? '') !== '' && !in_array($set['role_name'], $jabatan, true)): ?>
-                        <option value="<?= h($set['role_name']) ?>" selected><?= h($set['role_name']) ?> &mdash; sudah tidak ada di Master PIC aktif</option>
-                        <?php endif; ?>
-                    </select>
-                    <span class="help">Ditulis sebagai jabatan, bukan nama &mdash; jadi tidak perlu diubah saat orangnya berganti.</span>
-                </div>
-                <div>
-                    <label>Khusus orang <span class="muted">(opsional)</span></label>
-                    <input name="pic_name" value="<?= h($set['pic_name'] ?? '') ?>" placeholder="Kosongkan = semua yang berjabatan itu">
-                    <span class="help">Isi bila hanya satu orang tertentu yang boleh memutuskan.</span>
-                </div>
-                <div class="wide"><button type="submit">Simpan Pemutus</button></div>
-            </form>
-        </div>
-        <?php endif; ?>
-
-        <?php /* ── 7. Riwayat (paling bawah) ───────────────────────────────── */ ?>
-        <div class="panel">
-            <div class="dr-kepala">
-                <h3>Riwayat<?= $riwayat ? ' (' . count($riwayat) . ')' : '' ?></h3>
-                <?php if ($riwayat): ?>
-                <input class="dr-cari" data-cari placeholder="Cari dokumen, client, PIC, alasan…">
-                <?php endif; ?>
-            </div>
-            <p class="help" style="margin:0 0 9px">
-                Semua yang sudah dihapus, ditolak, atau dipulihkan. Jejaknya tidak pernah dibuang.
-                <?php if (!empty($adaLagi['riwayat'])): ?>
-                <strong style="color:#991b1b">Hanya 200 terbaru yang ditampilkan di sini &mdash; yang lebih lama
-                tetap tersimpan dan bisa dilihat di Activity Log.</strong>
-                <?php endif; ?>
-            </p>
-            <?php if (!$riwayat): ?>
-                <p class="dr-kosong" style="margin:0">Belum ada data yang dihapus, ditolak, atau dipulihkan.</p>
-            <?php else: ?>
-            <div class="table-wrap" data-dr-tabel>
-                <table class="dr-tabel">
-                    <thead><tr>
-                        <th data-sort="text">Dokumen <span class="dr-arr"></span></th>
-                        <th data-sort="text">Unit <span class="dr-arr"></span></th>
-                        <th data-sort="text">Periode <span class="dr-arr"></span></th>
-                        <th data-sort="num" style="text-align:right">Nilai <span class="dr-arr"></span></th>
-                        <th data-sort="text">PIC <span class="dr-arr"></span></th>
-                        <th data-sort="text">Status <span class="dr-arr"></span></th>
-                        <th>Jejak</th>
-                        <?php if ($bolehPulih): ?><th>Tindakan</th><?php endif; ?>
-                    </tr></thead>
-                    <tbody>
-                    <?php foreach ($riwayat as $d): ?>
-                        <tr>
-                            <?= $selDok($d) ?>
-                            <td><?= h($d['master_code'] ?: '—') ?></td>
-                            <td style="white-space:nowrap"><?= h($d['periode'] ?: '—') ?></td>
-                            <td style="text-align:right;white-space:nowrap" data-urut="<?= (float) $d['nilai'] ?>"><?= h(money($d['nilai'])) ?></td>
+                            <?= $selUnit($d) ?>
+                            <td class="kanan"><div class="dr-kuat"><?= h(money($d['nilai'])) ?></div>
+                                <?php if ($d['executed_by']): ?><div class="dr-sub"><?= (float) $d['rupiah_dilepas'] > 0
+                                    ? 'income lepas ' . h(money($d['rupiah_dilepas'])) : 'belum masuk income' ?></div><?php endif; ?></td>
                             <td><?= h($d['pic_name'] ?: '—') ?></td>
-                            <td data-urut="<?= h($d['status']) ?>"><?= _dr_badge($d['status']) ?></td>
+                            <td><?= _dr_badge($d['status']) ?></td>
                             <td class="dr-jejak">
-                                <?= _dr_tanda_jenis($d['jenis'] ?? '') ?><?= h($d['alasan']) ?><br>
-                                <span class="muted">Diajukan <b><?= h($d['requested_by']) ?></b> &middot; <?= h($tgl($d['requested_at'])) ?></span>
-                                <?php if ($d['decided_by']): ?><br>
-                                <span class="muted">Diputus <b><?= h($d['decided_by']) ?></b> &middot; <?= h($tgl($d['decided_at'])) ?>
-                                <?= $d['decision_note'] ? '&middot; ' . h($d['decision_note']) : '' ?></span>
-                                <?php endif; ?>
-                                <?php if ($d['executed_by']): ?><br>
-                                <span style="color:#991b1b">Dihapus <b><?= h($d['executed_by']) ?></b> &middot; <?= h($tgl($d['executed_at'])) ?>
-                                &middot; <?= (float) ($d['rupiah_dilepas'] ?? 0) > 0
-                                    ? 'income lepas ' . h(money($d['rupiah_dilepas'])) . ' (' . (int) $d['alokasi_dilepas'] . ' baris)'
-                                    : 'tidak ada income yang lepas — belum pernah masuk laporan' ?></span>
-                                <?php endif; ?>
-                                <?php if (!empty($d['restored_by'])): ?><br>
-                                <span style="color:#1d4ed8">Dipulihkan <b><?= h($d['restored_by']) ?></b> &middot; <?= h($tgl($d['restored_at'])) ?>
-                                &middot; <?= (float) ($d['rupiah_pulih'] ?? 0) > 0
-                                    ? 'income kembali ' . h(money($d['rupiah_pulih'])) . ' (' . (int) ($d['alokasi_pulih'] ?? 0) . ' baris)'
-                                    : 'income belum kembali — menunggu TTD client' ?>
-                                <?= !empty($d['restore_note']) ? '&middot; ' . h($d['restore_note']) : '' ?></span>
-                                <?php endif; ?>
+                                <?= _dr_tanda_jenis($d['jenis'] ?? '') ?><?= h($d['alasan']) ?>
+                                <ul>
+                                    <li>Diajukan <b><?= h($d['requested_by']) ?></b> &middot; <?= h($tgl($d['requested_at'])) ?></li>
+                                    <?php if ($d['decided_by']): ?>
+                                    <li><?= $d['status'] === 'batal' ? 'Ditolak' : 'Disetujui' ?> <b><?= h($d['decided_by']) ?></b> &middot; <?= h($tgl($d['decided_at'])) ?><?= $d['decision_note'] ? ' &middot; ' . h($d['decision_note']) : '' ?></li>
+                                    <?php endif; ?>
+                                    <?php if ($d['executed_by'] && ($d['executed_by'] !== $d['decided_by'] || substr((string) $d['executed_at'], 0, 16) !== substr((string) $d['decided_at'], 0, 16))): ?>
+                                    <li>Dihapus <b><?= h($d['executed_by']) ?></b> &middot; <?= h($tgl($d['executed_at'])) ?></li>
+                                    <?php endif; ?>
+                                    <?php if ($ikutOffer): ?><li>Termasuk penawaran <b><?= h($d['offer_no'] ?: 'draft #' . (int) $d['offer_id']) ?></b></li><?php endif; ?>
+                                    <?php if (!empty($d['restored_by'])): ?>
+                                    <li>Dipulihkan <b><?= h($d['restored_by']) ?></b> &middot; <?= h($tgl($d['restored_at'])) ?>
+                                        &middot; <?= (float) ($d['rupiah_pulih'] ?? 0) > 0 ? 'income kembali ' . h(money($d['rupiah_pulih'])) : 'tidak ada income yang kembali' ?>
+                                        <?= !empty($d['restore_note']) ? '&middot; ' . h($d['restore_note']) : '' ?></li>
+                                    <?php endif; ?>
+                                </ul>
                             </td>
                             <?php if ($bolehPulih): ?>
-                            <td>
-                                <?php /* Hanya yang masih berstatus terhapus. Yang ditolak tidak pernah
-                                         dihapus, jadi tidak ada yang perlu dipulihkan; yang sudah
-                                         dipulihkan tidak boleh dipulihkan dua kali. */ ?>
-                                <?php if ($d['status'] === 'dihapus'): ?>
-                                <form method="post" action="?r=deletion_request_restore" style="display:flex;gap:4px;flex-wrap:wrap">
+                            <td><?php if ($d['status'] === 'dihapus'): ?>
+                                <form method="post" action="?r=deletion_request_restore">
                                     <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
                                     <input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
-                                    <input name="catatan" placeholder="Alasan pulih" style="width:120px;font-size:11px">
-                                    <button type="submit" class="btn light" style="border-color:#bfdbfe;color:#1d4ed8;white-space:nowrap"
-                                            onclick="return confirm('Pulihkan data ini?\n\n· Transaksinya kembali muncul di Exhibition/Media/Gudang\n· Income kembali masuk laporan — kecuali dokumennya belum ditandatangani client, maka menunggu TTD dulu\n\nJejak penghapusan ini tetap tersimpan.')">↩ Pulihkan</button>
+                                    <input type="hidden" name="catatan" value="">
+                                    <button type="submit" class="btn light" data-judul="Pulihkan data ini?" data-ya="Pulihkan" data-catatan="Alasan dipulihkan (opsional)"
+                                            data-isi="<?= h(($d['doc_no'] ?: 'Data ini') . ($ikutOffer ? ' beserta Surat Penawarannya' : '') . " kembali aktif.\n\nKalau penggantinya sudah dibuat, memulihkan akan membuat datanya dobel.") ?>">Pulihkan</button>
                                 </form>
-                                <?php else: ?>
-                                <span class="muted" style="font-size:11px">&mdash;</span>
-                                <?php endif; ?>
-                            </td>
+                            <?php endif; ?></td>
                             <?php endif; ?>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
+            <div class="dr-hal">
+                <span><?= ($hal - 1) * $perHal + 1 ?>–<?= min($nCocok, $hal * $perHal) ?> dari <?= $nCocok ?> data</span>
+                <?php if ($nHal > 1): ?>
+                <nav aria-label="Halaman riwayat">
+                    <?php if ($hal > 1): ?><a href="<?= h($url(['hal' => $hal - 1])) ?>">Sebelumnya</a><?php else: ?><span class="mati">Sebelumnya</span><?php endif; ?>
+                    <?php $lalu = 0; for ($i = 1; $i <= $nHal; $i++):
+                        if ($i !== 1 && $i !== $nHal && abs($i - $hal) > 1) continue;
+                        if ($lalu && $i - $lalu > 1): ?><span class="titik">…</span><?php endif; $lalu = $i; ?>
+                    <?php if ($i === $hal): ?><span class="aktif" aria-current="page"><?= $i ?></span><?php else: ?><a href="<?= h($url(['hal' => $i])) ?>"><?= $i ?></a><?php endif; ?>
+                    <?php endfor; ?>
+                    <?php if ($hal < $nHal): ?><a href="<?= h($url(['hal' => $hal + 1])) ?>">Berikutnya</a><?php else: ?><span class="mati">Berikutnya</span><?php endif; ?>
+                </nav>
+                <?php endif; ?>
+            </div>
             <?php endif; ?>
         </div>
 
+        <?php elseif ($tab === 'rekap'): ?>
+        <div class="panel">
+            <div class="dr-kepala"><div>
+                <h3>Siapa yang paling sering mengajukan hapus</h3>
+                <p>Dihitung dari jenis alasan yang dipilih saat mengajukan. Terlihat oleh semua orang.</p>
+            </div></div>
+            <?php if (!$rekap): ?>
+            <div class="dr-kosong"><b>Belum ada pengajuan</b></div>
+            <?php else: $maks = max(1, (int) $rekap[0]['total']); ?>
+            <div class="dr-graf">
+                <div class="dr-legenda"><?php foreach ($jenisUrut as $k => $label): ?><span><i style="background:var(--dr-<?= h($k) ?>)"></i><?= h($label) ?></span><?php endforeach; ?></div>
+                <?php foreach (array_slice($rekap, 0, 8) as $r): ?>
+                <div class="dr-grow">
+                    <div class="dr-nama" title="<?= h($r['pengaju']) ?>"><?= h($r['pengaju']) ?></div>
+                    <div class="dr-lintas"><div class="dr-track" style="width:<?= round((int) $r['total'] / $maks * 100, 1) ?>%">
+                        <?php foreach ($jenisUrut as $k => $label): $n = (int) $r[$k]; if (!$n) continue; ?>
+                        <i style="flex:<?= $n ?>;background:var(--dr-<?= h($k) ?>)" title="<?= h($label) ?>: <?= $n ?>"></i>
+                        <?php endforeach; ?>
+                    </div></div>
+                    <div class="dr-tot"><?= (int) $r['total'] ?></div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+            <div class="table-wrap" data-dr-tabel data-per="15">
+                <table class="dr-tabel">
+                    <thead><tr><th data-sort="text">Pengaju <span class="dr-arr"></span></th>
+                        <?php foreach (array_merge(array_values($jenisUrut), ['Total', 'Jadi dihapus', 'Ditolak', 'Nilai kontrak dihapus']) as $label): ?>
+                        <th data-sort="num" class="kanan"><?= h($label) ?> <span class="dr-arr"></span></th><?php endforeach; ?></tr></thead>
+                    <tbody>
+                    <?php foreach ($rekap as $r): ?>
+                        <tr><td class="dr-kuat"><?= h($r['pengaju']) ?></td>
+                            <?php foreach (['dobel','salah_input','batal','lainnya','total','jadi_dihapus','ditolak'] as $k): ?><td class="kanan"><?= (int) $r[$k] ?></td><?php endforeach; ?>
+                            <td class="kanan" data-urut="<?= (float) $r['nilai_dihapus'] ?>"><?= h(money($r['nilai_dihapus'])) ?></td></tr>
+                    <?php endforeach; ?>
+                    </tbody>
+                </table>
+            </div>
+            <?php endif; ?>
+        </div>
+
+        <?php elseif ($tab === 'atur'): ?>
+        <div class="panel">
+            <div class="dr-kepala"><h3>Siapa yang memutuskan</h3></div>
+            <form method="post" action="?r=deletion_approver_save">
+                <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+                <div class="dr-isian sama">
+                    <div>
+                        <label for="dr-role">Jabatan pemutus</label>
+                        <select name="role_name" id="dr-role" required>
+                            <?php foreach ($jabatan as $j): ?><option value="<?= h($j) ?>" <?= ($set['role_name'] ?? '') === $j ? 'selected' : '' ?>><?= h($j) ?></option><?php endforeach; ?>
+                            <?php if (($set['role_name'] ?? '') !== '' && !in_array($set['role_name'], $jabatan, true)): ?>
+                            <option value="<?= h($set['role_name']) ?>" selected><?= h($set['role_name']) ?> &mdash; tidak ada di Master PIC aktif</option>
+                            <?php endif; ?>
+                        </select>
+                        <span class="help">Tidak perlu diubah saat orangnya berganti.</span>
+                    </div>
+                    <div>
+                        <label for="dr-orang">Khusus orang <span class="muted">(opsional)</span></label>
+                        <input name="pic_name" id="dr-orang" value="<?= h($set['pic_name'] ?? '') ?>" placeholder="Kosongkan = semua yang berjabatan itu">
+                    </div>
+                </div>
+                <div class="dr-kaki"><button type="submit">Simpan pemutus</button></div>
+            </form>
+        </div>
+        <?php if ($rows): /* status 'disetujui' tidak terbit lagi; hanya sisa alur lama */ ?>
+        <div class="panel">
+            <div class="dr-kepala"><div><h3>Sisa pengajuan alur lama</h3><p>Sudah disetujui, tetapi belum pernah dijalankan.</p></div></div>
+            <div class="table-wrap"><table class="dr-tabel">
+                <thead><tr><th>Dokumen</th><th>Unit &amp; periode</th><th class="kanan">Nilai</th><th>Alasan</th><th></th></tr></thead>
+                <tbody>
+                <?php foreach ($rows as $d): ?>
+                    <tr><?= $selDok($d) ?><?= $selUnit($d) ?><td class="kanan"><?= h(money($d['nilai'])) ?></td>
+                        <td class="dr-jejak"><?= _dr_tanda_jenis($d['jenis'] ?? '') ?><?= h($d['alasan']) ?></td>
+                        <td><form method="post" action="?r=deletion_request_execute">
+                            <input type="hidden" name="_csrf" value="<?= csrf_token() ?>"><input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
+                            <button type="submit" class="btn dr-hapus" data-judul="Hapus data ini sekarang?" data-isi="Penawaran dan transaksinya ikut terhapus. Masih bisa dipulihkan dari Riwayat." data-ya="Hapus" data-bahaya="1">Hapus</button>
+                        </form></td></tr>
+                <?php endforeach; ?>
+                </tbody></table></div>
+        </div>
+        <?php endif; ?>
+        <?php endif; ?>
+
+        <dialog class="dr-dialog" id="dr-dialog" aria-labelledby="dr-dj"><div>
+            <h3 id="dr-dj"></h3><p id="dr-di"></p>
+            <div id="dr-dc" hidden><label for="dr-dcat"></label><input id="dr-dcat"></div>
+            <footer><button type="button" class="btn light" id="dr-tidak">Batal</button><button type="button" id="dr-ya"></button></footer>
+        </div></dialog>
+
         <script>
-        /* Pencarian + pengurutan kolom untuk tiap tabel bertanda data-dr-tabel.
-           Ditulis sendiri, tanpa pustaka: halaman ini hanya butuh dua hal itu,
-           dan memuat pustaka tabel hanya untuk ini tidak sepadan. */
         (function () {
+            /* Tabel: cari, saring golongan, urut kolom, dan halaman. Baris yang
+               dicentang tetap terkirim walau berada di halaman lain. */
             function pasang(wrap) {
-                var tbl = wrap.querySelector('table');
-                if (!tbl || !tbl.tBodies.length) return;
-                var tbody = tbl.tBodies[0];
-                // Baris pemisah golongan bukan data: dikeluarkan dari daftar yang
-                // disaring & diurutkan, lalu disembunyikan sendiri saat seluruh
-                // isinya tersaring habis.
-                var semua  = Array.prototype.slice.call(tbody.rows);
-                var judul  = semua.filter(function (r) { return r.classList.contains('dr-judul-grup'); });
-                var baris  = semua.filter(function (r) { return !r.classList.contains('dr-judul-grup'); });
+                var tbl = wrap.querySelector('table'), tbody = tbl.tBodies[0];
+                var baris = Array.prototype.slice.call(tbody.rows), per = parseInt(wrap.dataset.per, 10) || 10;
+                var panel = wrap.closest('.panel'), cari = panel.querySelector('[data-cari]'), seg = panel.querySelector('[data-saring]');
+                var hal = 1, gol = '';
+                var teks = new Map(baris.map(function (r) { return [r, r.textContent.toLowerCase()]; }));
+                var kaki = document.createElement('div'); kaki.className = 'dr-hal'; wrap.after(kaki);
 
-                // Kotak cari boleh berada di luar wrap (di header panel), jadi
-                // dicari dulu di dalam, lalu ke panel terdekat.
-                var panel = wrap.closest('.panel') || wrap.parentNode;
-                var cari  = wrap.querySelector('[data-cari]') || (panel && panel.querySelector('[data-cari]'));
-                var info  = panel && panel.querySelector('[data-hitung]');
-
-                // Saringan modul hanya ada di tabel pilihan dokumen; tabel lain
-                // memakai pencarian teks saja.
-                var modul = panel && panel.querySelector('#dr-modul');
-                function saring() {
-                    var q = cari ? (cari.value || '').toLowerCase().trim() : '';
-                    var m = modul ? modul.value : '';
-                    var n = 0;
-                    baris.forEach(function (r) {
-                        var cocokTeks  = !q || r.textContent.toLowerCase().indexOf(q) !== -1;
-                        var cocokModul = !m || r.getAttribute('data-modul') === m;
-                        var tampil = cocokTeks && cocokModul;
-                        r.style.display = tampil ? '' : 'none';
-                        if (tampil) n++;
-                    });
-                    // Judul golongan ikut hilang kalau tidak ada lagi isinya.
-                    judul.forEach(function (h) {
-                        var g = h.getAttribute('data-grup-judul');
-                        var ada = baris.some(function (r) {
-                            return r.getAttribute('data-grup') === g && r.style.display !== 'none';
-                        });
-                        h.style.display = ada ? '' : 'none';
-                    });
-                    if (info) info.textContent = n + ' dari ' + baris.length + ' data';
+                function tombol(nav, label, ke, opsi) {
+                    var b = document.createElement('button'); b.type = 'button'; b.textContent = label;
+                    if (opsi.aktif) { b.className = 'aktif'; b.setAttribute('aria-current', 'page'); }
+                    b.disabled = !!opsi.mati;
+                    b.onclick = function () { hal = ke; gambar(); };
+                    nav.appendChild(b);
                 }
-                if (cari)  cari.addEventListener('input', saring);
-                if (modul) modul.addEventListener('change', saring);
-
-                function nilai(r, i, tipe) {
-                    var c = r.cells[i];
-                    if (!c) return tipe === 'num' ? 0 : '';
-                    var v = c.getAttribute('data-urut');
-                    if (v === null) v = c.textContent.trim();
-                    return tipe === 'num' ? (parseFloat(v) || 0) : v;
-                }
-                tbl.querySelectorAll('th[data-sort]').forEach(function (th) {
-                    var i = Array.prototype.indexOf.call(th.parentNode.children, th);
-                    th.addEventListener('click', function () {
-                        var tipe = th.getAttribute('data-sort');
-                        var arah = th.getAttribute('data-arah') === 'naik' ? 'turun' : 'naik';
-                        var k = arah === 'naik' ? 1 : -1;
-                        // Diurutkan DI DALAM golongannya masing-masing. Mengurutkan
-                        // seluruh tabel akan membubarkan pemisah Exhibition / Media /
-                        // Gudang, padahal pemisah itulah gunanya.
-                        baris.sort(function (a, b) {
-                            var ga = parseInt(a.getAttribute('data-grup') || 0, 10);
-                            var gb = parseInt(b.getAttribute('data-grup') || 0, 10);
-                            if (ga !== gb) return ga - gb;
-                            var x = nilai(a, i, tipe), y = nilai(b, i, tipe);
-                            if (tipe === 'num') return (x - y) * k;
-                            return String(x).localeCompare(String(y), 'id') * k;
-                        });
-                        if (judul.length) {
-                            // Tiap judul ditaruh kembali tepat sebelum baris pertama
-                            // golongannya.
-                            judul.forEach(function (h) { tbody.appendChild(h); });
-                            baris.forEach(function (r) { tbody.appendChild(r); });
-                            judul.forEach(function (h) {
-                                var g = h.getAttribute('data-grup-judul');
-                                var pertama = baris.find(function (r) { return r.getAttribute('data-grup') === g; });
-                                if (pertama) tbody.insertBefore(h, pertama);
-                            });
-                        } else {
-                            baris.forEach(function (r) { tbody.appendChild(r); });
+                function gambar() {
+                    var kata = cari ? cari.value.toLowerCase().trim() : '';
+                    var cocok = baris.filter(function (r) {
+                        return (!gol || r.dataset.saringNilai === gol) && (!kata || teks.get(r).indexOf(kata) !== -1);
+                    });
+                    var n = Math.max(1, Math.ceil(cocok.length / per)); hal = Math.min(hal, n);
+                    var awal = (hal - 1) * per, tampil = new Set(cocok.slice(awal, awal + per));
+                    baris.forEach(function (r) { r.style.display = tampil.has(r) ? '' : 'none'; });
+                    kaki.innerHTML = '';
+                    var info = document.createElement('span');
+                    info.textContent = cocok.length ? (awal + 1) + '–' + Math.min(cocok.length, awal + per) + ' dari ' + cocok.length + ' data' : 'Tidak ada data yang cocok';
+                    kaki.appendChild(info);
+                    if (n > 1) {
+                        var nav = document.createElement('nav'); nav.setAttribute('aria-label', 'Halaman');
+                        tombol(nav, 'Sebelumnya', hal - 1, { mati: hal === 1 });
+                        for (var i = 1, lalu = 0; i <= n; i++) {
+                            if (i !== 1 && i !== n && Math.abs(i - hal) > 1) continue;
+                            if (lalu && i - lalu > 1) { var t = document.createElement('span'); t.className = 'titik'; t.textContent = '…'; nav.appendChild(t); }
+                            tombol(nav, String(i), i, { aktif: i === hal }); lalu = i;
                         }
-                        tbl.querySelectorAll('th[data-sort]').forEach(function (o) {
-                            o.removeAttribute('data-arah');
-                            var s = o.querySelector('.dr-arr'); if (s) s.textContent = '';
-                        });
-                        th.setAttribute('data-arah', arah);
-                        var s = th.querySelector('.dr-arr'); if (s) s.textContent = arah === 'naik' ? ' ▲' : ' ▼';
+                        tombol(nav, 'Berikutnya', hal + 1, { mati: hal === n });
+                        kaki.appendChild(nav);
+                    }
+                    var s = wrap.querySelector('#dr-semua'); if (s) s.checked = false;
+                }
+                if (cari) {
+                    cari.addEventListener('input', function () { hal = 1; gambar(); });
+                    // Enter di kotak cari jangan sampai mengirim pengajuan.
+                    cari.addEventListener('keydown', function (e) { if (e.key === 'Enter') e.preventDefault(); });
+                }
+                if (seg) seg.addEventListener('click', function (e) {
+                    var b = e.target.closest('button'); if (!b) return;
+                    seg.querySelectorAll('button').forEach(function (x) { x.classList.toggle('aktif', x === b); });
+                    gol = b.dataset.nilai; hal = 1; gambar();
+                });
+                tbl.querySelectorAll('th[data-sort]').forEach(function (th) {
+                    th.addEventListener('click', function () {
+                        var i = th.cellIndex, num = th.dataset.sort === 'num', k = th.dataset.arah === 'naik' ? -1 : 1;
+                        function v(r) { var c = r.cells[i], x = c.getAttribute('data-urut'); if (x === null) x = c.textContent.trim(); return num ? parseFloat(x) || 0 : x; }
+                        baris.sort(function (a, b) { return (num ? v(a) - v(b) : v(a).localeCompare(v(b), 'id', { numeric: true })) * k; });
+                        baris.forEach(function (r) { tbody.appendChild(r); });
+                        tbl.querySelectorAll('th[data-sort]').forEach(function (o) { delete o.dataset.arah; o.querySelector('.dr-arr').textContent = ''; });
+                        th.dataset.arah = k === 1 ? 'naik' : 'turun'; th.querySelector('.dr-arr').textContent = k === 1 ? '▲' : '▼';
+                        hal = 1; gambar();
                     });
                 });
+                gambar();
             }
             document.querySelectorAll('[data-dr-tabel]').forEach(pasang);
 
-            /* Ringkasan pilihan + konfirmasi yang menyebut angkanya. Menghapus
-               income orang lewat satu klik tanpa melihat totalnya adalah cara
-               termudah menghapus lebih banyak dari yang dimaksud. */
-            var pick  = document.querySelectorAll('.dr-pick');
-            var ring  = document.getElementById('dr-ringkas');
-            var kirim = document.getElementById('dr-kirim');
-            var semua = document.getElementById('dr-semua');
-            if (!pick.length || !ring || !kirim) return;
-
+            /* Ringkasan pilihan: menyebut apa saja yang ikut terhapus. */
+            var pick = document.querySelectorAll('.dr-pick'), ring = document.getElementById('dr-ringkas'),
+                kirim = document.getElementById('dr-kirim'), semua = document.getElementById('dr-semua');
             function rp(n) { return 'Rp ' + n.toLocaleString('id-ID'); }
             function hitung() {
-                var n = 0, jml = 0, inc = 0, belum = 0;
+                var x = { n: 0, jml: 0, inc: 0, bayar: 0 }, ul = document.createElement('ul');
                 pick.forEach(function (c) {
                     if (!c.checked) return;
-                    n++;
-                    jml += parseFloat(c.dataset.nilai || 0);
-                    var i = parseFloat(c.dataset.income || 0);
-                    inc += i;
-                    if (i <= 0) belum++;
+                    x.n++; x.jml += +c.dataset.nilai; x.inc += +c.dataset.income; x.bayar += +c.dataset.dibayar;
+                    var li = document.createElement('li');
+                    li.textContent = c.dataset.nama + (c.dataset.rantai ? ' + ' + c.dataset.rantai : '');
+                    ul.appendChild(li);
                 });
-                if (!n) { ring.innerHTML = ''; ring.className = 'dr-ringkas'; return { n: 0, jml: 0, inc: 0, belum: 0 }; }
-                // Dua angka, dan keduanya disebut. Menyebut nilai kontrak saja
-                // membuat orang mengira income-nya terpotong sebesar itu; padahal
-                // dokumen yang belum diteken client memang belum pernah masuk.
-                var t = '<b>' + n + ' data dipilih</b> — nilai kontrak ' + rp(jml) + '.<br>';
-                if (inc > 0) {
-                    t += 'Yang benar-benar hilang dari income: <b>' + rp(inc) + '</b>';
-                    t += belum ? ' (' + belum + ' lainnya belum pernah masuk laporan, jadi tidak mengurangi apa pun).' : '.';
-                } else {
-                    t += '<b>Tidak ada income yang berkurang</b> — dokumen ini belum pernah masuk laporan '
-                       + '(belum ditandatangani client), jadi menghapusnya tidak memotong income siapa pun.';
+                ring.hidden = !x.n; ring.innerHTML = '';
+                x.teks = 'Nilai kontrak ' + rp(x.jml) + ', ' + (x.inc > 0 ? 'income berkurang ' + rp(x.inc) : 'tidak ada income yang berkurang') + '.'
+                       + (x.bayar > 0 ? '\nPERHATIAN: sudah ada pembayaran tercatat ' + rp(x.bayar) + '.' : '');
+                if (x.n) {
+                    var h = document.createElement('header'), b = document.createElement('div'), t = document.createElement('button');
+                    b.innerHTML = '<strong>' + x.n + ' data dipilih</strong><br>'; b.append(x.teks); b.style.whiteSpace = 'pre-line';
+                    t.type = 'button'; t.className = 'dr-tautan'; t.textContent = 'Kosongkan pilihan';
+                    t.onclick = function () { pick.forEach(function (c) { c.checked = false; }); if (semua) semua.checked = false; hitung(); };
+                    h.append(b, t); ring.append(h, ul);
+                    ring.classList.toggle('ada', x.inc > 0 || x.bayar > 0);
                 }
-                ring.innerHTML = t;
-                // Merah hanya bila income memang berkurang; kalau tidak, nada netral —
-                // kotak merah untuk sesuatu yang tidak memotong apa pun itu menakut-nakuti.
-                ring.className = 'dr-ringkas ' + (inc > 0 ? 'ada' : 'nol');
-                return { n: n, jml: jml, inc: inc, belum: belum };
+                return x;
             }
-            pick.forEach(function (c) { c.addEventListener('change', hitung); });
-            if (semua) semua.addEventListener('change', function () {
-                // Hanya baris yang sedang tampil — kalau sedang disaring, "pilih
-                // semua" yang diam-diam mencentang baris tersembunyi berbahaya.
-                pick.forEach(function (c) {
-                    var tr = c.closest('tr');
-                    if (tr && tr.style.display !== 'none') c.checked = semua.checked;
+            if (ring) {
+                pick.forEach(function (c) { c.addEventListener('change', hitung); });
+                semua.addEventListener('change', function () {
+                    pick.forEach(function (c) { if (c.closest('tr').style.display !== 'none') c.checked = semua.checked; });
+                    hitung();
                 });
                 hitung();
+            }
+
+            /* Satu dialog konfirmasi untuk semua tindakan. */
+            var dlg = document.getElementById('dr-dialog'), ya = document.getElementById('dr-ya'), wc = document.getElementById('dr-dc'),
+                ic = document.getElementById('dr-dcat'), form = null, tekan = null;
+            document.addEventListener('submit', function (e) {
+                var b = e.submitter;
+                if (!b || !b.dataset.judul) return;
+                if (e.target.dataset.ok) { delete e.target.dataset.ok; return; }
+                e.preventDefault();
+                var isi = b.dataset.isi || '', judul = b.dataset.judul, bisa = true;
+                if (b === kirim) {
+                    var x = hitung(); bisa = x.n > 0;
+                    if (bisa) isi = x.n + ' data beserta penawaran dan transaksi terkaitnya.\n' + x.teks + '\n\nData belum dihapus sampai disetujui pemutus.';
+                    else { judul = 'Belum ada data yang dipilih'; isi = 'Centang dulu data yang mau dihapus.'; }
+                }
+                form = e.target; tekan = b;
+                document.getElementById('dr-dj').textContent = judul;
+                document.getElementById('dr-di').textContent = isi;
+                ya.textContent = b.dataset.ya; ya.hidden = !bisa; ya.className = b.dataset.bahaya ? 'btn dr-hapus' : '';
+                document.getElementById('dr-tidak').textContent = bisa ? 'Batal' : 'Tutup';
+                wc.hidden = !b.dataset.catatan; ic.value = ''; wc.querySelector('label').textContent = b.dataset.catatan || '';
+                dlg.showModal();
             });
-            kirim.closest('form').addEventListener('submit', function (e) {
-                var x = hitung();
-                if (!x.n) { e.preventDefault(); alert('Pilih dulu data yang mau dihapus.'); return; }
-                var pesan = 'Kirim pengajuan penghapusan ' + x.n + ' dokumen?\n\n'
-                          + 'Nilai kontrak: ' + rp(x.jml) + '\n'
-                          + (x.inc > 0
-                                ? 'Income yang akan berkurang: ' + rp(x.inc)
-                                : 'Income yang akan berkurang: Rp 0 — belum pernah masuk laporan')
-                          + '\n\nData BELUM dihapus sekarang — masih menunggu persetujuan pemutus.';
-                if (!confirm(pesan)) e.preventDefault();
-            });
-            hitung();
+            document.getElementById('dr-tidak').onclick = function () { dlg.close(); };
+            ya.onclick = function () {
+                if (tekan.dataset.catatan) form.querySelector('[name=catatan]').value = ic.value;
+                form.dataset.ok = '1'; dlg.close(); form.requestSubmit(tekan);
+            };
         })();
         </script>
         <?php
@@ -1561,7 +1396,7 @@ function deletion_request_save(PDO $pdo): void
           . ($set['role_name'] ?: 'pemutus') . '. Datanya BELUM dihapus.';
     if ($tolak) $pesan .= ' ' . count($tolak) . ' data dilewati karena bukan milik Anda atau sudah pernah diajukan.';
     flash($pesan);
-    redirect_to('deletion_request');
+    redirect_to('deletion_request', ['tab' => 'saya']);
 }
 
 /**
@@ -1587,7 +1422,7 @@ function _dr_hapus_satu(PDO $pdo, int $pid, array $d, string $uname): array
     // menggantung padanya — tidak ada satu rupiah pun yang lepas dari laporan.
     // Ditandai terhapus, tidak dibuang: nomornya sudah terbit dan bisa saja
     // sudah sampai ke client.
-    if ($offerId > 0) {
+    if ($skpId <= 0 && $offerId > 0) {
         $pdo->prepare('UPDATE offers SET deleted_at = NOW(), deleted_by = ?
                         WHERE id = ? AND property_id = ? AND deleted_at IS NULL')
             ->execute([$uname, $offerId, $pid]);
@@ -1633,6 +1468,23 @@ function _dr_hapus_satu(PDO $pdo, int $pid, array $d, string $uname): array
     if ($skpId > 0) {
         $pdo->prepare('UPDATE skp_documents SET deleted_at = NOW(), deleted_by = ? WHERE id = ? AND property_id = ?')
             ->execute([$uname, $skpId, $pid]);
+
+        // Surat Penawaran asalnya ikut. Penawaran yang SKP-nya sudah pernah ada
+        // tidak bisa melahirkan SKP lagi (uniq_skp_offer), jadi kalau ditinggal
+        // ia hanya jadi sisa yang harus dihapus sekali lagi. offer_id dicatat di
+        // pengajuannya HANYA bila memang dihapus di sini, supaya Pulihkan tidak
+        // menghidupkan penawaran yang dihapus oleh pengajuan lain.
+        $oq = $pdo->prepare('SELECT offer_id FROM skp_documents WHERE id = ? AND property_id = ?');
+        $oq->execute([$skpId, $pid]);
+        if (($asal = (int) $oq->fetchColumn()) > 0) {
+            $uo = $pdo->prepare('UPDATE offers SET deleted_at = NOW(), deleted_by = ?
+                                  WHERE id = ? AND property_id = ? AND deleted_at IS NULL');
+            $uo->execute([$uname, $asal, $pid]);
+            if ($uo->rowCount() > 0) {
+                $pdo->prepare('UPDATE deletion_requests SET offer_id = ? WHERE id = ? AND property_id = ?')
+                    ->execute([$asal, $id, $pid]);
+            }
+        }
     }
 
     return [count($trxIds), $nAlok, $rpAlok];
@@ -1719,7 +1571,7 @@ function deletion_request_decide(PDO $pdo): void
     audit($pdo, 'delete', 'deletion_requests', (string) $id,
         ['dokumen' => $nDok, 'batch_no' => $batch ?: null, 'transaksi' => $nTrx,
          'alokasi_dilepas' => $nAlok, 'rupiah_dilepas' => $rpAlok]);
-    flash('Disetujui dan langsung dihapus: ' . $nDok . ' dokumen, ' . $nTrx . ' transaksi keluar dari laporan. '
+    flash('Disetujui dan langsung dihapus: ' . $nDok . ' dokumen, ' . $nTrx . ' transaksi keluar dari laporan, beserta penawaran asalnya bila ada. '
         . ($rpAlok > 0
             ? 'Income berkurang Rp ' . number_format($rpAlok, 0, ',', '.') . ' (' . $nAlok . ' baris).'
             : 'Income tidak berkurang — dokumen ini memang belum pernah masuk laporan.')
@@ -1792,7 +1644,7 @@ function deletion_request_restore(PDO $pdo): void
     // Data yang sudah dipakai pengajuan lain yang masih berjalan tidak boleh
     // dipulihkan diam-diam — nanti ada dua pengajuan hidup untuk satu berkas
     // dan keputusan keduanya saling membatalkan.
-    if ($offerId > 0) {
+    if ($skpId <= 0 && $offerId > 0) {
         $bentrok = $pdo->prepare("SELECT id FROM deletion_requests
                                    WHERE property_id = ? AND offer_id = ? AND id <> ? AND status = 'menunggu' LIMIT 1");
         $bentrok->execute([$pid, $offerId, $id]);
@@ -1878,17 +1730,18 @@ function deletion_request_restore(PDO $pdo): void
     audit($pdo, 'restore', 'deletion_requests', (string) $id,
         ['skp_id' => $skpId, 'transaksi' => count($trxs), 'alokasi_pulih' => $nAlok]);
 
-    if ($offerId > 0) {
+    if ($skpId <= 0 && $offerId > 0) {
         flash('Surat Penawaran dipulihkan dan kembali tampil di daftar Penawaran.');
-        redirect_to('deletion_request');
+        redirect_to('deletion_request', ['tab' => 'riwayat']);
     }
 
-    $pesan = 'Data dipulihkan: ' . count($trxs) . ' transaksi kembali ke Exhibition/Media/Gudang.';
+    $pesan = 'Data dipulihkan: ' . count($trxs) . ' transaksi kembali ke Exhibition/Media/Gudang'
+           . ($offerId > 0 ? ', beserta Surat Penawarannya.' : '.');
     $pesan .= $rpPulih > 0
         ? ' Income kembali masuk laporan Rp ' . number_format($rpPulih, 0, ',', '.') . ' (' . $nAlok . ' baris).'
         : ' Income BELUM masuk laporan karena dokumennya belum ditandatangani client — akan masuk setelah TTD.';
     flash($pesan);
-    redirect_to('deletion_request');
+    redirect_to('deletion_request', ['tab' => 'riwayat']);
 }
 
 /**

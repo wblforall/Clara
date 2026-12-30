@@ -108,7 +108,7 @@ function contract_request_list(PDO $pdo): void
         'SELECT cr.*, s.skp_no, s.doc_type
          FROM contract_requests cr
          JOIN skp_documents s ON s.id = cr.skp_id
-         WHERE cr.property_id = ?
+         WHERE cr.property_id = ? AND s.deleted_at IS NULL
          ORDER BY cr.id DESC'
     );
     $stmt->execute([$pid]);
@@ -508,7 +508,7 @@ function contract_request_print(PDO $pdo): void
 function contract_legal_page(PDO $pdo): void
 {
     $token = (string) getv('token', '');
-    $st = $pdo->prepare('SELECT * FROM contract_requests WHERE share_token = ? AND status IN ("sent","approved") AND (share_token_expires_at IS NULL OR share_token_expires_at > NOW()) LIMIT 1');
+    $st = $pdo->prepare('SELECT * FROM contract_requests WHERE share_token = ? AND status IN ("sent","approved") AND (share_token_expires_at IS NULL OR share_token_expires_at > NOW()) AND EXISTS (SELECT 1 FROM skp_documents sh WHERE sh.id = contract_requests.skp_id AND sh.deleted_at IS NULL) LIMIT 1');
     $st->execute([$token]);
     $cr = $token !== '' ? $st->fetch() : false;
     if (!$cr) { http_response_code(404); exit('Tautan tidak valid atau formulir belum dikirim.'); }
@@ -736,7 +736,7 @@ function contract_legal_approve(PDO $pdo): void
     require_permission('approve_skp');
     verify_csrf();
     $token = (string) post('token', '');
-    $st = $pdo->prepare('SELECT id, status, contract_no FROM contract_requests WHERE share_token = ? LIMIT 1');
+    $st = $pdo->prepare('SELECT id, status, contract_no FROM contract_requests WHERE share_token = ? AND EXISTS (SELECT 1 FROM skp_documents sh WHERE sh.id = contract_requests.skp_id AND sh.deleted_at IS NULL) LIMIT 1');
     $st->execute([$token]);
     $cr = $token !== '' ? $st->fetch() : false;
     if (!$cr) { http_response_code(404); exit('Tautan tidak valid.'); }
@@ -788,7 +788,7 @@ function contract_legal_approve(PDO $pdo): void
 function _files_allowed_by_token(PDO $pdo, string $tok): array
 {
     if ($tok === '') return [];
-    $st = $pdo->prepare('SELECT * FROM contract_requests WHERE share_token = ? AND status IN ("sent","approved") AND (share_token_expires_at IS NULL OR share_token_expires_at > NOW()) LIMIT 1');
+    $st = $pdo->prepare('SELECT * FROM contract_requests WHERE share_token = ? AND status IN ("sent","approved") AND (share_token_expires_at IS NULL OR share_token_expires_at > NOW()) AND EXISTS (SELECT 1 FROM skp_documents sh WHERE sh.id = contract_requests.skp_id AND sh.deleted_at IS NULL) LIMIT 1');
     $st->execute([$tok]);
     $cr = $st->fetch();
     if (!$cr) return [];
@@ -841,7 +841,7 @@ function secure_file(PDO $pdo): void
 function contract_legal_print(PDO $pdo): void
 {
     $token = (string) getv('token', '');
-    $st = $pdo->prepare('SELECT * FROM contract_requests WHERE share_token = ? AND status IN ("sent","approved") AND (share_token_expires_at IS NULL OR share_token_expires_at > NOW()) LIMIT 1');
+    $st = $pdo->prepare('SELECT * FROM contract_requests WHERE share_token = ? AND status IN ("sent","approved") AND (share_token_expires_at IS NULL OR share_token_expires_at > NOW()) AND EXISTS (SELECT 1 FROM skp_documents sh WHERE sh.id = contract_requests.skp_id AND sh.deleted_at IS NULL) LIMIT 1');
     $st->execute([$token]);
     $cr = $token !== '' ? $st->fetch() : false;
     if (!$cr) { http_response_code(404); exit('Tautan tidak valid.'); }
