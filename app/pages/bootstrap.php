@@ -951,6 +951,7 @@ function layout(string $title, callable $body, array $opts = []): void
     <script src="assets/spread-table.js"></script>
     <script src="assets/dropdown-pos.js?v=<?= (int) @filemtime(__DIR__ . "/../../public/assets/dropdown-pos.js") ?>"></script>
     <script src="assets/mobile-tables.js?v=<?= CSS_VER ?>"></script>
+    <script src="assets/konfirmasi.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/konfirmasi.js') ?>"></script>
     <script>
     (function(){
         if(typeof flatpickr==='undefined') return;
