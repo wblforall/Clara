@@ -1441,7 +1441,19 @@ function skp_form(PDO $pdo): void
             <a href="#sec-pic">Income per PIC</a>
             <a href="#sec-catatan">Catatan</a>
         </div>
-        <form class="panel" method="post" action="?r=skp_save" style="margin-top:12px" enctype="multipart/form-data">
+        <?php /* Data yang di formulir ini hanya tampil (tidak punya kotak isian),
+                 dibutuhkan jendela konfirmasi: public/assets/konfirmasi.js. */
+        $konf = [
+            'client_id' => (int) ($src['client_id'] ?? 0), 'client' => (string) ($src['company_name'] ?? ''),
+            'pic' => (string) ($src['pic_name'] ?? ''), 'unit' => (string) ($src['master_code'] ?? ''),
+            'kode' => $komponenPaket ? implode('|', array_filter(array_column($komponenPaket, 'kode'))) : (string) ($src['master_code'] ?? ''),
+            'paket' => max(count($komponenPaket ?: []), $lokasiPaket > 1 ? (int) $lokasiPaket : 0),
+            'mulai' => (string) ($src['start_date'] ?? ''), 'selesai' => (string) ($src['end_date'] ?? ''),
+            'tipe' => (string) ($src['pricing_type'] ?? ''), 'tipe_label' => clara_satuan_harga((string) ($src['pricing_type'] ?? '')),
+            'tarif' => (float) ($src['unit_rate'] ?? 0), 'total' => (float) $total, 'listrik' => (float) $listrikAll,
+        ]; ?>
+        <form class="panel" method="post" action="?r=skp_save" style="margin-top:12px" enctype="multipart/form-data"
+              data-konf="<?= h(json_encode($konf, JSON_UNESCAPED_UNICODE)) ?>">
             <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
             <input type="hidden" name="id" value="<?= (int)($skp['id'] ?? 0) ?>">
             <input type="hidden" name="transaction_id" value="<?= (int)$trxId ?>">

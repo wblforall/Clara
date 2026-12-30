@@ -256,7 +256,8 @@ function contract_request_form(PDO $pdo): void
         </div>
         <?php endif; ?>
 
-        <form class="panel" method="post" action="?r=contract_request_save" style="margin-top:12px" enctype="multipart/form-data">
+        <form class="panel" method="post" action="?r=contract_request_save" style="margin-top:12px" enctype="multipart/form-data"
+              data-konf="<?= h(json_encode(['client' => (string) ($ctx['company_name'] ?? ''), 'skp_no' => (string) ($ctx['skp_no'] ?? ''), 'bukti' => !empty($ctx['bukti_file'])], JSON_UNESCAPED_UNICODE)) ?>">
             <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
             <input type="hidden" name="id" value="<?= (int)($cr['id'] ?? 0) ?>">
             <input type="hidden" name="skp_id" value="<?= (int)$skpId ?>">
@@ -340,7 +341,7 @@ function contract_request_form(PDO $pdo): void
             <?php elseif ($editable): ?>
             <p class="form-actions" style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
                 <button type="submit" onclick="document.getElementById('cr-action').value='save'">💾 Simpan Draft</button>
-                <button type="submit" class="btn" style="background:#166534" onclick="document.getElementById('cr-action').value='send';return confirm('Tandai formulir TERKIRIM ke Legal? Nomor formulir akan terbit.')">📤 Simpan &amp; Tandai Terkirim</button>
+                <button type="submit" class="btn" style="background:#166534" onclick="document.getElementById('cr-action').value='send'">📤 Simpan &amp; Tandai Terkirim</button>
                 <a class="btn secondary" href="?r=contract_requests">Batal</a>
             </p>
             <?php endif; ?>

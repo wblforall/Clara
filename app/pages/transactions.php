@@ -755,13 +755,21 @@ function transaction_renew_group(PDO $pdo): void
     }
 
     $rp = fn($v) => 'Rp ' . number_format((float) $v, 0, ',', '.');
-    layout('Perpanjang ' . count($grup) . ' Lokasi', function () use ($grup, $asal, $mulaiBaru, $akhirBaru, $id, $rp) {
+    $stClient = $pdo->prepare('SELECT company_name FROM master_clients WHERE id = ?');
+    $stClient->execute([(int) $asal['client_id']]);
+    $namaClient = (string) ($stClient->fetchColumn() ?: 'Client');
+    layout('Perpanjang ' . count($grup) . ' Lokasi', function () use ($grup, $asal, $mulaiBaru, $akhirBaru, $id, $rp, $namaClient) {
         ?>
-        <form class="panel" method="post" action="?r=transaction_renew_group">
+        <form class="panel" method="post" action="?r=transaction_renew_group" data-konf="<?= h(json_encode([
+            'client_id' => (int) $asal['client_id'], 'client' => $namaClient,
+            'unit' => implode(', ', array_column($grup, 'master_code')), 'kode' => implode('|', array_column($grup, 'master_code')),
+            'lama_mulai' => (string) $asal['start_date'], 'lama_selesai' => (string) $asal['end_date'],
+            'total' => array_sum(array_map(fn($g) => (float) ($g['final_amount'] ?? 0), $grup)),
+        ], JSON_UNESCAPED_UNICODE)) ?>">
             <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
             <input type="hidden" name="id" value="<?= (int) $id ?>">
             <p style="margin-top:0">
-                <strong><?= h($asal['client_id'] ? ('Client #' . $asal['client_id']) : 'Client') ?></strong> &mdash;
+                <strong><?= h($namaClient) ?></strong> &mdash;
                 <?= count($grup) ?> lokasi berikut diperpanjang <strong>sekaligus</strong> dan masuk ke
                 <strong>satu dokumen konfirmasi</strong>. Periode lama:
                 <?= h((string) $asal['start_date']) ?> s/d <?= h((string) $asal['end_date']) ?>.
