@@ -15,7 +15,7 @@
  *                            pilihan PIC & papan Achievement, izin tambahan.
  * Yang BARU untuk orang ini: nama, nama lengkap, email, nomor WhatsApp, warna.
  *
- * Password awalnya 123456 dan wajib diganti saat login pertama — sama persis
+ * Password awalnya acak (dicetak sekali di akhir) dan wajib diganti saat login pertama — sama persis
  * dengan yang ditetapkan halaman Pengguna.
  *
  * Tanpa --terapkan tidak ada satu baris pun yang ditulis.
@@ -117,7 +117,7 @@ echo "\nTAMBAH SALES BARU — menyalin setelan \"{$src['name']}\"\n" . str_repea
 printf("  Akun          : %s <%s>\n", $nama, $email);
 printf("  Nama lengkap  : %s\n", $lengkap !== null && $lengkap !== '' ? $lengkap : '(kosong — surat memakai "' . $nama . '")');
 printf("  Role / status : %s / %s   (ikut %s)\n", $src['role'], $src['status'], $src['name']);
-printf("  Password awal : 123456 — wajib diganti saat login pertama\n");
+printf("  Password awal : acak, dicetak sekali setelah disimpan — wajib diganti saat login pertama\n");
 printf("  Akses properti: %s\n", $props
     ? implode(', ', array_map(fn($p) => $namaProp[$p] ?? "#$p", $props)) : '(tidak ada!)');
 if (!$picSrc) {
@@ -146,13 +146,14 @@ if (!$terapkan) {
 }
 
 // ── Tulis ──────────────────────────────────────────────────────────────────
+$sandiAwal = password_sementara();
 $pdo->beginTransaction();
 try {
     $pdo->prepare('INSERT INTO users (name, full_name, email, password_hash, role, status,
                                       must_change_password, created_at, updated_at)
                    VALUES (?, ?, ?, ?, ?, ?, 1, NOW(), NOW())')
         ->execute([$nama, ($lengkap !== null && $lengkap !== '') ? $lengkap : null, $email,
-                   password_hash('123456', PASSWORD_DEFAULT), $src['role'], $src['status']]);
+                   password_hash($sandiAwal, PASSWORD_DEFAULT), $src['role'], $src['status']]);
     $uid = (int) $pdo->lastInsertId();
 
     $insProp = $pdo->prepare('INSERT INTO user_properties (user_id, property_id) VALUES (?, ?)');
@@ -196,7 +197,7 @@ $pics = $st->fetchAll();
 echo "  TERSIMPAN — dibaca ulang dari basis data:\n";
 printf("    Pengguna #%d  %s <%s>  peran %s, %s\n", $u['id'], $u['name'], $u['email'], $u['role'], $u['status']);
 printf("    Nama lengkap : %s\n", (string) ($u['full_name'] ?: '(kosong)'));
-printf("    Password     : 123456%s\n", $u['must_change_password'] ? ' — wajib diganti saat login pertama' : '');
+printf("    Password     : %s%s\n", $sandiAwal, $u['must_change_password'] ? ' — wajib diganti saat login pertama' : '');
 foreach ($pics as $p) {
     printf("    Master PIC   : %s di %s · %s · target %s%% · warna %s%s%s\n",
         $p['name'], $namaProp[(int) $p['property_id']] ?? ('properti ' . $p['property_id']),
@@ -206,5 +207,5 @@ foreach ($pics as $p) {
         !empty($p['show_in_offer']) ? ' · muncul di pilihan PIC' : '',
         !empty($p['show_achievement']) ? ' · tampil di Achievement' : '');
 }
-echo "\n  Beri tahu yang bersangkutan: login dengan emailnya, password 123456,\n"
+echo "\n  Beri tahu yang bersangkutan: login dengan emailnya, password di atas,\n"
    . "  lalu ganti password saat diminta.\n\n";

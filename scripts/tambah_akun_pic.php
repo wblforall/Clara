@@ -39,7 +39,7 @@
  *   --komisi=           kategori komisi: sales|manager|asst_manager|admin|other|""
  *   --achievement=0|1   tampil di papan Achievement PIC
  *   --di-penawaran=0|1  muncul di pilihan PIC Surat Penawaran
- *   --sandi=123456      sandi awal; orangnya diminta menggantinya saat login pertama
+ *   --sandi=<sandi>     sandi awal (bawaan: acak); orangnya diminta menggantinya saat login pertama
  *   --tanpa-pic         hanya membuat akun login, tanpa baris Master PIC
  *   --url=              alamat CLARA untuk teks WA; kosong = APP_URL di .env
  *   --terapkan          benar-benar menyimpan
@@ -144,7 +144,7 @@ function tap_main(PDO $pdo, array $argv): int
     $hp       = trim((string) tap_nilai($argv, '--hp=', ''));
     $warna    = strtoupper(trim((string) tap_nilai($argv, '--warna=', '')));
     $komisi   = tap_nilai($argv, '--komisi=');
-    $sandi    = (string) tap_nilai($argv, '--sandi=', '123456');
+    $sandi    = (string) tap_nilai($argv, '--sandi=', '') ?: password_sementara();
     $tanpaPic = tap_ada($argv, '--tanpa-pic');
     $terapkan = tap_ada($argv, '--terapkan');
     $url      = trim((string) tap_nilai($argv, '--url=', ''));

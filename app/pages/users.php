@@ -158,7 +158,7 @@ function user_form(PDO $pdo): void
                 <div style="display:flex;align-items:flex-start;gap:12px;background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;padding:12px 14px">
                     <span style="font-size:20px;line-height:1">🔐</span>
                     <div style="font-size:13px;color:#134e4a;line-height:1.6">
-                        Password default <strong>123456</strong> akan ditetapkan otomatis.<br>
+                        Password sementara acak dibuat otomatis dan ditampilkan <strong>sekali</strong> setelah disimpan.<br>
                         User akan diminta mengganti password saat login pertama kali.
                     </div>
                 </div>
@@ -166,7 +166,7 @@ function user_form(PDO $pdo): void
                 <div style="display:flex;align-items:center;gap:10px;padding:10px 14px;border:1px solid var(--border,#e2e8f0);border-radius:8px;background:var(--bg)">
                     <input type="checkbox" name="reset_password" value="1" id="chk_reset" style="width:16px;height:16px;cursor:pointer;flex-shrink:0">
                     <label for="chk_reset" style="font-weight:400;font-size:13px;cursor:pointer;margin:0;line-height:1.5">
-                        Reset password ke default <strong>123456</strong><br>
+                        Reset ke password sementara acak (ditampilkan <strong>sekali</strong> setelah disimpan)<br>
                         <span style="color:var(--muted);font-size:12px">User akan diminta ganti password saat login berikutnya</span>
                     </label>
                 </div>
@@ -528,6 +528,7 @@ function user_save(PDO $pdo): void
         redirect_to('user_form', array_filter(['id' => $id ?: null]));
     }
 
+    $sandiSementara = null;
     if ($id) {
         if ((int) $id === (int) ($_SESSION['user']['id'] ?? 0) && $data['status'] !== 'active') {
             flash('User sedang login tidak boleh dinonaktifkan sendiri.');
@@ -538,7 +539,8 @@ function user_save(PDO $pdo): void
         $before = $beforeStmt->fetch() ?: [];
         $sets = 'name=:name, full_name=:full_name, email=:email, role=:role, status=:status, updated_at=:updated_at';
         if (post('reset_password') === '1') {
-            $data['password_hash']        = password_hash('123456', PASSWORD_DEFAULT);
+            $sandiSementara               = password_sementara();
+            $data['password_hash']        = password_hash($sandiSementara, PASSWORD_DEFAULT);
             $data['must_change_password'] = 1;
             $sets .= ', password_hash=:password_hash, must_change_password=:must_change_password';
         }
@@ -553,8 +555,13 @@ function user_save(PDO $pdo): void
         }
         _simpan_izin_tambahan($pdo, $id);
         _simpan_master_pic($pdo, (int) $id, $data);
+        if ($sandiSementara !== null) {
+            $_SESSION['sandi_sementara'] = ['id' => (int) $id, 'sandi' => $sandiSementara, 'reset' => true];
+            redirect_to('user_created', ['id' => $id]);
+        }
     } else {
-        $data['password_hash']        = password_hash('123456', PASSWORD_DEFAULT);
+        $sandiSementara               = password_sementara();
+        $data['password_hash']        = password_hash($sandiSementara, PASSWORD_DEFAULT);
         $data['must_change_password'] = 1;
         $stmt = $pdo->prepare(
             'INSERT INTO users (name, full_name, email, password_hash, role, status, must_change_password, updated_at)
@@ -569,6 +576,7 @@ function user_save(PDO $pdo): void
         }
         _simpan_izin_tambahan($pdo, $newUserId);
         _simpan_master_pic($pdo, $newUserId, $data);
+        $_SESSION['sandi_sementara'] = ['id' => $newUserId, 'sandi' => $sandiSementara, 'reset' => false];
         redirect_to('user_created', ['id' => $newUserId]);
     }
     flash('User tersimpan.');
@@ -582,6 +590,17 @@ function user_created_page(PDO $pdo): void
     $stmt->execute([$id]);
     $user = $stmt->fetch();
     if (!$user) { redirect_to('users'); }
+
+    // Password sementara hanya hidup SEKALI, lewat sesi admin yang membuatnya.
+    // Halaman ini dimuat ulang = passwordnya sudah tidak ada; admin me-reset lagi.
+    $titipan = $_SESSION['sandi_sementara'] ?? null;
+    unset($_SESSION['sandi_sementara']);
+    if (!is_array($titipan) || (int) ($titipan['id'] ?? 0) !== $id) {
+        flash('Password sementara hanya ditampilkan sekali. Reset lagi dari Edit User bila belum sempat disalin.');
+        redirect_to('users');
+    }
+    $sandi    = (string) $titipan['sandi'];
+    $direset  = !empty($titipan['reset']);
 
     // Akun tanpa baris Master PIC bisa login tetapi tidak bisa membuat dokumen
     // atas namanya sendiri. Itu keadaan yang baru ketahuan berhari-hari
@@ -602,20 +621,20 @@ function user_created_page(PDO $pdo): void
     ), '/') . '/';
 
     $waText = "Halo *{$user['name']}*,\n\n"
-            . "Akun CLARA Anda telah dibuat. Berikut detail untuk login:\n\n"
+            . ($direset ? "Password CLARA Anda telah direset" : "Akun CLARA Anda telah dibuat") . ". Berikut detail untuk login:\n\n"
             . "🔗 *Link:* {$appUrl}\n"
             . "📧 *Email:* {$user['email']}\n"
-            . "🔑 *Password:* 123456\n\n"
+            . "🔑 *Password:* {$sandi}\n\n"
             . "Silakan login dan ganti password Anda saat pertama kali masuk.\n\n"
             . "Untuk bantuan, hubungi IT Dept.";
 
-    layout('Akun User Dibuat', function () use ($user, $waText, $id, $picAkun) {
+    layout($direset ? 'Password Direset' : 'Akun User Dibuat', function () use ($direset, $user, $waText, $id, $picAkun) {
         ?>
         <div class="panel" style="max-width:560px">
             <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px">
                 <div style="width:44px;height:44px;border-radius:12px;background:#f0fdf4;display:flex;align-items:center;justify-content:center;font-size:22px">✅</div>
                 <div>
-                    <div style="font-weight:700;font-size:16px">Akun berhasil dibuat</div>
+                    <div style="font-weight:700;font-size:16px"><?= $direset ? 'Password berhasil direset' : 'Akun berhasil dibuat' ?></div>
                     <div style="color:var(--muted);font-size:13px"><?= h($user['name']) ?> · <?= h($user['email']) ?></div>
                 </div>
             </div>
@@ -639,6 +658,7 @@ function user_created_page(PDO $pdo): void
             <?php endif; ?>
 
             <div style="margin-bottom:12px;font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em">Template WA</div>
+            <div style="margin-bottom:10px;font-size:13px;line-height:1.6;color:#92400e">Salin sekarang. Password ini hanya ditampilkan sekali.</div>
             <div id="wa-box" style="background:var(--bg);border:1px solid var(--border,#e2e8f0);border-radius:10px;padding:14px 16px;font-size:13px;line-height:1.7;white-space:pre-wrap;font-family:inherit;color:var(--ink)"><?= h($waText) ?></div>
 
             <div style="display:flex;gap:10px;margin-top:14px">

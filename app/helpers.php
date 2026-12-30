@@ -1799,6 +1799,26 @@ function clara_pengali_harga(array $o): float
     };
 }
 
+/**
+ * Password sementara acak untuk akun baru / reset. Memenuhi validate_password(),
+ * tanpa huruf/angka yang mirip (0 O 1 l I) karena sering diketik ulang dari WA.
+ */
+function password_sementara(int $panjang = 12): string
+{
+    $kelompok = ['ABCDEFGHJKLMNPQRSTUVWXYZ', 'abcdefghijkmnpqrstuvwxyz', '23456789', '!@#%&?'];
+    $ambil    = static fn (string $s): string => $s[random_int(0, strlen($s) - 1)];
+    $huruf    = array_map($ambil, $kelompok);
+    $semua    = $kelompok[0] . $kelompok[1] . $kelompok[2];
+    while (count($huruf) < max(8, $panjang)) {
+        $huruf[] = $ambil($semua);
+    }
+    for ($i = count($huruf) - 1; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        [$huruf[$i], $huruf[$j]] = [$huruf[$j], $huruf[$i]];
+    }
+    return implode('', $huruf);
+}
+
 function validate_password(string $pw): ?string
 {
     if (strlen($pw) < 8)                          return 'Password minimal 8 karakter.';

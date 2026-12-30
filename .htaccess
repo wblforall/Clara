@@ -47,6 +47,11 @@ RedirectMatch 403 (?i)^/?(testing|docs|tmp|node_modules|arsip-surat-klien)(/|$)
 # aplikasi, dan memutusnya tanpa ada yang tahu sebabnya.
 RedirectMatch 403 (?i)^/?[^/]+\.(xlsx|xls|csv|docx|doc|pptx|zip|tar|7z|rar)$
 
+# Catatan kerja & daftar pustaka di ROOT (CHANGELOG.md, TODO.md, composer.json, …):
+# terbuka lewat wbl-bsb.com/clara/ karena jalur itu melayani akar aplikasi.
+# Akar bisa berada di bawah /clara, jadi awalannya opsional.
+RedirectMatch 403 (?i)^/?(clara/)?([^/]+\.md|composer\.(json|lock)|package(-lock)?\.json|phpunit\.xml(\.dist)?)$
+
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
