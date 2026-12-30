@@ -370,11 +370,8 @@ li{margin-bottom:3px;line-height:1.45;text-align:justify}
         'masa_bulan_hari' => function_exists('offer_masa_bulan_hari')
                            ? offer_masa_bulan_hari($o['start_date'] ?? null, $o['end_date'] ?? null) : '',
         // Harga per bulan — beda dengan {harga} yang berisi total periode.
-        // Kosong bila tidak diisi, supaya kalimat yang memakainya tidak menyebut
-        // angka karangan. (Dulu keliru mengambil unit_rate, yang artinya tarif
-        // per satuan, bukan harga sebulan.)
-        'harga_bulan' => (float) ($o['monthly_amount'] ?? 0) > 0
-                       ? $rp((float) $o['monthly_amount']) : '',
+        // Kelipatannya ({harga_2_bulan} dst.) ditambahkan di bawah.
+        'harga_bulan' => $rp($hargaSebulan = offer_harga_bulan($o)),
         // Tarif per satuan apa adanya — "Rp. 2.800.000,-" pada sewa per m²/bulan.
         // Surat kertas sewa setahun menyebutnya di kolom Keterangan ("Harga sewa
         // Rp. 2.800.000 /meter/bulan"); tanpa ini angkanya harus diketik ulang di
@@ -397,6 +394,7 @@ li{margin-bottom:3px;line-height:1.45;text-align:justify}
         'email'      => (string) ($o['pic_email'] ?? ''),
         'kantor'     => $OFFICE_PHONE,
     ];
+    foreach (range(1, 12) as $n) $isiKet["harga_{$n}_bulan"] = $rp($hargaSebulan * $n);
 ?>
 <?php /* Paket = penawaran dengan >=2 komponen. Penanda is_bundle tidak dipakai
          lagi di sini: ada surat paket yang penandanya tidak tersimpan, dan

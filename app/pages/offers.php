@@ -351,12 +351,35 @@ function offer_letter_fill(string $text, array $a, string $gaya = 'polos'): stri
     // menulis {PIC}, dan menolak diam-diam hanya menyisakan kurung kurawal di surat.
     foreach (['hari', 'periode', 'periode_panjang', 'masa_bulan_hari', 'lokasi', 'luas',
               'harga', 'harga_bulan', 'tarif', 'ppn_persen',
-              'pic', 'pic_besar', 'wa', 'email', 'kantor'] as $k) {
+              'pic', 'pic_besar', 'wa', 'email', 'kantor',
+              ...array_map(fn($n) => "harga_{$n}_bulan", range(1, 12))] as $k) {
         if (!array_key_exists($k, $a)) continue;
         $ganti['{' . $k . '}'] = (string) $a[$k];
         $ganti['{' . strtoupper($k) . '}'] = (string) $a[$k];
     }
     return strtr($text, $ganti);
+}
+
+/**
+ * Harga sewa SEBULAN sebuah penawaran, untuk kalimat template yang memang
+ * menyebut "sekian bulan sewa".
+ *
+ * Urutannya sama dengan dasar DP & deposit di formulir: angka yang diketik di
+ * kotak Harga / Bulan; kontrak prorata memakai tarifnya; selain itu total
+ * dibagi jumlah bulan. Hanya untuk placeholder — baris "Harga Sewa / Bulan" di
+ * tabel surat tetap tercetak hanya bila kotaknya diisi.
+ */
+function offer_harga_bulan(array $o): float
+{
+    $ketik = (float) ($o['monthly_amount'] ?? 0);
+    if ($ketik > 0) return $ketik;
+    $tipe  = (string) ($o['pricing_type'] ?? '');
+    $tarif = (float) ($o['unit_rate'] ?? 0);
+    if (!empty($o['prorata_kalender']) && $tarif > 0 && (float) ($o['override_amount'] ?? 0) <= 0
+        && in_array($tipe, ['monthly', 'monthly_area'], true)) {
+        return round($tipe === 'monthly_area' ? $tarif * max(1, (float) ($o['area_sqm'] ?? 0)) : $tarif);
+    }
+    return round((float) ($o['total_calculated'] ?? 0) / max(1, (int) ($o['contract_months'] ?? 1)));
 }
 
 /** Rupiah menurut gaya template: 'Rp 7.000.000' atau 'Rp. 7.000.000,-'. */
@@ -4666,6 +4689,8 @@ function offer_template_form(PDO $pdo): void
         .tpl-f input, .tpl-f select, .tpl-f textarea { width:100%; margin:0 }
         .tpl-f .ket { font-size:11px;color:#94a3b8;margin-top:4px;line-height:1.4 }
         .tpl-f .ket code { background:#f1f5f9;padding:0 3px;border-radius:3px }
+        .tpl-f .ket code.sisip { cursor:pointer;color:#0f766e }
+        .tpl-f .ket code.sisip:hover { background:#ccfbf1 }
         .tpl-cek { display:flex;gap:8px;align-items:center;font-size:13px;cursor:pointer;
                    border:1px solid var(--line,#e2e8f0);border-radius:7px;padding:9px 11px;background:#f8fafc }
         .tpl-cek input { width:16px;height:16px;flex:none;margin:0 }
@@ -4805,7 +4830,15 @@ function offer_template_form(PDO $pdo): void
                         <textarea name="media" rows="4"><?= $lines('media_json') ?></textarea></div>
                     <div class="tpl-f lebar"><label>Cara Pembayaran</label>
                         <textarea name="payment" rows="5"><?= $lines('payment_json') ?></textarea>
-                        <div class="ket">1 baris = 1 poin &middot; <code>{dp}</code> <code>{deposit}</code> <code>{total}</code> <code>{grand}</code></div></div>
+                        <div class="ket">1 baris = 1 poin &middot; klik untuk menyisipkan:
+                            <code title="Harga sewa 1 bulan">{harga_bulan}</code>
+                            <code title="Harga sewa 2 bulan. Angkanya boleh diganti, sampai 12">{harga_2_bulan}</code>
+                            <code title="Nominal DP di formulir penawaran">{dp}</code>
+                            <code title="Security Deposit">{deposit}</code>
+                            <code title="Total sewa sebelum PPN">{total}</code>
+                            <code title="Total setelah PPN + deposit">{grand}</code>
+                            <code title="Persen PPN">{ppn_persen}</code><br>
+                            <code>{harga_bulan}</code> = harga sewa 1 bulan, <code>{harga_2_bulan}</code> = 2 bulan. Dihitung sendiri dari tiap penawaran, jadi nominalnya tidak perlu diketik.</div></div>
                 </div>
                 <?php endif; ?>
 
@@ -4931,6 +4964,23 @@ function offer_template_form(PDO $pdo): void
                     this.value = v.substring(0, a) + '**' + p + '**' + v.substring(b);
                     this.selectionStart = a + 2; this.selectionEnd = a + 2 + p.length;
                     this.dispatchEvent(new Event('input', { bubbles: true }));
+                });
+            });
+
+            // ── Klik {placeholder} = sisipkan di posisi kursor ────────────────
+            form.querySelectorAll('.tpl-f').forEach(function (kotak) {
+                var tx = kotak.querySelector('textarea');
+                if (!tx) return;
+                kotak.querySelectorAll('.ket code').forEach(function (c) {
+                    if (c.textContent.charAt(0) !== '{') return;
+                    c.classList.add('sisip');
+                    c.addEventListener('click', function () {
+                        var a = tx.selectionStart, b = tx.selectionEnd, t = c.textContent;
+                        tx.value = tx.value.substring(0, a) + t + tx.value.substring(b);
+                        tx.focus();
+                        tx.selectionStart = tx.selectionEnd = a + t.length;
+                        tx.dispatchEvent(new Event('input', { bubbles: true }));
+                    });
                 });
             });
 
