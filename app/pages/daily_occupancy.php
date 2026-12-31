@@ -35,7 +35,7 @@ function daily_occupancy_page(PDO $pdo): void
     $s = $pdo->prepare(
         "SELECT m.code, m.floor, m.location_name, m.area_sqm,
                 t.id trx_id, t.start_date, t.end_date,
-                COALESCE(c.company_name, '-') company_name,
+                c.company_name, c.brand_name,
                 COALESCE(t.pic_name, '-') pic_name, t.pic_name pic_asli, t.created_by,
                 t.final_amount
          FROM transactions t
@@ -73,7 +73,7 @@ function daily_occupancy_page(PDO $pdo): void
     $s = $pdo->prepare(
         "SELECT m.code, m.media_type, m.location, m.size,
                 t.id trx_id, t.start_date, t.end_date,
-                COALESCE(c.company_name, '-') company_name,
+                c.company_name, c.brand_name,
                 COALESCE(t.pic_name, '-') pic_name, t.pic_name pic_asli, t.created_by,
                 t.final_amount
          FROM transactions t
@@ -215,8 +215,8 @@ function daily_occupancy_page(PDO $pdo): void
                                 <td><?php if ($u['boleh_buka']): ?><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= h($u['code']) ?></a><?php else: ?><?= h($u['code']) ?><?php endif; ?></td>
                                 <td style="color:var(--muted)"><?= h($u['location_name']) ?></td>
                                 <td style="white-space:nowrap"><?= angka($u['area_sqm']) ?> m²</td>
-                                <td><?= h($u['company_name']) ?></td>
-                                <td style="white-space:nowrap;color:var(--muted)"><?= h($u['start_date']) ?> s/d <?= h($u['end_date']) ?></td>
+                                <td><?= klien_html($u['brand_name'], $u['company_name']) ?></td>
+                                <td style="color:var(--muted)"><?= h(periode_teks($u['start_date'], $u['end_date'])) ?></td>
                                 <td><?= h($u['pic_name']) ?></td>
                                 <td style="text-align:right"><?= money($u['final_amount']) ?></td>
                             </tr>
@@ -299,8 +299,8 @@ function daily_occupancy_page(PDO $pdo): void
                                 <td><?php if ($u['boleh_buka']): ?><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= h($u['code']) ?></a><?php else: ?><?= h($u['code']) ?><?php endif; ?></td>
                                 <td style="color:var(--muted)"><?= h($u['location']) ?></td>
                                 <td style="white-space:nowrap"><?= h($u['size'] ?? '-') ?></td>
-                                <td><?= h($u['company_name']) ?></td>
-                                <td style="white-space:nowrap;color:var(--muted)"><?= h($u['start_date']) ?> s/d <?= h($u['end_date']) ?></td>
+                                <td><?= klien_html($u['brand_name'], $u['company_name']) ?></td>
+                                <td style="color:var(--muted)"><?= h(periode_teks($u['start_date'], $u['end_date'])) ?></td>
                                 <td><?= h($u['pic_name']) ?></td>
                                 <td style="text-align:right"><?= money($u['final_amount']) ?></td>
                             </tr>

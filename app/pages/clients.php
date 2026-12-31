@@ -58,18 +58,14 @@ function clients_page(PDO $pdo): void
     // kontaknya — supaya client bisa ditemukan dari potongan apa pun yang diingat.
     $q = trim((string) getv('q', ''));
     if ($q !== '') {
-        $where .= ' AND (c.company_name LIKE ? OR c.brand_name LIKE ? OR c.city LIKE ? OR c.province LIKE ?
-                    OR c.npwp LIKE ? OR c.business_type LIKE ?
-                    OR EXISTS (SELECT 1 FROM master_client_contacts k
-                               WHERE k.client_id = c.id AND (k.name LIKE ? OR k.phone LIKE ?)))';
-        $cari = '%' . addcslashes($q, '%_\\') . '%';
-        for ($i = 0; $i < 8; $i++) $params[] = $cari;
+        $where .= ' AND ' . cari_sql($q, ['c.company_name', 'c.brand_name', 'c.city', 'c.province', 'c.npwp', 'c.business_type',
+            "EXISTS (SELECT 1 FROM master_client_contacts k WHERE k.client_id = c.id AND CONCAT_WS(' ', k.name, k.phone) LIKE ?)"], $params);
     }
     $stmt = $pdo->prepare(
         "SELECT c.*,
                 (SELECT cc.name  FROM master_client_contacts cc WHERE cc.client_id = c.id AND cc.status='active' ORDER BY cc.is_primary DESC, cc.id ASC LIMIT 1) primary_contact_name,
                 (SELECT cc.phone FROM master_client_contacts cc WHERE cc.client_id = c.id AND cc.status='active' ORDER BY cc.is_primary DESC, cc.id ASC LIMIT 1) primary_contact_phone
-         FROM master_clients c $where ORDER BY c.company_name"
+         FROM master_clients c $where ORDER BY COALESCE(NULLIF(TRIM(c.brand_name), ''), c.company_name), c.company_name"
     );
     $stmt->execute($params);
     $clients = $stmt->fetchAll();
@@ -92,7 +88,7 @@ function clients_page(PDO $pdo): void
                         <option value="<?= h($o) ?>" <?= $filterScale === $o ? 'selected' : '' ?>><?= h($o) ?></option>
                     <?php endforeach; ?>
                 </select>
-                <input type="search" name="q" value="<?= h($q) ?>" placeholder="Cari nama, brand, kota, NPWP, kontak…"
+                <input type="search" name="q" value="<?= h($q) ?>" placeholder="Cari client, perusahaan, kota, NPWP, kontak…"
                        style="width:280px;max-width:52vw;font-size:12px">
                 <button type="submit" class="btn light" style="font-size:12px">Cari</button>
                 <?php if ($filterType || $filterScale || $q !== ''): ?><a href="?r=clients" class="btn light" style="font-size:12px">Reset</a><?php endif; ?>
@@ -102,13 +98,12 @@ function clients_page(PDO $pdo): void
         <div style="margin-bottom:10px;font-size:12.5px;color:var(--muted)"><?= count($clients) ?> client cocok dengan &ldquo;<strong><?= h($q) ?></strong>&rdquo;.</div>
         <?php endif; ?>
         <div class="table-wrap">
-            <table>
-                <thead><tr><th>Nama Perusahaan</th><th>Nama Brand</th><th>Kota / Provinsi</th><th>Jenis Usaha</th><th>Skala</th><th>Asal Brand</th><th>Segmen</th><th>Channel</th><th>PIC Client</th><th>Status</th><th>Aksi</th></tr></thead>
+            <table class="dft">
+                <thead><tr><th>Client / Perusahaan</th><th>Kota / Provinsi</th><th>Jenis Usaha</th><th>Skala</th><th>Asal Brand</th><th>Segmen</th><th>Channel</th><th>PIC Client</th><th>Status</th><th>Aksi</th></tr></thead>
                 <tbody>
                 <?php foreach ($clients as $row): ?>
                     <tr>
-                        <td><a href="?r=client_profile&id=<?= h((string) $row['id']) ?>" style="font-weight:600;color:var(--primary,#0d9488)"><?= h($row['company_name']) ?></a></td>
-                        <td><?= h($row['brand_name'] ?? '-') ?></td>
+                        <td><a href="?r=client_profile&id=<?= h((string) $row['id']) ?>"><?= klien_html($row['brand_name'], $row['company_name'], $q) ?></a></td>
                         <td>
                             <?php if ($row['city'] ?? ''): ?><span style="font-weight:600"><?= h($row['city']) ?></span><?php else: ?><span class="muted">—</span><?php endif; ?>
                             <?php if ($row['province'] ?? ''): ?><br><small class="muted"><?= h($row['province']) ?></small><?php endif; ?>
@@ -123,7 +118,7 @@ function clients_page(PDO $pdo): void
                         <td><?php if (can('manage_clients')): ?><a class="btn light" href="?r=client_form&id=<?= h((string) $row['id']) ?>">Edit</a><?php endif; ?></td>
                     </tr>
                 <?php endforeach; ?>
-                <?php if (!$clients): ?><tr><td colspan="11" class="muted" style="text-align:center">Tidak ada data.</td></tr><?php endif; ?>
+                <?php if (!$clients): ?><tr><td colspan="10" class="dft-kosong"><b>Tidak ada client yang cocok</b></td></tr><?php endif; ?>
                 </tbody>
             </table>
         </div>

@@ -54,7 +54,7 @@ final class DashboardService
         $picStmt->execute([$pid, $period, $pid]);
 
         $latestStmt = $pdo->prepare(
-            "SELECT t.id, t.module, t.master_code, c.company_name, t.start_date, t.end_date, t.final_amount, t.pic_name, t.created_at
+            "SELECT t.id, t.module, t.master_code, c.company_name, c.brand_name, t.start_date, t.end_date, t.final_amount, t.pic_name, t.created_at
              FROM transactions t
              LEFT JOIN master_clients c ON c.id = t.client_id
              WHERE t.property_id = ? AND EXISTS (

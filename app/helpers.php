@@ -1,4 +1,5 @@
 <?php
+require_once __DIR__ . '/daftar.php';
 
 function h(?string $value): string
 {
@@ -983,7 +984,7 @@ function permission_for_route(string $route): string
         'dashboard' => 'view_dashboard',
         'transactions', 'transaction_form', 'transaction_edit', 'allocation_detail' => 'view_transactions',
         'transaction_save', 'transaction_update', 'transaction_renew_group' => 'manage_transactions',
-        'transaction_delete', 'deleted_transactions' => 'manage_deleted',
+        'transaction_delete', 'transaction_delete_info', 'deleted_transactions' => 'manage_deleted',
         // Halaman pengajuan dibuka dengan request_delete; tiap tindakan di
         // dalamnya memeriksa izinnya sendiri (approve_delete / manage_deleted).
         'deletion_request', 'deletion_request_save' => 'request_delete',
@@ -1090,7 +1091,7 @@ function module_from_request(string $route): string
         'audit'                      => 'audit',
         'users', 'user_form', 'user_save' => 'users',
         'roles', 'roles_save'        => 'roles',
-        'deleted_transactions', 'transaction_delete' => 'deleted_transactions',
+        'deleted_transactions', 'transaction_delete', 'transaction_delete_info' => 'deleted_transactions',
         'clients', 'client_form', 'client_save' => 'clients',
         'login', 'logout'            => 'auth',
         default                      => $route,

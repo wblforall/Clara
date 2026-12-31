@@ -63,7 +63,9 @@ function _m_recent_list(array $rows): void
     foreach (array_slice($rows, 0, 6) as $t): ?>
     <div class="it">
         <div class="m-it-main">
-            <div class="nm"><?= h($t['company_name'] ?? $t['master_code']) ?></div>
+            <?php [$atas, $bawah] = klien_pasangan($t['brand_name'] ?? '', $t['company_name'] ?? ''); ?>
+            <div class="nm"><?= h($atas ?: $t['master_code']) ?></div>
+            <?php if ($bawah !== ''): ?><div class="sub"><?= h($bawah) ?></div><?php endif; ?>
             <div class="sub"><?= h($t['master_code']) ?><?= !empty($t['pic_name']) ? ' &middot; ' . h($t['pic_name']) : '' ?></div>
         </div>
         <div class="m-it-val"><?= money($t['final_amount']) ?></div>
@@ -301,12 +303,12 @@ function mobile_home_page(PDO $pdo): void
         // menyembunyikan kontrak yang porsinya memang miliknya. Nilai yang
         // ditampilkan pun porsinya sendiri — kalau tidak, kartu ini bertengkar
         // dengan ring achievement tepat di atasnya pada layar yang sama.
-        $sr = $pdo->prepare('SELECT t.master_code, COALESCE(SUM(a.amount),0) final_amount, c.company_name
+        $sr = $pdo->prepare('SELECT t.master_code, COALESCE(SUM(a.amount),0) final_amount, c.company_name, c.brand_name
                                FROM transaction_allocations a
                                JOIN transactions t ON t.id = a.transaction_id
                                LEFT JOIN master_clients c ON c.id = t.client_id
                               WHERE a.pic_name = ? AND a.property_id = ? AND t.deleted_at IS NULL
-                              GROUP BY t.id, t.master_code, c.company_name
+                              GROUP BY t.id, t.master_code, c.company_name, c.brand_name
                               ORDER BY t.id DESC LIMIT 6');
         $sr->execute([$pic['pic_name'], $ppid]);
         $recent = $sr->fetchAll();
@@ -595,10 +597,7 @@ function mobile_transactions_page(PDO $pdo): void
         }
     }
     if ($search !== '') {
-        $where[] = '(c.company_name LIKE :s1 OR c.brand_name LIKE :s3 OR t.master_code LIKE :s2)';
-        $params[':s1'] = '%' . $search . '%';
-        $params[':s2'] = '%' . $search . '%';
-        $params[':s3'] = '%' . $search . '%';
+        $where[] = trx_cari_sql($search, $params);
     }
     $whereStr = implode(' AND ', $where);
 
@@ -658,7 +657,7 @@ function mobile_transactions_page(PDO $pdo): void
         <form class="m-srch" method="get">
             <input type="hidden" name="r" value="m_transactions">
             <input type="hidden" name="module" value="<?= h($module) ?>">
-            <input type="search" name="search" value="<?= h($search) ?>" placeholder="Cari kode / client...">
+            <input type="search" name="search" value="<?= h($search) ?>" placeholder="Cari client, perusahaan, unit">
             <button type="submit"><?= _m_icon('search') ?></button>
         </form>
 
@@ -674,7 +673,7 @@ function mobile_transactions_page(PDO $pdo): void
                         endif; ?></span>
                     <span class="amt"><?= money($t['final_amount']) ?></span>
                 </div>
-                <div class="nm"><?= h($t['company_name'] ?? '—') ?></div>
+                <div class="nm"><?= klien_html($t['brand_name'], $t['company_name']) ?></div>
                 <div class="meta">
                     <span><?= $fmt($t['start_date']) ?> – <?= $fmt($t['end_date']) ?></span>
                     <span><?= h($t['pic_name'] ?? '—') ?></span>
@@ -767,7 +766,7 @@ function mobile_offers_page(PDO $pdo): void
 
     $in   = implode(',', array_fill(0, count($tabStatuses[$tab]), '?'));
     $stmt = $pdo->prepare(
-        "SELECT o.*, c.company_name FROM offers o LEFT JOIN master_clients c ON c.id = o.client_id
+        "SELECT o.*, c.company_name, c.brand_name FROM offers o LEFT JOIN master_clients c ON c.id = o.client_id
          WHERE o.property_id = ? AND o.deleted_at IS NULL AND o.status IN ($in)" . ($module ? ' AND o.module = ?' : '') . $scopeSql . ' ORDER BY o.id DESC'
     );
     $stmt->execute(array_merge([$pid], $tabStatuses[$tab], $module ? [$module] : [], $scopePList));
@@ -841,7 +840,7 @@ function mobile_offers_page(PDO $pdo): void
                         <span class="no"><?= h($o['offer_no'] ?: '(draft)') ?></span>
                         <span class="st" style="color:<?= $st[1] ?>;background:<?= $st[2] ?>"><?= $st[0] ?></span>
                     </div>
-                    <div class="nm"><?= h($o['company_name'] ?? '—') ?></div>
+                    <div class="nm"><?= klien_html($o['brand_name'], $o['company_name']) ?></div>
                     <div class="meta">
                         <span class="mb" style="color:<?= $mc ?>;background:<?= $mbg ?>"><?= h($ml) ?></span>
                         <span><?= $fmt($o['start_date']) ?> – <?= $fmt($o['end_date']) ?></span>
@@ -909,13 +908,11 @@ function mobile_skp_page(PDO $pdo): void
                 COALESCE(s.start_date, t.start_date, o.start_date)    start_date,
                 COALESCE(s.end_date, t.end_date, o.end_date)          end_date,
                 COALESCE(s.module, t.module, o.module)                module,
-                COALESCE(sc.company_name, tc.company_name, oc.company_name) company_name
+                k.company_name, k.brand_name
          FROM skp_documents s
          LEFT JOIN transactions t ON t.id = s.transaction_id
-         LEFT JOIN master_clients tc ON tc.id = t.client_id
          LEFT JOIN offers o ON o.id = s.offer_id
-         LEFT JOIN master_clients oc ON oc.id = o.client_id
-         LEFT JOIN master_clients sc ON sc.id = s.client_id
+         LEFT JOIN master_clients k ON k.id = COALESCE(s.client_id, t.client_id, o.client_id)
          WHERE ' . implode(' AND ', $where) . ' ORDER BY s.id DESC'
     );
     $stmt->execute($params);
@@ -1002,7 +999,7 @@ function mobile_skp_page(PDO $pdo): void
                     <span class="no"><?= h($s['skp_no'] ?: '(draft)') ?></span>
                     <span class="st" style="color:<?= $st[1] ?>;background:<?= $st[2] ?>"><?= $st[0] ?></span>
                 </div>
-                <div class="nm"><?= h($s['company_name'] ?? '—') ?></div>
+                <div class="nm"><?= klien_html($s['brand_name'], $s['company_name']) ?></div>
                 <?php if ($s['status'] === 'submitted' && (int) ($s['_alur_n'] ?? 0) > 1 && ($s['_alur_ket'] ?? '')): ?>
                 <div style="font-size:11.5px;color:#92400e;margin:2px 0 1px"><?= h($s['_alur_ket']) ?></div>
                 <?php endif; ?>

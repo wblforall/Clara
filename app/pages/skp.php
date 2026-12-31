@@ -330,9 +330,7 @@ function skp_list_page(PDO $pdo): void
     // Barisnya tidak dibuang dari basis data — jejaknya tetap bisa dibuka dari
     // Riwayat di halaman pengajuan.
     $where  = ['s.property_id = ?', 's.deleted_at IS NULL']; $params = [$pid];
-    if (in_array($status, ['draft', 'submitted', 'approved', 'signed', 'rejected'], true)) {
-        $where[] = 's.status = ?'; $params[] = $status;
-    }
+    if (!in_array($status, ['draft', 'submitted', 'approved', 'signed', 'rejected'], true)) $status = '';
     $module = getv('module', '');
     if (!in_array($module, ['cl', 'media', 'gudang'], true)) $module = '';
     if ($module) {
@@ -358,21 +356,16 @@ function skp_list_page(PDO $pdo): void
     $q = trim((string) getv('q', ''));
     if ($q !== '') {
         // Kolom milik skp_documents bercollation utf8mb4_bin, sedangkan kolom
-        // transaksi/penawaran utf8_general_ci. Menggabungkannya lewat COALESCE
-        // lalu membandingkannya ditolak MySQL ("illegal mix of collations") —
-        // jebakan yang sama sudah pernah kena di saringan modul. Jadi tiap
-        // kolom dibandingkan sendiri-sendiri, dan yang utf8mb4_bin diberi
-        // collation eksplisit supaya pencariannya juga tidak peka huruf besar.
-        $where[] = '(s.skp_no COLLATE utf8mb4_general_ci LIKE ?
-                     OR s.master_code COLLATE utf8mb4_general_ci LIKE ?
-                     OR t.master_code LIKE ? OR o.master_code LIKE ?
-                     OR sc.company_name LIKE ? OR tc.company_name LIKE ? OR oc.company_name LIKE ?
-                     OR sc.brand_name LIKE ? OR tc.brand_name LIKE ? OR oc.brand_name LIKE ?
-                     OR EXISTS (SELECT 1 FROM offer_items oi9 WHERE oi9.offer_id = s.offer_id AND oi9.master_code LIKE ?))';
+        // transaksi/penawaran utf8_general_ci, jadi tiap kolom dibandingkan
+        // sendiri-sendiri (COALESCE lalu LIKE ditolak MySQL) dan yang
+        // utf8mb4_bin diberi collation eksplisit.
         // Dokumen paket tidak punya master_code sendiri — kodenya ada di tiap
-        // komponen. Tanpa baris EXISTS di atas, mencari "GF-002" tidak pernah
-        // menemukan paket yang memuat GF-002.
-        for ($i = 0; $i < 11; $i++) $params[] = "%$q%";
+        // komponen, dicari lewat EXISTS.
+        $where[] = cari_sql($q, [
+            's.skp_no COLLATE utf8mb4_general_ci', 's.master_code COLLATE utf8mb4_general_ci',
+            't.master_code', 'o.master_code', 'o.offer_no', 'k.company_name', 'k.brand_name',
+            'EXISTS (SELECT 1 FROM offer_items oi9 WHERE oi9.offer_id = s.offer_id AND oi9.master_code LIKE ?)',
+        ], $params);
     }
 
     // Pembatasan per-sales: SKP miliknya, yaitu yang PIC-nya dia (di dokumen,
@@ -388,6 +381,44 @@ function skp_list_page(PDO $pdo): void
     }
     // SKP bisa berasal dari penawaran (offer-first, transaksi belum terbit) ATAU
     // dari transaksi lama. LEFT JOIN keduanya + fallback datanya.
+    $dari = ' FROM skp_documents s
+         LEFT JOIN transactions t ON t.id = s.transaction_id
+         LEFT JOIN offers o ON o.id = s.offer_id
+         LEFT JOIN master_clients k ON k.id = COALESCE(s.client_id, t.client_id, o.client_id)
+         WHERE ' . implode(' AND ', $where);
+
+    // Dokumen yang menunggu tindakan orang yang sedang masuk. Dihitung dari
+    // seluruh dokumen propertinya (bukan dari baris yang tersaring), supaya
+    // angka di tab tetap benar walau sedang memfilter.
+    // Antrean = dokumen yang menunggu paraf/persetujuan saya DITAMBAH permintaan
+    // revisi yang menunggu keputusan saya. Keduanya sama-sama menahan dokumen.
+    require_once dirname(__DIR__) . '/ApprovalLine.php';
+    $antreanIds = array_values(array_unique(array_map('intval', array_merge(
+        ApprovalLine::antreanSaya($pdo, $pid),
+        ApprovalLine::antreanRevisiSaya($pdo, $pid)
+    ))));
+    $antreanN = count($antreanIds);
+    $giliran  = getv('giliran') === '1';
+
+    // Jumlah per tab ikut kata yang dicari, supaya terlihat bila yang dicari
+    // ada di status lain.
+    $cq = $pdo->prepare('SELECT s.status, COUNT(*) n' . $dari . ' GROUP BY s.status');
+    $cq->execute($params);
+    $jumlah = array_map('intval', $cq->fetchAll(PDO::FETCH_KEY_PAIR));
+    if ($giliran) {
+        // Kelayakan bertindak bergantung jabatan & tahap, jadi daftarnya
+        // ditentukan ApprovalLine; SQL tinggal mengambil barisnya.
+        $dari .= ' AND s.id IN (' . (implode(',', $antreanIds) ?: '0') . ')';
+        $gq = $pdo->prepare('SELECT COUNT(*)' . $dari);
+        $gq->execute($params);
+        $total = (int) $gq->fetchColumn();
+    } else {
+        $total = $status !== '' ? ($jumlah[$status] ?? 0) : array_sum($jumlah);
+        if ($status !== '') { $dari .= ' AND s.status = ?'; $params[] = $status; }
+    }
+    $per  = 25;
+    $nHal = max(1, (int) ceil($total / $per));
+    $hal  = min($nHal, max(1, (int) getv('page', 1)));
     $stmt = $pdo->prepare(
         'SELECT s.*,
                 -- Dokumen Gudang/Media berdiri sendiri: kode unit, periode &
@@ -403,7 +434,7 @@ function skp_list_page(PDO $pdo): void
                 COALESCE(s.start_date, t.start_date, o.start_date)    start_date,
                 COALESCE(s.end_date, t.end_date, o.end_date)          end_date,
                 COALESCE(s.module, t.module, o.module)                module,
-                COALESCE(sc.company_name, tc.company_name, oc.company_name) company_name,
+                k.company_name, k.brand_name,
                 -- PIC EFEKTIF, bukan sekadar kolom dokumennya. Dokumen Gudang/
                 -- Media yang dibuat DARI transaksi yang sudah ada tidak mengisi
                 -- skp_documents.pic_name sama sekali — PIC-nya tinggal di
@@ -411,14 +442,7 @@ function skp_list_page(PDO $pdo): void
                 -- kolom dokumennya saja membuat dokumen yang PIC-nya baik-baik
                 -- saja tertuduh kosong.
                 COALESCE(NULLIF(s.pic_name,\'\'), NULLIF(t.pic_name,\'\'), NULLIF(o.pic_name,\'\')) pic_efektif
-         FROM skp_documents s
-         LEFT JOIN transactions t ON t.id = s.transaction_id
-         LEFT JOIN master_clients tc ON tc.id = t.client_id
-         LEFT JOIN offers o ON o.id = s.offer_id
-         LEFT JOIN master_clients oc ON oc.id = o.client_id
-         LEFT JOIN master_clients sc ON sc.id = s.client_id
-         WHERE ' . implode(' AND ', $where) . '
-         ORDER BY s.id DESC'
+' . $dari . ' ORDER BY s.id DESC LIMIT ' . $per . ' OFFSET ' . (($hal - 1) * $per)
     );
     $stmt->execute($params);
     $rows = $stmt->fetchAll();
@@ -442,23 +466,6 @@ function skp_list_page(PDO $pdo): void
 
     // Rantai persetujuan per jenis dokumen — dipakai untuk menunjukkan dokumen
     // ini sedang berhenti di tahap siapa, bukan sekadar "Menunggu Approval".
-    require_once dirname(__DIR__) . '/ApprovalLine.php';
-    // Dokumen yang menunggu tindakan orang yang sedang masuk. Dihitung dari
-    // seluruh dokumen 'submitted' propertinya (bukan dari $rows yang sudah
-    // tersaring), supaya angka di tab tetap benar walau sedang memfilter.
-    // Antrean = dokumen yang menunggu paraf/persetujuan saya DITAMBAH permintaan
-    // revisi yang menunggu keputusan saya. Keduanya sama-sama menahan dokumen.
-    $antreanIds = array_values(array_unique(array_merge(
-        ApprovalLine::antreanSaya($pdo, $pid),
-        ApprovalLine::antreanRevisiSaya($pdo, $pid)
-    )));
-    $antreanN   = count($antreanIds);
-    // Tab "Giliran Saya": saring barisnya di PHP, karena kelayakan bertindak
-    // bergantung jabatan & tahap — bukan sesuatu yang bisa ditanyakan ke SQL.
-    $giliran = getv('giliran') === '1';
-    if ($giliran) {
-        $rows = array_values(array_filter($rows, fn($r) => in_array((int) $r['id'], $antreanIds, true)));
-    }
     $alurCache = [];
     foreach ($rows as $i => $r) {
         $dt = (string) ($r['doc_type'] ?? 'skp');
@@ -472,7 +479,7 @@ function skp_list_page(PDO $pdo): void
     // daftar yang mana tanpa harus memeriksa saringannya.
     $judulModul = ['cl' => 'SKP Exhibition', 'gudang' => 'SKS Gudang', 'media' => 'Form Utilities (Media)'];
     layout($judulModul[$module] ?? 'Semua Dokumen (SKP / SKS / Form Utilities)',
-        function () use ($rows, $status, $module, $antreanN, $giliran, $q, $tungguTtd) {
+        function () use ($rows, $status, $module, $antreanN, $giliran, $q, $tungguTtd, $jumlah, $total, $hal, $nHal, $per) {
         $modBadge = [
             'cl'     => ['Exhibition', '#0f766e', '#ccfbf1'],
             'media'  => ['Media', '#0369a1', '#e0f2fe'],
@@ -486,8 +493,10 @@ function skp_list_page(PDO $pdo): void
             'rejected'  => ['Ditolak', '#991b1b', '#fee2e2'],
         ];
         ?>
-        <?php $mq = $module ? '&module=' . $module : ''; $sq = $status ? '&status=' . $status : ''; ?>
         <?php
+        $mq  = $module ? '&module=' . $module : '';
+        $url = fn(array $x) => '?' . http_build_query(array_filter(array_merge(
+            ['r' => 'skp', 'giliran' => $giliran ? '1' : '', 'module' => $module, 'status' => $status, 'q' => $q], $x), fn($v) => $v !== '' && $v !== null));
         // Judul & tombol buat mengikuti menu yang sedang dibuka.
         //
         // Begitu menunya dipisah per modul, dropdown yang menawarkan ketiga
@@ -495,125 +504,97 @@ function skp_list_page(PDO $pdo): void
         // berada di menu Media masih disodori pilihan Gudang dan Exhibition,
         // lalu bisa salah pilih dan membuat dokumen di modul yang keliru.
         // Di dalam menu modul, tombolnya langsung membuat dokumen modul itu.
-        $judulDaftar = ['cl' => 'SKP Exhibition', 'gudang' => 'SKS Gudang', 'media' => 'Form Utilities (Media)'];
         $buatLabel = ['gudang' => '+ Buat SKS Gudang', 'media' => '+ Buat Form Utilities'];
         ?>
-        <div class="toolbar" style="gap:8px;flex-wrap:wrap">
-            <strong style="font-size:16px"><?= h($judulDaftar[$module] ?? 'Surat Konfirmasi SKP / SKS / Form Utilities') ?></strong>
+        <div class="dft-alat">
             <?php if ($module === 'gudang' || $module === 'media'): ?>
                 <a class="btn" href="?r=skp_form&module=<?= h($module) ?>"><?= h($buatLabel[$module]) ?></a>
-                <a class="btn light" href="?r=skp_pick&module=<?= h($module) ?>" style="font-size:12.5px">↗ Dari transaksi yang sudah ada</a>
+                <a class="btn light" href="?r=skp_pick&module=<?= h($module) ?>">Dari transaksi yang sudah ada</a>
             <?php elseif ($module === 'cl'): ?>
                 <?php /* Exhibition tidak dibuat dari sini: dokumennya lahir dari
                          Surat Penawaran yang sudah DEAL dan diteken client. */ ?>
                 <a class="btn" href="?r=offers&tab=deal">+ Buat dari Penawaran DEAL</a>
             <?php else: ?>
                 <?php /* Hanya di tampilan gabungan, karena di sini modulnya memang belum dipilih. */ ?>
-                <div class="dd" style="position:relative">
-                    <button type="button" class="btn" onclick="var m=this.nextElementSibling;m.style.display=m.style.display==='block'?'none':'block'">+ Buat Dokumen ▾</button>
-                    <div class="dd-menu" style="display:none;position:absolute;z-index:30;right:0;top:calc(100% + 4px);min-width:290px;background:#fff;border:1px solid var(--border,#e2e8f0);border-radius:10px;box-shadow:0 8px 24px rgba(15,23,42,.12);overflow:hidden">
-                        <a class="dd-item" href="?r=skp_form&module=gudang" style="display:block;padding:9px 14px;font-size:13px">📦 SKS Gudang</a>
-                        <a class="dd-item" href="?r=skp_form&module=media" style="display:block;padding:9px 14px;font-size:13px;border-top:1px solid #f1f5f9">📺 Form Utilities</a>
-                        <a class="dd-item" href="?r=offers&tab=deal" style="display:block;padding:9px 14px;font-size:13px;border-top:1px solid #f1f5f9">🏬 SKP Exhibition <span style="color:var(--muted,#64748b);font-size:11px">— dari Penawaran DEAL</span></a>
-                    </div>
-                </div>
+                <a class="btn" href="?r=offers&tab=deal" title="Dari Penawaran yang sudah DEAL">+ SKP Exhibition</a>
+                <a class="btn light" href="?r=skp_form&module=gudang">+ SKS Gudang</a>
+                <a class="btn light" href="?r=skp_form&module=media">+ Form Utilities</a>
             <?php endif; ?>
-            <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
-                <?php /* Tab giliran sendiri: supaya pemeriksa tidak perlu menebak
-                         mana dokumen yang menunggunya. Hanya tampil kalau dia
-                         memang punya wewenang approval. */ ?>
-                <?php if ($antreanN > 0 || $giliran): ?>
-                    <?php /* Tanpa $mq: antrean itu lintas modul. Kalau filter modul
-                             ikut terbawa, angka di badge (dihitung lintas modul)
-                             bisa berlawanan dengan isi tabelnya sendiri. */ ?>
-                    <a class="btn light" style="<?= $giliran ? 'background:#1d4ed8;color:#fff;border-color:#1d4ed8' : 'background:#eff6ff;color:#1e40af;border:1px solid #93c5fd;font-weight:700' ?>" href="?r=skp&giliran=1">🖊 Giliran Saya (<?= $antreanN ?>)</a>
-                <?php endif; ?>
+            <div class="kanan">
                 <?php /* Gudang & Media hidup di daftar dokumen ini, bukan di daftar
                          Transaksi — jadi jalan masuk ke pemeriksaan tabrakan jadwal
                          harus ada di sini juga, lengkap dengan modulnya. */ ?>
                 <a class="btn light" href="?r=transaction_overlaps<?= $module ? '&module=' . h($module) : '' ?>" style="color:#92400e;border-color:#fcd34d" title="Periksa unit/titik yang terjual dua kali untuk tanggal yang bertabrakan">&#9888; Cek Tabrakan Jadwal</a>
-                <?php foreach (['' => 'Semua', 'draft' => 'Draft', 'submitted' => 'Menunggu', 'approved' => 'Perlu TTD', 'signed' => 'Ditandatangani', 'rejected' => 'Ditolak'] as $k => $lbl): ?>
-                    <a class="btn light" style="<?= (!$giliran && $status === $k) ? 'background:var(--primary,#0d9488);color:#fff' : '' ?>" href="?r=skp<?= $k ? '&status=' . $k : '' ?><?= $mq ?>"><?= $lbl ?></a>
-                <?php endforeach; ?>
             </div>
         </div>
+        <nav class="dft-tabs" aria-label="Status dokumen">
+            <?php /* Tab giliran sendiri: supaya pemeriksa tidak perlu menebak
+                     mana dokumen yang menunggunya. Tanpa modul, karena antreannya
+                     memang lintas modul dan angkanya dihitung begitu. */ ?>
+            <?php if ($antreanN > 0 || $giliran): ?>
+                <a href="?r=skp&giliran=1" class="penting<?= $giliran ? ' aktif' : '' ?>">Giliran Saya <i><?= $antreanN ?></i></a>
+            <?php endif; ?>
+            <?php foreach (['' => 'Semua', 'draft' => 'Draft', 'submitted' => 'Menunggu', 'approved' => 'Perlu TTD', 'signed' => 'Ditandatangani', 'rejected' => 'Ditolak'] as $k => $lbl): ?>
+                <a href="<?= h($url(['status' => $k, 'giliran' => ''])) ?>"<?= !$giliran && $status === $k ? ' class="aktif" aria-current="page"' : '' ?>><?= $lbl ?> <i><?= $k === '' ? array_sum($jumlah) : ($jumlah[$k] ?? 0) ?></i></a>
+            <?php endforeach; ?>
+        </nav>
         <?php /* Ringkasan dokumen yang mandek menunggu tanda tangan. Nilainya
                  sudah disetujui manager tetapi belum masuk Dashboard maupun
                  Laporan mana pun, dan tanpa baris ini tidak ada satu tempat pun
                  yang menyebut berapa banyak & berapa nilainya. */ ?>
         <?php if (!empty($tungguTtd['n'])): ?>
-        <a href="?r=skp&status=approved<?= $mq ?>" style="display:block;text-decoration:none;margin-top:10px;padding:10px 14px;border-radius:8px;border:1px solid <?= $tungguTtd['lama'] > 0 ? '#fecaca' : '#fde68a' ?>;background:<?= $tungguTtd['lama'] > 0 ? '#fef2f2' : '#fffbeb' ?>;color:<?= $tungguTtd['lama'] > 0 ? '#991b1b' : '#92400e' ?>;font-size:12.5px;line-height:1.5">
+        <a href="?r=skp&status=approved<?= $mq ?>" class="dft-info<?= $tungguTtd['lama'] > 0 ? ' merah' : '' ?>">
             <strong><?= (int) $tungguTtd['n'] ?> dokumen menunggu tanda tangan client</strong>
             &middot; <strong><?= money((float) $tungguTtd['nilai']) ?></strong> belum masuk Dashboard maupun Laporan
             <?php if ($tungguTtd['lama'] > 0): ?>&middot; <strong><?= (int) $tungguTtd['lama'] ?></strong> di antaranya sudah lebih dari 14 hari<?php endif; ?>
-            <span style="text-decoration:underline">&nbsp;lihat daftarnya</span>
+            <u>Lihat daftarnya</u>
         </a>
         <?php endif; ?>
-        <?php /* Kotak cari: daftar ini juga berfungsi sebagai riwayat dokumen,
-                 jadi harus bisa dicari — bukan disusuri halaman demi halaman.
-                 Saringan modul & status ikut terbawa supaya hasilnya tetap di
-                 dalam konteks yang sedang dibuka. */ ?>
-        <form method="get" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px">
+        <form method="get" class="dft-saring">
             <input type="hidden" name="r" value="skp">
+            <?php if ($giliran): ?><input type="hidden" name="giliran" value="1"><?php endif; ?>
             <?php if ($module): ?><input type="hidden" name="module" value="<?= h($module) ?>"><?php endif; ?>
             <?php if ($status): ?><input type="hidden" name="status" value="<?= h($status) ?>"><?php endif; ?>
-            <input name="q" value="<?= h($q) ?>" placeholder="Cari nomor dokumen / kode unit / nama client…"
-                   style="min-width:280px;padding:6px 10px;font-size:12.5px">
-            <button class="btn light" style="padding:5px 12px;font-size:12.5px">Cari</button>
-            <?php if ($q !== ''): ?>
-            <a class="btn light" style="padding:5px 12px;font-size:12.5px"
-               href="?r=skp<?= $module ? '&module=' . h($module) : '' ?><?= $status ? '&status=' . h($status) : '' ?>">Hapus pencarian</a>
-            <?php endif; ?>
+            <?= dft_cari('q', $q, 'Cari client, perusahaan, unit, atau nomor dokumen', $url(['q' => ''])) ?>
+            <button type="submit">Cari</button>
+            <div class="dft-seg" role="group" aria-label="Modul">
+                <?php foreach (['' => 'Semua', 'cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'] as $mk => $mlbl): ?>
+                    <a href="<?= h($url(['module' => $mk])) ?>"<?= $module === $mk ? ' class="aktif"' : '' ?>><?= h($mlbl) ?></a>
+                <?php endforeach; ?>
+            </div>
         </form>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px">
-            <span style="font-size:12px;color:var(--muted);margin-right:2px">Modul:</span>
-            <?php foreach (['' => 'Semua', 'cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'] as $mk => $mlbl):
-                $mactive = $module === $mk; $mbg = $mk && isset($modBadge[$mk]) ? $modBadge[$mk][2] : '#0d9488'; $mc = $mk && isset($modBadge[$mk]) ? $modBadge[$mk][1] : '#fff'; ?>
-                <a class="btn light" style="padding:5px 12px;font-size:12.5px;<?= $mactive ? 'background:' . $mbg . ';color:' . $mc . ';font-weight:700' : '' ?>" href="?r=skp<?= $sq ?><?= $mk ? '&module=' . $mk : '' ?>"><?= h($mlbl) ?></a>
-            <?php endforeach; ?>
-        </div>
-        <div class="panel" style="margin-top:12px">
-            <?php /* Keterangan ikut modul yang dibuka. Menyebut ketiga jalur di
-                     setiap halaman membuat orang membaca aturan yang tidak
-                     berlaku untuk dokumen yang sedang ia buat. */ ?>
-            <p style="margin:0 0 10px;color:var(--muted);font-size:13px"><?php
-                if ($module === 'cl'): ?><strong>SKP Exhibition</strong> dibuat dari <strong>Surat Penawaran</strong> yang sudah DEAL dan ditandatangani client &mdash; bukan dari halaman ini.<?php
-                elseif ($module === 'gudang' || $module === 'media'): ?><strong><?= $module === 'gudang' ? 'SKS Gudang' : 'Form Utilities' ?></strong> tidak lewat Surat Penawaran &mdash; tekan tombol di atas, isi formulirnya langsung.<?php
-                else: ?><strong>Exhibition</strong> dibuat dari Surat Penawaran yang sudah DEAL. <strong>Gudang &amp; Media</strong> tidak lewat penawaran &mdash; formulirnya diisi langsung.<?php
-                endif; ?> Transaksinya terbit saat manager menyetujui, tetapi <strong>income bulanannya baru terhitung setelah klien menandatangani</strong> &mdash; sebelum itu baris transaksinya ada dengan nilai Rp 0 di laporan.</p>
+        <div>
             <div class="table-wrap">
-                <table style="font-size:12.5px">
-                    <thead><tr><th>No. SKP/SKS</th><th>Modul</th><th>Kode</th><th>Client</th><th>Periode</th><th>Status</th><th>Dibuat</th><th></th></tr></thead>
+                <table class="dft">
+                    <thead><tr><th>No. Dokumen</th><th>Client / Perusahaan</th><th>Unit</th><th>Periode sewa</th><th>Status</th><th>Dibuat</th><th>Aksi</th></tr></thead>
                     <tbody>
-                    <?php if (!$rows): ?><tr><td colspan="8" style="text-align:center;color:var(--muted);padding:24px"><?= $giliran ? 'Tidak ada dokumen yang menunggu tindakan Anda saat ini.' : 'Belum ada SKP/SKS.' ?></td></tr><?php endif; ?>
+                    <?php if (!$rows): ?><tr><td colspan="7" class="dft-kosong"><b><?= $q !== '' ? 'Tidak ada yang cocok di tab ini' : ($giliran ? 'Tidak ada yang menunggu Anda' : 'Belum ada dokumen') ?></b><?= $q !== '' ? 'Coba kata yang lebih pendek, atau lihat angka di tab lain.' : '' ?></td></tr><?php endif; ?>
                     <?php foreach ($rows as $r): $b = $badge[$r['status']] ?? $badge['draft']; $mb = $modBadge[$r['module']] ?? ['—', '#374151', '#f1f5f9']; ?>
                         <tr>
                             <?php /* Nomor baru terbit saat manager menyetujui — sebelum itu
                                      memang kosong, bukan kelewat. */ ?>
-                            <td style="white-space:nowrap;font-weight:600"><?= $r['skp_no']
-                                ? h($r['skp_no'])
-                                : '<span class="muted" style="font-weight:400;font-size:12px">belum terbit<br>(nomor keluar saat disetujui)</span>' ?></td>
-                            <td><span class="badge" style="color:<?= $mb[1] ?>;background:<?= $mb[2] ?>"><?= h($mb[0]) ?></span></td>
+                            <td><?= $r['skp_no']
+                                ? nomor_html($r['skp_no'], $q)
+                                : '<span class="rapat" title="Nomor keluar saat disetujui">Belum bernomor</span>' ?>
+                                <br><span class="pil" style="color:<?= $mb[1] ?>;background:<?= $mb[2] ?>"><?= h($mb[0]) ?></span></td>
+                            <td><?= klien_html($r['brand_name'], $r['company_name'], $q) ?></td>
                             <td><?php $pn = (int) ($r['paket_n'] ?? 0); if ($pn >= 2): ?>
-                                <span class="badge" style="color:#5b21b6;background:#ede9fe;white-space:nowrap">Paket · <?= $pn ?> lokasi</span>
-                                <?php $pk = trim((string) ($r['paket_kode'] ?? '')); if ($pk !== ''): ?>
-                                <div style="font-size:11px;color:var(--muted);margin-top:3px;line-height:1.35"><?= h($pk) ?></div>
-                                <?php endif; ?>
-                            <?php else: ?><?= h($r['master_code'] ?: '—') ?><?php endif; ?></td>
-                            <td><?= h($r['company_name'] ?? '-') ?></td>
-                            <td style="white-space:nowrap;font-size:11.5px"><?= $r['start_date'] ? h(date('d/m/y', strtotime($r['start_date'])) . '–' . date('d/m/y', strtotime($r['end_date']))) : '—' ?></td>
-                            <td><span class="badge" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span><?php
+                                <span class="pil" style="color:#5b21b6;background:#ede9fe">Paket · <?= $pn ?> lokasi</span>
+                                <span class="kecil"><?= cari_tandai((string) ($r['paket_kode'] ?? ''), $q) ?></span>
+                            <?php else: ?><?= unit_html($r['master_code'], $q) ?><?php endif; ?></td>
+                            <td><?= h(periode_teks($r['start_date'], $r['end_date'])) ?></td>
+                            <td><span class="pil" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span><?php
                                 /* Giliran siapa sekarang — dicetak sebesar tulisan tabel, bukan
                                    catatan kaki. Yang dicari orang di daftar cuma ini; rincian
                                    tahapannya ada di halaman dokumennya. */
                                 if (($r['_alur_ket'] ?? '') !== ''): ?>
-                                <div style="font-size:12.5px;font-weight:700;color:#92400e;margin-top:3px;line-height:1.3"><?= h((string) $r['_alur_ket']) ?></div>
+                                <span class="awas"><?= h((string) $r['_alur_ket']) ?></span>
                                 <?php endif; ?>
                                 <?php if (!empty($r['_revisi'])): ?>
-                                <div style="font-size:11px;color:#5b21b6;margin-top:3px;font-weight:700">menunggu keputusan revisi</div>
+                                <span class="awas">Menunggu keputusan revisi</span>
                                 <?php endif; ?>
                                 <?php if ((int) ($r['revisi_ke'] ?? 0) > 0): ?>
-                                <div style="font-size:11px;color:var(--muted);margin-top:2px">revisi ke-<?= (int) $r['revisi_ke'] ?></div>
+                                <span class="kecil">Revisi ke-<?= (int) $r['revisi_ke'] ?></span>
                                 <?php endif; ?>
                                 <?php /* Umur tunggu tanda tangan. Dokumen yang sudah disetujui
                                          TIDAK menyumbang apa pun ke Dashboard & Laporan sampai
@@ -621,27 +602,32 @@ function skp_list_page(PDO $pdo): void
                                          tanda bahwa sebuah dokumen sedang mandek di sana. */ ?>
                                 <?php if ($r['status'] === 'approved' && empty($r['signed_at']) && !empty($r['approved_at'])):
                                     $hariTunggu = (int) floor((time() - strtotime((string) $r['approved_at'])) / 86400); ?>
-                                <div style="font-size:11.5px;margin-top:3px;font-weight:700;color:<?= $hariTunggu >= 14 ? '#b91c1c' : '#92400e' ?>">
-                                    menunggu TTD <?= $hariTunggu ?> hari<?= $hariTunggu >= 14 ? ' ⚠' : '' ?>
-                                </div>
+                                <span class="awas<?= $hariTunggu >= 14 ? ' merah' : '' ?>">Menunggu TTD <?= $hariTunggu ?> hari</span>
                                 <?php endif; ?></td>
-                            <td style="font-size:11.5px;color:var(--muted)"><?= h($r['created_by'] ?? '-') ?><br><?= h(substr($r['created_at'] ?? '', 0, 16)) ?>
+                            <td><?= h($r['created_by'] ?? '-') ?><span class="kecil rapat"><?= h(tgl_teks($r['created_at'] ?? null)) ?>, <?= h(substr((string) ($r['created_at'] ?? ''), 11, 5)) ?></span>
                                 <?php /* Dokumen Gudang/Media tanpa PIC: kolom "Dibuat Oleh" di
                                          suratnya kosong, dan nilainya tidak pernah muncul di
                                          Laporan per PIC. Dulu tidak ada tanda apa pun. */ ?>
                                 <?php if (in_array($r['module'] ?? '', ['gudang', 'media'], true) && trim((string) ($r['pic_efektif'] ?? '')) === ''): ?>
-                                <br><span style="color:#b91c1c;font-weight:700">PIC belum diisi</span>
+                                <span class="awas merah">PIC belum diisi</span>
                                 <?php endif; ?></td>
-                            <td style="white-space:nowrap">
-                                <a class="btn light" href="?r=skp_form&id=<?= (int)$r['id'] ?>"><?= $r['status'] === 'draft' || $r['status'] === 'rejected' ? 'Edit' : 'Lihat' ?></a>
+                            <td><div class="dft-aksi<?= empty($r['signed_doc_path']) ? ' satu' : '' ?>">
+                                <a class="btn light utama" href="?r=skp_form&id=<?= (int)$r['id'] ?>"><?= $r['status'] === 'draft' || $r['status'] === 'rejected' ? 'Edit' : 'Lihat' ?></a>
                                 <?php if (in_array($r['status'], ['approved', 'signed'], true)): ?><a class="btn light" href="?r=skp_print&id=<?= (int)$r['id'] ?>" target="_blank">PDF</a><?php endif; ?>
                                 <?php if (($r['sign_method'] ?? '') === 'wet' && !empty($r['signed_doc_path'])): ?><a class="btn light" href="<?= h(upload_url($r['signed_doc_path'])) ?>" target="_blank">Dokumen ber-TTD</a><?php endif; ?>
-                            </td>
+                            </div></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
+            <?= dft_halaman($hal, $nHal, $total, $per, fn(int $n) => $url(['page' => $n])) ?>
+            <?php /* Keterangan ikut modul yang dibuka, supaya orang tidak membaca
+                     aturan yang tidak berlaku untuk dokumen yang sedang ia buat. */ ?>
+            <p class="muted" style="margin-top:14px"><?= $module === 'cl' ? 'SKP Exhibition dibuat dari Surat Penawaran yang sudah DEAL dan diteken client.'
+                : ($module !== '' ? ($module === 'gudang' ? 'SKS Gudang' : 'Form Utilities') . ' diisi langsung, tidak lewat Surat Penawaran.'
+                : 'Exhibition dibuat dari Surat Penawaran yang sudah DEAL. Gudang & Media diisi langsung.') ?>
+                Transaksinya terbit saat manager menyetujui, dan income-nya baru terhitung setelah client menandatangani.</p>
         </div>
         <?php
     });
@@ -669,8 +655,7 @@ function skp_pick(PDO $pdo): void
             WHERE t.property_id = ? AND t.module = ? AND t.deleted_at IS NULL";
     $par = [$pid, $module];
     if ($q !== '') {
-        $sql .= " AND (t.master_code LIKE ? OR c.company_name LIKE ? OR c.brand_name LIKE ?)";
-        array_push($par, "%$q%", "%$q%", "%$q%");
+        $sql .= ' AND ' . cari_sql($q, ['t.master_code', 'c.company_name', 'c.brand_name', 's.skp_no COLLATE utf8mb4_general_ci'], $par);
     }
     $sql .= ' ORDER BY t.start_date DESC, t.id DESC LIMIT 200';
     $st = $pdo->prepare($sql);
@@ -679,34 +664,35 @@ function skp_pick(PDO $pdo): void
 
     layout('Buat ' . $docLbl, function () use ($rows, $module, $q, $docLbl) {
         ?>
-        <div class="toolbar" style="gap:8px;flex-wrap:wrap">
+        <div class="dft-alat">
             <a class="btn light" href="?r=skp">← Daftar Dokumen</a>
-            <a class="btn light" style="<?= $module === 'gudang' ? 'background:#fef3c7;color:#92400e;font-weight:700' : '' ?>" href="?r=skp_pick&module=gudang">📦 SKS Gudang</a>
-            <a class="btn light" style="<?= $module === 'media' ? 'background:#e0f2fe;color:#0369a1;font-weight:700' : '' ?>" href="?r=skp_pick&module=media">📺 Form Utilities</a>
+            <div class="dft-seg" role="group" aria-label="Jenis dokumen">
+                <a<?= $module === 'gudang' ? ' class="aktif"' : '' ?> href="?r=skp_pick&module=gudang">SKS Gudang</a>
+                <a<?= $module === 'media' ? ' class="aktif"' : '' ?> href="?r=skp_pick&module=media">Form Utilities</a>
+            </div>
         </div>
         <div class="panel" style="margin-top:12px">
             <p style="margin:0 0 10px;color:var(--muted);font-size:13px">Pilih transaksi yang akan dibuatkan <strong><?= h($docLbl) ?></strong>. Satu transaksi hanya boleh punya satu dokumen — yang sudah punya ditandai dan tombolnya membuka dokumen itu.</p>
-            <form method="get" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
+            <form method="get" class="dft-saring">
                 <input type="hidden" name="r" value="skp_pick"><input type="hidden" name="module" value="<?= h($module) ?>">
-                <input name="q" value="<?= h($q) ?>" placeholder="Cari kode unit / client…" style="min-width:240px">
-                <button type="submit" class="btn light">Cari</button>
-                <?php if ($q !== ''): ?><a class="btn light" href="?r=skp_pick&module=<?= h($module) ?>">Reset</a><?php endif; ?>
+                <?= dft_cari('q', $q, 'Cari client, perusahaan, atau unit', '?r=skp_pick&module=' . $module) ?>
+                <button type="submit">Cari</button>
             </form>
             <div class="table-wrap">
-                <table style="font-size:12.5px">
-                    <thead><tr><th>Kode</th><th>Client</th><th>Periode</th><th style="text-align:right">Nilai</th><th>Dokumen</th><th></th></tr></thead>
+                <table class="dft mobile-cards">
+                    <thead><tr><th>Unit</th><th>Client / Perusahaan</th><th>Periode sewa</th><th class="angka">Nilai</th><th>Dokumen</th><th></th></tr></thead>
                     <tbody>
-                    <?php if (!$rows): ?><tr><td colspan="6" style="text-align:center;color:var(--muted);padding:22px">Tidak ada transaksi <?= h($module === 'gudang' ? 'gudang' : 'media') ?><?= $q !== '' ? ' yang cocok dengan pencarian' : '' ?>.</td></tr><?php endif; ?>
+                    <?php if (!$rows): ?><tr class="mc-full"><td colspan="6" class="dft-kosong"><b>Tidak ada transaksi <?= h($module === 'gudang' ? 'gudang' : 'media') ?><?= $q !== '' ? ' yang cocok' : '' ?></b></td></tr><?php endif; ?>
                     <?php foreach ($rows as $r): ?>
                         <tr>
-                            <td><strong><?= h($r['master_code']) ?></strong></td>
-                            <td><?= h($r['company_name'] ?: '-') ?><?= $r['brand_name'] ? ' <span class="muted">· ' . h($r['brand_name']) . '</span>' : '' ?></td>
-                            <td style="white-space:nowrap"><?= h(date('d/m/y', strtotime($r['start_date'])) . '–' . date('d/m/y', strtotime($r['end_date']))) ?></td>
-                            <td style="text-align:right;white-space:nowrap"><?= money((float) $r['final_amount']) ?></td>
-                            <td><?= $r['skp_id'] ? '<span class="badge" style="background:#dcfce7;color:#166534">' . h($r['skp_no'] ?: strtoupper((string) $r['skp_status'])) . '</span>' : '<span class="muted">belum ada</span>' ?></td>
-                            <td style="white-space:nowrap">
-                                <a class="btn <?= $r['skp_id'] ? 'light' : '' ?>" href="?r=skp_form&transaction_id=<?= (int) $r['id'] ?>"><?= $r['skp_id'] ? 'Buka Dokumen' : 'Buat ' . h($module === 'gudang' ? 'SKS' : 'Form') ?></a>
-                            </td>
+                            <td data-label="Unit"><?= unit_html($r['master_code'], $q) ?></td>
+                            <td data-label="Client"><?= klien_html($r['brand_name'], $r['company_name'], $q) ?></td>
+                            <td data-label="Periode sewa"><?= h(periode_teks($r['start_date'], $r['end_date'])) ?></td>
+                            <td data-label="Nilai" class="angka"><?= money((float) $r['final_amount']) ?></td>
+                            <td data-label="Dokumen"><?= $r['skp_id'] ? ($r['skp_no'] ? nomor_html($r['skp_no'], $q) : '<span class="pil">' . h(ucfirst((string) $r['skp_status'])) . '</span>') : '<span class="muted">Belum ada</span>' ?></td>
+                            <td><div class="dft-aksi">
+                                <a class="btn light <?= $r['skp_id'] ? '' : 'utama' ?>" href="?r=skp_form&transaction_id=<?= (int) $r['id'] ?>"><?= $r['skp_id'] ? 'Buka' : 'Buat ' . h($module === 'gudang' ? 'SKS' : 'Form') ?></a>
+                            </div></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>

@@ -26,7 +26,7 @@ function transactions_page(PDO $pdo): void
     $dateTo     = getv('date_to', '');
 
     $page    = max(1, (int) getv('page', 1));
-    $perPage = 50;
+    $perPage = 25;
 
     // Status dokumen TERAKHIR milik transaksi ini. Dipakai untuk menyaring di
     // WHERE sekaligus mengisi kolom keterangan di daftar.
@@ -112,13 +112,7 @@ function transactions_page(PDO $pdo): void
     // cukup — tidak ada aturan tambahan di sini.
 
     if ($search !== '') {
-        // brand_name ikut dicari: kolom penyewa di daftar ini menampilkannya,
-        // dan nama itulah yang dipakai orang. Tanpa ini, mengetik "Planet Surf"
-        // tidak menemukan baris yang di layarnya tertulis "Planet Surf".
-        $where[]            = '(c.company_name LIKE :search1 OR c.brand_name LIKE :search3 OR t.master_code LIKE :search2)';
-        $params[':search1'] = '%' . $search . '%';
-        $params[':search2'] = '%' . $search . '%';
-        $params[':search3'] = '%' . $search . '%';
+        $where[] = trx_cari_sql($search, $params);
     }
     if ($filterPic !== '') {
         $where[]           = 't.pic_name = :pic';
@@ -222,11 +216,11 @@ function transactions_page(PDO $pdo): void
     $alihBaris = pic_pengalihan_peta($pdo, array_column($rows, 'id'));
     layout('Input Transaksi ' . ($moduleLabel[$module] ?? strtoupper($module)), function () use ($alihBaris, $module, $rows, $pics, $search, $filterPic, $dateFrom, $dateTo, $isFiltered, $page, $totalPages, $totalRows, $perPage, $paginationBase, $belum, $belumN, $grupPerpanjangan) {
         ?>
-        <div class="toolbar">
+        <div class="dft-alat">
             <?php if (can('manage_transactions')): ?>
                 <a class="btn" href="?r=transaction_form&module=<?= h($module) ?>">+ Tambah Transaksi</a>
             <?php endif; ?>
-            <div style="display:flex;gap:8px">
+            <div class="kanan">
                 <?php /* Modul yang sedang dibuka ikut terbawa — kalau tidak, orang
                          yang sedang menyisir Gudang disodori 500 pasang lintas modul. */ ?>
                 <a class="btn light" href="?r=transaction_overlaps<?= $module ? '&module=' . h($module) : '' ?>" style="color:#92400e;border-color:#fcd34d">⚠ Cek Overlap</a>
@@ -240,101 +234,66 @@ function transactions_page(PDO $pdo): void
                  ditolak / sedang direvisi / belum diteken) — dan justru karena itu
                  tidak ada satu tempat pun yang menyebutkan keberadaannya. */ ?>
         <?php if ($belum): ?>
-        <div style="margin-top:10px;padding:10px 14px;border-radius:8px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;font-size:12.5px;line-height:1.5">
-            Menampilkan <strong>hanya transaksi yang nilainya belum masuk laporan</strong> &mdash; termasuk yang biasanya
+        <div class="dft-info merah">
+            Menampilkan <strong>hanya transaksi yang nilainya belum masuk laporan</strong>, termasuk yang biasanya
             disembunyikan dari daftar ini. Alasannya tertulis di bawah nilai masing-masing.
-            <a href="?r=transactions&module=<?= h($module) ?>" style="color:#991b1b;font-weight:700;text-decoration:underline">kembali ke daftar biasa</a>
+            <a href="?r=transactions&module=<?= h($module) ?>"><u><strong>Kembali ke daftar biasa</strong></u></a>
         </div>
         <?php elseif (!empty($belumN['n'])): ?>
-        <a href="?r=transactions&module=<?= h($module) ?>&belum=1" style="display:block;text-decoration:none;margin-top:10px;padding:10px 14px;border-radius:8px;border:1px solid #fecaca;background:#fef2f2;color:#991b1b;font-size:12.5px;line-height:1.5">
-            <strong><?= (int) $belumN['n'] ?> transaksi &middot; <?= money((float) $belumN['nilai']) ?> belum masuk laporan mana pun</strong>
-            &mdash; sebagian sengaja disembunyikan dari daftar ini karena dokumennya ditolak, sedang direvisi, atau belum diteken client.
-            <span style="text-decoration:underline">&nbsp;lihat daftarnya</span>
+        <a href="?r=transactions&module=<?= h($module) ?>&belum=1" class="dft-info merah">
+            <strong><?= (int) $belumN['n'] ?> transaksi &middot; <?= money((float) $belumN['nilai']) ?> belum masuk laporan mana pun.</strong>
+            Sebagian disembunyikan dari daftar ini karena dokumennya ditolak, sedang direvisi, atau belum diteken client.
+            <u>Lihat daftarnya</u>
         </a>
         <?php endif; ?>
 
-        <!-- FILTER FORM -->
-        <form method="get" style="margin-bottom:14px">
+        <form method="get" class="dft-saring">
             <input type="hidden" name="r" value="transactions">
             <input type="hidden" name="module" value="<?= h($module) ?>">
-            <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end">
-                <div style="flex:1;min-width:180px">
-                    <label>Cari Client / Kode</label>
-                    <input name="search" value="<?= h($search) ?>" placeholder="Nama client atau kode unit...">
-                </div>
-                <div style="min-width:150px">
-                    <label>PIC Dealing</label>
-                    <select name="pic">
-                        <option value="">Semua PIC</option>
-                        <?php foreach ($pics as $p): ?>
-                            <option value="<?= h($p['name']) ?>" <?= $filterPic === $p['name'] ? 'selected' : '' ?>><?= h($p['name']) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div style="min-width:140px">
-                    <label>Tanggal Mulai ≥</label>
-                    <input type="date" name="date_from" value="<?= h($dateFrom) ?>">
-                </div>
-                <div style="min-width:140px">
-                    <label>Tanggal Selesai ≤</label>
-                    <input type="date" name="date_to" value="<?= h($dateTo) ?>">
-                </div>
-                <div style="display:flex;gap:8px;flex-shrink:0">
-                    <button type="submit">Cari</button>
-                    <?php if ($isFiltered): ?>
-                        <a class="btn secondary" href="?r=transactions&module=<?= h($module) ?>">Reset</a>
-                    <?php endif; ?>
-                </div>
-            </div>
+            <?php if ($belum): ?><input type="hidden" name="belum" value="1"><?php endif; ?>
+            <?= dft_cari('search', $search, 'Cari client, perusahaan, unit, atau nomor dokumen', str_replace('&search=' . urlencode($search), '', $paginationBase)) ?>
+            <select name="pic" aria-label="PIC dealing">
+                <option value="">Semua PIC</option>
+                <?php foreach ($pics as $p): ?>
+                    <option value="<?= h($p['name']) ?>" <?= $filterPic === $p['name'] ? 'selected' : '' ?>><?= h($p['name']) ?></option>
+                <?php endforeach; ?>
+            </select>
+            <label>Berjalan <input type="date" name="date_from" value="<?= h($dateFrom) ?>" aria-label="Berjalan sejak" placeholder="dari"></label>
+            <label>s/d <input type="date" name="date_to" value="<?= h($dateTo) ?>" aria-label="Berjalan sampai" placeholder="sampai"></label>
+            <button type="submit">Cari</button>
+            <?php if ($isFiltered): ?><a class="btn light" href="?r=transactions&module=<?= h($module) ?><?= $belum ? '&belum=1' : '' ?>">Reset</a><?php endif; ?>
         </form>
 
-        <!-- RESULT COUNT -->
-        <div style="margin-bottom:10px;font-size:13px;color:var(--muted)">
-            <?php if ($isFiltered): ?>
-                Menampilkan <strong style="color:var(--ink)"><?= $totalRows ?></strong> hasil filter
-            <?php else: ?>
-                Total <strong style="color:var(--ink)"><?= $totalRows ?></strong> transaksi
-            <?php endif; ?>
-            <?php if ($totalPages > 1): ?>
-                &nbsp;&middot;&nbsp; Halaman <strong style="color:var(--ink)"><?= $page ?></strong> dari <strong style="color:var(--ink)"><?= $totalPages ?></strong>
-            <?php endif; ?>
-        </div>
-
         <div class="table-wrap">
-            <table style="font-size:12px">
+            <table class="dft">
                 <thead>
                     <tr>
-                        <th>ID</th><th>Kode</th><th>Client</th><th>Tanggal</th>
-                        <th>Pricing</th><th>Total</th><th>PIC</th>
-                        <th>Input</th><th>Aksi</th>
+                        <th>Unit</th><th>Client / Perusahaan</th><th>Periode sewa</th>
+                        <th class="angka">Nilai</th><th>PIC</th><th>Diinput</th><th>Aksi</th>
                     </tr>
                 </thead>
                 <tbody>
                 <?php if (empty($rows)): ?>
-                    <tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">Tidak ada data yang sesuai filter.</td></tr>
+                    <tr><td colspan="7" class="dft-kosong"><b><?= $isFiltered ? 'Tidak ada yang cocok' : 'Belum ada transaksi' ?></b><?= $isFiltered ? 'Coba kata yang lebih pendek, atau tekan Reset.' : '' ?></td></tr>
                 <?php endif; ?>
                 <?php foreach ($rows as $row): ?>
                     <tr>
-                        <td>#<?= h((string) $row['id']) ?></td>
-                        <td><?= h($row['master_code']) ?></td>
+                        <td><?= unit_html($row['master_code'], $search) ?><span class="kecil">#<?= (int) $row['id'] ?></span></td>
                         <td>
-                            <?= h($row['company_name'] ?? '-') ?>
-                            <?= !empty($row['brand_name']) ? '<br><span style="font-size:11px;color:var(--muted)">' . h($row['brand_name']) . '</span>' : '' ?>
-                            <?= !empty($row['invoice_no']) ? '<br><span style="font-size:10px;color:var(--muted)">' . h($row['invoice_no']) . '</span>' : '' ?>
-                            <?php if (can('view_payments') || can('manage_payments')): ?><br><a href="?r=payment_form&id=<?= (int) $row['id'] ?>" title="Invoice & pembayaran" style="text-decoration:none"><?= pembayaran_badge((string) $row['bayar_status'], (bool) $row['bayar_lewat']) ?></a><?php endif; ?>
+                            <?= klien_html($row['brand_name'], $row['company_name'], $search) ?>
+                            <?= !empty($row['invoice_no']) ? '<span class="kecil">' . cari_tandai($row['invoice_no'], $search) . '</span>' : '' ?>
+                            <?php if (can('view_payments') || can('manage_payments')): ?><a href="?r=payment_form&id=<?= (int) $row['id'] ?>" title="Invoice & pembayaran"><?= pembayaran_badge((string) $row['bayar_status'], (bool) $row['bayar_lewat']) ?></a><?php endif; ?>
                         </td>
-                        <td style="white-space:nowrap"><?= h($row['start_date'] . ' s/d ' . $row['end_date']) ?></td>
-                        <td>
-                            <?= h($row['pricing_type']) ?>
+                        <td><span class="rapat"><?= h(periode_teks($row['start_date'], $row['end_date'])) ?></span>
                             <?php if (($row['billing_method'] ?? '') === 'spread'): ?>
-                                <br><span class="badge" style="font-size:10px;background:var(--accent-light,#e8f4ff);color:var(--accent,#2563eb)">Recurring</span>
+                                <br><span class="pil" style="background:#dbeafe;color:#1d4ed8">Recurring</span>
                             <?php elseif (!empty($row['recurring_flag'])): ?>
-                                <br><span class="badge" title="Ditandai 'Diakui Recurring' oleh sales" style="font-size:10px;background:#dbeafe;color:#0369a1">Recurring</span>
+                                <br><span class="pil" title="Ditandai 'Diakui Recurring' oleh sales" style="background:#dbeafe;color:#0369a1">Recurring</span>
                             <?php elseif (!empty($row['is_recurring'])): ?>
-                                <br><span class="badge" title="Terdeteksi otomatis: pola berulang (unit+klien sama, bulan bersebelahan)" style="font-size:10px;background:#fef3c7;color:#92400e">Recurring otomatis</span>
+                                <br><span class="pil" title="Terdeteksi otomatis: pola berulang (unit+klien sama, bulan bersebelahan)" style="background:#fef3c7;color:#92400e">Recurring otomatis</span>
                             <?php endif; ?>
                         </td>
-                        <td><?= money($row['final_amount']) ?>
+                        <td class="angka"><?= money($row['final_amount']) ?><span class="kecil"><?= h(satuan_singkat($row['pricing_type'])) ?></span>
                             <?php /* Transaksi tanpa alokasi bulanan tidak menyumbang serupiah
                                      pun ke Dashboard maupun Laporan. Nilainya tetap tercetak di
                                      kolom ini, jadi tanpa penanda ini orang membaca daftarnya
@@ -344,60 +303,35 @@ function transactions_page(PDO $pdo): void
                                 $ds = (string) ($row['skp_status'] ?? '');
                                 $alasan = match (true) {
                                     $ds === 'draft'     => 'dokumennya masih draft',
-                                    $ds === 'submitted' => 'dokumennya menunggu persetujuan',
+                                    $ds === 'submitted' => 'menunggu persetujuan',
                                     $ds === 'rejected'  => 'dokumennya dikembalikan',
                                     $ds === 'approved' && empty($row['skp_signed_at']) => 'menunggu TTD client',
                                     $ds === ''          => 'belum pernah dihitung',
                                     default             => 'alokasinya belum dibangun',
                                 }; ?>
-                            <br><span class="badge" title="Nilai ini tidak muncul di Dashboard maupun Laporan mana pun" style="font-size:10px;background:#fee2e2;color:#991b1b;font-weight:700">belum masuk laporan</span>
-                            <div style="font-size:10px;color:#b91c1c;line-height:1.3"><?= h($alasan) ?></div>
+                            <span class="awas merah" title="Nilai ini tidak muncul di Dashboard maupun Laporan mana pun">belum masuk laporan</span>
+                            <span class="kecil"><?= h($alasan) ?></span>
                             <?php endif; ?>
                         </td>
                         <td>
                             <?= h($row['pic_name'] ?? '-') ?>
                             <?php if (!empty($alihBaris[(int) $row['id']])): $al = $alihBaris[(int) $row['id']]; ?>
-                            <div class="muted" style="font-size:11px;line-height:1.4;margin-top:2px">
-                                &#8644; dialihkan dari <?= h((string) $al['pic_lama']) ?>
-                                <br><?= h((string) $al['tanggal']) ?> &middot; income sejak <?= h((string) $al['bulan_mulai']) ?>
-                            </div>
+                            <span class="kecil">&#8644; dialihkan dari <?= h((string) $al['pic_lama']) ?>
+                                <br><?= h(tgl_teks((string) $al['tanggal'])) ?> &middot; income sejak <?= h((string) $al['bulan_mulai']) ?></span>
                             <?php endif; ?>
                         </td>
-                        <td style="font-size:11px;color:var(--muted);white-space:nowrap;line-height:1.5">
+                        <td>
                             <?php /* Transaksi terbitan dokumen lahir saat dokumennya disetujui,
                                      jadi created_by lama berisi nama PENYETUJU. Yang menginput
                                      adalah pembuat dokumennya. */
-                            $penginput = trx_penginput($row);
                             $penyetuju = trim((string) ($row['skp_penyetuju'] ?? ''));
                             $pengubah  = trim((string) ($row['updated_by'] ?? '')); ?>
-                            <strong style="color:var(--ink);font-weight:600"><?= h($penginput) ?></strong>
-                            <br><?= h(substr((string) ($row['created_at'] ?? ''), 0, 16)) ?>
-                            <?php if ($penyetuju !== ''): ?><br>Disetujui: <?= h($penyetuju) ?><?php endif; ?>
-                            <?php if ($pengubah !== ''): ?><br>Diubah: <?= h($pengubah) ?><?php endif; ?>
+                            <?= h(trx_penginput($row)) ?>
+                            <span class="kecil rapat"><?= h(tgl_teks($row['created_at'] ?? null)) ?>, <?= h(substr((string) ($row['created_at'] ?? ''), 11, 5)) ?></span>
+                            <?php if ($penyetuju !== ''): ?><span class="kecil">Disetujui: <?= h($penyetuju) ?></span><?php endif; ?>
+                            <?php if ($pengubah !== ''): ?><span class="kecil">Diubah: <?= h($pengubah) ?></span><?php endif; ?>
                         </td>
-                        <td style="white-space:nowrap">
-                            <?php if (can('manage_transactions')): ?><a class="btn light" href="?r=transaction_edit&id=<?= h((string) $row['id']) ?>">Edit</a> <?php endif; ?>
-                            <a class="btn light" href="?r=allocation_detail&id=<?= h((string) $row['id']) ?>">Alokasi</a>
-                            <?php /* Perpanjangan TIDAK lewat Surat Penawaran: kontraknya sudah
-                                     berjalan, jadi langsung periode baru lalu dokumen konfirmasi.
-                                     Semua data tersalin dari kontrak ini — sales tinggal
-                                     memeriksa tanggalnya. */ ?>
-                            <?php if (can('manage_transactions') && can('manage_skp')): ?>
-                            <?php /* Satu penawaran bisa menjual beberapa lokasi sekaligus. Kalau
-                                     baris ini satu rombongan dengan yang lain, tombolnya
-                                     memperpanjang SEMUANYA sekali klik dan menyebut jumlahnya. */ ?>
-                            <?php $grupRow = $grupPerpanjangan[(int) $row['id']] ?? []; ?>
-                            <?php if (count($grupRow) >= 2): ?>
-                            <a class="btn light" style="border-color:#99f6e4;color:#0f766e"
-                               title="Perpanjang <?= count($grupRow) ?> lokasi sekaligus (<?= h(implode(', ', $grupRow)) ?>) — satu dokumen konfirmasi untuk semuanya"
-                               href="?r=transaction_renew_group&id=<?= (int) $row['id'] ?>">Perpanjang
-                               <span style="font-size:10px;opacity:.85">&middot; <?= count($grupRow) ?> lokasi</span></a>
-                            <?php else: ?>
-                            <a class="btn light" style="border-color:#99f6e4;color:#0f766e"
-                               title="Perpanjang kontrak ini — data tersalin, tinggal sesuaikan tanggal, lalu langsung ke dokumen konfirmasi (tanpa Surat Penawaran)"
-                               href="?r=transaction_form&module=<?= h($module) ?>&renew_from=<?= (int) $row['id'] ?>&to_skp=1">Perpanjang</a>
-                            <?php endif; ?>
-                            <?php endif; ?>
+                        <td><div class="dft-aksi">
                             <?php
                             /* Dokumen konfirmasi transaksi ini. Kalau belum ada → tombol Buat,
                                kalau sudah → tombol membuka dokumennya. Penting untuk
@@ -407,56 +341,187 @@ function transactions_page(PDO $pdo): void
                             ?>
                             <?php if (can('manage_skp')): ?>
                                 <?php if (!empty($row['skp_id'])): ?>
-                                <a class="btn light" style="border-color:#bbf7d0;color:#166534"
-                                   title="<?= h((string) ($row['skp_no'] ?: 'draft')) ?> · <?= h((string) $row['skp_status']) ?>"
+                                <a class="btn light utama" title="<?= h((string) ($row['skp_no'] ?: 'draft')) ?> · <?= h((string) $row['skp_status']) ?>"
                                    href="?r=skp_form&id=<?= (int) $row['skp_id'] ?>"><?= h($docBtn) ?> ✓</a>
                                 <?php else: ?>
-                                <a class="btn light" style="border-color:#bae6fd;color:#0369a1"
-                                   title="Transaksi ini belum punya dokumen konfirmasi — buat sekarang"
+                                <a class="btn light" title="Transaksi ini belum punya dokumen konfirmasi — buat sekarang"
                                    href="?r=skp_form&transaction_id=<?= (int) $row['id'] ?>">Buat <?= h($docBtn) ?></a>
                                 <?php endif; ?>
                             <?php endif; ?>
-                            <?php if (current_role() === 'superadmin'): ?>
-                            <form method="post" action="?r=transaction_delete" style="display:inline" onsubmit="return confirm('Hapus transaksi #<?= (int)$row['id'] ?>? Data tidak akan muncul di daftar, tapi tetap tersimpan.')">
-                                <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
-                                <input type="hidden" name="id" value="<?= (int)$row['id'] ?>">
-                                <input type="hidden" name="module" value="<?= h($module) ?>">
-                                <button type="submit" class="btn warn">Hapus</button>
-                            </form>
+                            <?php if (can('manage_transactions')): ?><a class="btn light" href="?r=transaction_edit&id=<?= (int) $row['id'] ?>">Edit</a><?php endif; ?>
+                            <a class="btn light" href="?r=allocation_detail&id=<?= (int) $row['id'] ?>">Alokasi</a>
+                            <?php /* Perpanjangan TIDAK lewat Surat Penawaran: kontraknya sudah
+                                     berjalan, jadi langsung periode baru lalu dokumen konfirmasi.
+                                     Satu penawaran bisa menjual beberapa lokasi sekaligus; kalau
+                                     baris ini satu rombongan dengan yang lain, tombolnya
+                                     memperpanjang SEMUANYA sekali klik dan menyebut jumlahnya. */ ?>
+                            <?php if (can('manage_transactions') && can('manage_skp')):
+                                $grupRow = $grupPerpanjangan[(int) $row['id']] ?? []; ?>
+                            <?php if (count($grupRow) >= 2): ?>
+                            <a class="btn light" title="Perpanjang <?= count($grupRow) ?> lokasi sekaligus (<?= h(implode(', ', $grupRow)) ?>) — satu dokumen konfirmasi untuk semuanya"
+                               href="?r=transaction_renew_group&id=<?= (int) $row['id'] ?>">Perpanjang <?= count($grupRow) ?> lokasi</a>
+                            <?php else: ?>
+                            <a class="btn light" title="Perpanjang kontrak ini — data tersalin, tinggal sesuaikan tanggal, lalu langsung ke dokumen konfirmasi (tanpa Surat Penawaran)"
+                               href="?r=transaction_form&module=<?= h($module) ?>&renew_from=<?= (int) $row['id'] ?>&to_skp=1">Perpanjang</a>
                             <?php endif; ?>
-                        </td>
+                            <?php endif; ?>
+                            <?php if (current_role() === 'superadmin'): ?>
+                            <button type="button" class="btn bahaya" data-hapus="<?= (int) $row['id'] ?>">Hapus</button>
+                            <?php endif; ?>
+                        </div></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
             </table>
         </div>
+        <?= dft_halaman($page, $totalPages, $totalRows, $perPage, fn(int $n) => $paginationBase . '&page=' . $n) ?>
 
-        <?php if ($totalPages > 1): ?>
-        <div style="display:flex;align-items:center;justify-content:space-between;margin-top:16px;flex-wrap:wrap;gap:10px">
-            <div>
-                <?php if ($page > 1): ?>
-                    <a class="btn light" href="<?= $paginationBase ?>&page=<?= $page - 1 ?>">← Sebelumnya</a>
-                <?php else: ?>
-                    <span class="btn light" style="opacity:.4;cursor:default">← Sebelumnya</span>
-                <?php endif; ?>
-            </div>
-            <div style="font-size:13px;color:var(--muted);text-align:center">
-                Halaman <strong style="color:var(--ink)"><?= $page ?></strong> dari <strong style="color:var(--ink)"><?= $totalPages ?></strong>
-                &nbsp;&middot;&nbsp; <span style="color:var(--ink)"><?= number_format($totalRows, 0, ',', '.') ?></span> data
-            </div>
-            <div>
-                <?php if ($page < $totalPages): ?>
-                    <a class="btn light" href="<?= $paginationBase ?>&page=<?= $page + 1 ?>">Selanjutnya →</a>
-                <?php else: ?>
-                    <span class="btn light" style="opacity:.4;cursor:default">Selanjutnya →</span>
-                <?php endif; ?>
-            </div>
-        </div>
+        <?php if (current_role() === 'superadmin'): ?>
+        <dialog class="dft-dialog" id="dlgHapus" aria-labelledby="dlgHapusJudul">
+            <form method="post" action="?r=transaction_delete">
+                <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+                <input type="hidden" name="module" value="<?= h($module) ?>">
+                <input type="hidden" name="kembali" value="<?= h(substr($paginationBase, 1) . '&page=' . $page) ?>">
+                <input type="hidden" name="id">
+                <h3 id="dlgHapusJudul">Hapus sampai ke dokumennya?</h3>
+                <p class="muted" data-isi="client"></p>
+                <ul data-isi="isi"></ul>
+                <div class="dft-info merah" data-isi="awas"></div>
+                <label for="dlgJenis">Alasan</label>
+                <select name="jenis" id="dlgJenis">
+                    <option value="salah_input">Salah input</option>
+                    <option value="dobel">Dobel / duplikat</option>
+                    <option value="batal">Client batal</option>
+                    <option value="lainnya">Lainnya</option>
+                </select>
+                <input name="alasan" maxlength="200" placeholder="Catatan (boleh kosong)" aria-label="Catatan" style="margin-top:8px">
+                <p class="muted" style="margin-top:10px">Bisa dikembalikan utuh lewat Pengajuan Hapus Data, tab Riwayat.</p>
+                <footer>
+                    <button type="button" class="btn light" data-tutup>Batal</button>
+                    <button type="submit" class="btn warn" disabled>Hapus semuanya</button>
+                </footer>
+            </form>
+        </dialog>
+        <script>
+        (function () {
+            var d = document.getElementById('dlgHapus'), f = d.querySelector('form'), kirim = f.querySelector('[type=submit]');
+            var el = function (n) { return d.querySelector('[data-isi=' + n + ']'); }, urut = 0;
+            document.addEventListener('click', function (e) {
+                var b = e.target.closest('[data-hapus]');
+                if (!b) return;
+                var ini = ++urut;
+                f.elements.id.value = b.dataset.hapus;
+                f.elements.alasan.value = '';
+                kirim.disabled = true;
+                el('client').textContent = 'Memeriksa dokumen yang terkait…';
+                el('isi').hidden = true; el('isi').textContent = ''; el('awas').textContent = '';
+                d.showModal();
+                fetch('?r=transaction_delete_info&id=' + b.dataset.hapus, { credentials: 'same-origin' })
+                    .then(function (r) { if (!r.ok) throw 0; return r.json(); })
+                    .then(function (j) {
+                        if (ini !== urut) return;
+                        el('client').textContent = j.client;
+                        j.isi.forEach(function (x) {
+                            var li = document.createElement('li'), k = document.createElement('span'), v = document.createElement('b');
+                            k.textContent = x[0]; v.textContent = x[1]; li.append(k, v); el('isi').append(li);
+                        });
+                        el('isi').hidden = false;
+                        el('awas').textContent = j.awas;
+                        kirim.disabled = false;
+                    })
+                    .catch(function () {
+                        if (ini === urut) el('client').textContent = 'Rinciannya gagal dimuat, jadi belum ada yang dihapus. Tutup lalu coba lagi.';
+                    });
+            });
+            f.addEventListener('submit', function () { setTimeout(function () { kirim.disabled = true; }); });
+            d.querySelector('[data-tutup]').addEventListener('click', function () { d.close(); });
+        })();
+        </script>
         <?php endif; ?>
         <?php
     });
 }
 
+/**
+ * Apa saja yang ikut terhapus bila satu transaksi dihapus: dokumennya
+ * (SKP / SKS / Form Utilities), Surat Penawaran asalnya, dan transaksi lain
+ * yang dipayungi dokumen yang sama. Transaksi tanpa dokumen berdiri sendiri.
+ */
+function trx_rantai_hapus(PDO $pdo, int $pid, array $trx): array
+{
+    require_once __DIR__ . '/deletion_request.php';
+    $id = (int) $trx['id'];
+    $st = $pdo->prepare('SELECT id, skp_no, doc_type, transaction_id FROM skp_documents
+                          WHERE property_id = ? AND deleted_at IS NULL AND (id = ? OR transaction_id = ?)
+                          ORDER BY (id = ?) DESC, id DESC LIMIT 1');
+    $st->execute([$pid, (int) ($trx['skp_id'] ?? 0), $id, (int) ($trx['skp_id'] ?? 0)]);
+    $dok   = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    $skpId = (int) ($dok['id'] ?? 0);
+
+    $t = $pdo->prepare('SELECT t.id, t.master_code, COALESCE(SUM(a.amount), 0) AS income
+                          FROM transactions t LEFT JOIN transaction_allocations a ON a.transaction_id = t.id
+                         WHERE t.property_id = ? AND t.deleted_at IS NULL AND (t.id = ?' . ($skpId ? ' OR t.skp_id = ? OR t.id = ?' : '') . ')
+                         GROUP BY t.id, t.master_code ORDER BY t.master_code');
+    $t->execute($skpId ? [$pid, $id, $skpId, (int) $dok['transaction_id']] : [$pid, $id]);
+    $semua = $t->fetchAll(PDO::FETCH_ASSOC);
+
+    $r = _dr_rantai($pdo, $pid, $skpId);
+    if (!$skpId) {
+        $b = $pdo->prepare('SELECT COALESCE(SUM(amount), 0) FROM transaction_payments WHERE transaction_id = ? AND deleted_at IS NULL');
+        $b->execute([$id]);
+        $r['dibayar'] = (float) $b->fetchColumn();
+    }
+    $jenis = $dok ? _dr_jenis((string) $dok['doc_type']) : '';
+    return [
+        'skp_id'   => $skpId,
+        'dok'      => $dok,
+        'jenis'    => $jenis,
+        'dok_nama' => $dok ? $jenis . ' ' . ($dok['skp_no'] ?: 'draft #' . $skpId) : '',
+        'offer_no' => (int) $r['offer_id'] > 0 ? ((string) $r['offer_no'] ?: 'draft #' . (int) $r['offer_id']) : '',
+        'trx'      => $semua,
+        'income'   => array_sum(array_map(fn($x) => (float) $x['income'], $semua)),
+        'dibayar'  => (float) $r['dibayar'],
+        'kontrak'  => (int) $r['kontrak'],
+    ];
+}
+
+/** Isi dialog hapus, dibaca saat tombolnya ditekan. */
+function transaction_delete_info(PDO $pdo): void
+{
+    header('Content-Type: application/json; charset=utf-8');
+    if (current_role() !== 'superadmin') { http_response_code(403); echo '{}'; return; }
+    $pid = current_property_id();
+    $st = $pdo->prepare('SELECT t.*, c.company_name, c.brand_name FROM transactions t
+                         LEFT JOIN master_clients c ON c.id = t.client_id
+                         WHERE t.id = ? AND t.property_id = ? AND t.deleted_at IS NULL');
+    $st->execute([(int) getv('id', 0), $pid]);
+    $trx = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$trx) { http_response_code(404); echo '{}'; return; }
+
+    $r    = trx_rantai_hapus($pdo, $pid, $trx);
+    $kode = array_column($r['trx'], 'master_code');
+    $isi  = [];
+    if ($r['dok'])             $isi[] = [$r['jenis'], $r['dok']['skp_no'] ?: 'draft #' . $r['skp_id']];
+    if ($r['offer_no'] !== '') $isi[] = ['Surat Penawaran', $r['offer_no']];
+    $isi[] = ['Transaksi', count($kode) > 1 ? count($kode) . ' lokasi: ' . implode(', ', $kode) : '#' . (int) $trx['id'] . ' · ' . $trx['master_code']];
+    $isi[] = ['Keluar dari income', $r['income'] > 0 ? money($r['income']) : 'Rp 0 (belum masuk laporan)'];
+    $awas = [];
+    if ($r['dibayar'] > 0) $awas[] = 'Client sudah membayar ' . money($r['dibayar']) . '.';
+    if ($r['kontrak'] > 0) $awas[] = 'Permintaan kontraknya sudah diajukan ke Legal.';
+    echo json_encode([
+        'client' => klien_teks($trx['brand_name'], $trx['company_name']) . ' · ' . periode_teks($trx['start_date'], $trx['end_date']),
+        'isi'    => $isi,
+        'awas'   => implode(' ', $awas),
+    ], JSON_UNESCAPED_UNICODE);
+}
+
+/**
+ * Super Admin menghapus transaksi sampai ke akarnya.
+ *
+ * Jalurnya sama dengan Pengajuan Hapus yang disetujui: tercatat di Riwayat dan
+ * bisa dipulihkan utuh dari sana. Bila dokumennya sedang diajukan orang lain,
+ * pengajuan itulah yang ditutup, supaya tidak ada yang tertinggal menunggu.
+ */
 function transaction_delete(PDO $pdo): void
 {
     if (current_role() !== 'superadmin') {
@@ -464,36 +529,76 @@ function transaction_delete(PDO $pdo): void
         exit('Akses ditolak.');
     }
     verify_csrf();
-    $id = (int) post('id');
-    $module = post('module', 'cl');
-    if (!$id) {
-        redirect_to('transactions', ['module' => $module]);
-    }
-    $stmt = $pdo->prepare('SELECT * FROM transactions WHERE id = ? AND deleted_at IS NULL AND property_id = ?');
-    $stmt->execute([$id, current_property_id()]);
-    $trx = $stmt->fetch();
+    $pid    = current_property_id();
+    $id     = (int) post('id');
+    $module = (string) post('module', 'cl');
+    // Kembali ke daftar dengan saringan dan halaman yang tadi dibuka.
+    parse_str((string) post('kembali'), $dari);
+    $balik = array_filter(array_intersect_key($dari, array_flip(['search', 'pic', 'date_from', 'date_to', 'belum', 'page'])), 'is_string');
+
+    $st = $pdo->prepare('SELECT t.*, c.company_name, c.brand_name FROM transactions t
+                         LEFT JOIN master_clients c ON c.id = t.client_id
+                         WHERE t.id = ? AND t.deleted_at IS NULL AND t.property_id = ?');
+    $st->execute([$id, $pid]);
+    $trx = $st->fetch(PDO::FETCH_ASSOC);
     if (!$trx) {
         flash('Transaksi tidak ditemukan atau sudah dihapus.');
-        redirect_to('transactions', ['module' => $module]);
+        redirect_to('transactions', ['module' => $module] + $balik);
     }
+    $rantai = trx_rantai_hapus($pdo, $pid, $trx);
+    $skpId  = $rantai['skp_id'];
+    $jenis  = array_key_exists((string) post('jenis'), _dr_jenis_alasan()) ? (string) post('jenis') : 'lainnya';
+    $catat  = trim((string) post('alasan')) ?: 'Dihapus langsung oleh Super Admin';
+    // Yang tertulis jabatannya, bukan nama operatornya dan bukan nama orang
+    // yang tidak menghapus. Akun yang menekan tombolnya ada di Activity Log.
+    $pelaku = clara_pelaku_terdaftar() ? trim((string) ($_SESSION['user']['name'] ?? '')) : 'Super Admin';
+
     $pdo->beginTransaction();
     try {
-        $pdo->prepare('UPDATE transactions SET deleted_at = ?, deleted_by = ? WHERE id = ? AND property_id = ?')
-            ->execute([date('Y-m-d H:i:s'), $_SESSION['user']['email'] ?? 'system', $id, current_property_id()]);
-        $pdo->prepare('DELETE FROM transaction_allocations WHERE transaction_id = ? AND property_id = ?')->execute([$id, current_property_id()]);
-        // Pembagian income & jadwal harga ikut dibuang: tanpa ini barisnya
-        // tertinggal yatim dan bisa terpakai lagi bila transaksinya tersentuh.
-        $pdo->prepare('DELETE FROM transaction_pic_splits WHERE transaction_id = ?')->execute([$id]);
-        $pdo->prepare('DELETE FROM price_steps WHERE transaction_id = ?')->execute([$id]);
-        $pdo->prepare('DELETE FROM transaction_month_overrides WHERE transaction_id = ?')->execute([$id]);
+        $w = $pdo->prepare("SELECT * FROM deletion_requests WHERE property_id = ? AND status = 'menunggu' AND "
+            . ($skpId ? 'skp_id = ?' : 'skp_id IS NULL AND transaction_id = ?') . ' ORDER BY id LIMIT 1 FOR UPDATE');
+        $w->execute([$pid, $skpId ?: $id]);
+        $aju = $w->fetch(PDO::FETCH_ASSOC);
+        if (!$aju) {
+            $nk = $pdo->prepare('SELECT COALESCE(SUM(final_amount), 0) FROM transactions WHERE id IN ('
+                . implode(',', array_map(fn($x) => (int) $x['id'], $rantai['trx'])) . ')');
+            $nk->execute();
+            $pdo->prepare("INSERT INTO deletion_requests
+                (property_id, skp_id, transaction_id, doc_no, doc_type, module, client_name, master_code,
+                 periode, nilai, pic_name, alasan, jenis, status, requested_by, requested_user_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'menunggu',?,?)")
+                ->execute([
+                    $pid, $skpId ?: null, $id,
+                    $skpId ? ($rantai['dok']['skp_no'] ?: null) : 'Transaksi #' . $id,
+                    $rantai['dok']['doc_type'] ?? null, $trx['module'], $trx['company_name'] ?: null,
+                    mb_substr(implode(', ', array_column($rantai['trx'], 'master_code')), 0, 60),
+                    date('d/m/Y', strtotime($trx['start_date'])) . ' s/d ' . date('d/m/Y', strtotime($trx['end_date'])),
+                    (float) $nk->fetchColumn(), $trx['pic_name'] ?: null, $catat, $jenis, $pelaku,
+                    (int) ($_SESSION['user']['id'] ?? 0),
+                ]);
+            $aju = ['id' => (int) $pdo->lastInsertId(), 'skp_id' => $skpId, 'transaction_id' => $id, 'offer_id' => 0, 'alasan' => $catat];
+        }
+        [$nTrx, $nAlok, $rp] = _dr_hapus_satu($pdo, $pid, $aju, $pelaku);
+        if ($nTrx === 0) throw new RuntimeException('Transaksi ini baru saja dihapus orang lain.');
+        $pdo->prepare("UPDATE deletion_requests
+                          SET status = 'dihapus', decided_by = ?, decided_role = 'Super Admin', decided_at = NOW(),
+                              decision_note = ?, executed_by = ?, executed_at = NOW(), alokasi_dilepas = ?, rupiah_dilepas = ?
+                        WHERE id = ? AND property_id = ?")
+            ->execute([$pelaku, mb_substr($catat, 0, 500), $pelaku, $nAlok, $rp, (int) $aju['id'], $pid]);
         $pdo->commit();
     } catch (Throwable $e) {
-        $pdo->rollBack();
-        throw $e;
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        flash('Gagal menghapus: ' . $e->getMessage() . ' Tidak ada perubahan disimpan.');
+        redirect_to('transactions', ['module' => $trx['module']] + $balik);
     }
-    audit($pdo, 'soft_delete', 'transactions', (string) $id, [], (array) $trx);
-    flash('Transaksi #' . $id . ' berhasil dihapus.');
-    redirect_to('transactions', ['module' => $trx['module']]);
+    audit($pdo, 'soft_delete', 'transactions', (string) $id,
+        ['pengajuan' => (int) $aju['id'], 'dokumen' => $rantai['dok_nama'], 'penawaran' => $rantai['offer_no'],
+         'transaksi' => array_column($rantai['trx'], 'id'), 'rupiah_dilepas' => $rp], $trx);
+    $hapus = array_filter([$rantai['dok_nama'], $rantai['offer_no'] !== '' ? 'Penawaran ' . $rantai['offer_no'] : '', $nTrx . ' transaksi']);
+    flash('Terhapus: ' . implode(', ', $hapus) . '. '
+        . ($rp > 0 ? 'Income berkurang ' . money($rp) . '. ' : 'Income tidak berubah. ')
+        . 'Keliru? Pulihkan di Pengajuan Hapus Data, tab Riwayat.');
+    redirect_to('transactions', ['module' => $trx['module']] + $balik);
 }
 
 /**
@@ -553,47 +658,66 @@ function deleted_transactions_page(PDO $pdo): void
         http_response_code(403);
         exit('Akses ditolak.');
     }
-    $stmt = $pdo->prepare(
-        'SELECT t.*, c.company_name
-         FROM transactions t
-         LEFT JOIN master_clients c ON c.id = t.client_id
-         WHERE t.deleted_at IS NOT NULL AND t.property_id = ?
-         ORDER BY t.deleted_at DESC LIMIT 500'
-    );
-    $stmt->execute([current_property_id()]);
+    $pid = current_property_id();
+    $q   = trim((string) getv('q', ''));
+    $per = 25;
+    $par = [$pid];
+    $w   = 't.deleted_at IS NOT NULL AND t.property_id = ?';
+    if ($q !== '') {
+        $w .= ' AND ' . cari_sql($q, ['c.company_name', 'c.brand_name', 't.master_code', 't.pic_name', 't.cancel_reason', "CONCAT('#', t.id)"], $par);
+    }
+    $dari = 'FROM transactions t LEFT JOIN master_clients c ON c.id = t.client_id WHERE ' . $w;
+    $n = $pdo->prepare("SELECT COUNT(*) $dari");
+    $n->execute($par);
+    $total = (int) $n->fetchColumn();
+    $nHal  = max(1, (int) ceil($total / $per));
+    $hal   = min($nHal, max(1, (int) getv('page', 1)));
+    $stmt  = $pdo->prepare("SELECT t.*, c.company_name, c.brand_name $dari ORDER BY t.deleted_at DESC, t.id DESC LIMIT $per OFFSET " . (($hal - 1) * $per));
+    $stmt->execute($par);
     $rows = $stmt->fetchAll();
-    layout('Transaksi Dihapus', function () use ($rows) {
+
+    // Kolomnya kadang berisi e-mail, kadang nama. Akun operator ditulis
+    // jabatannya; akun yang menekan tombolnya tetap ada di Activity Log.
+    $orang = [];
+    foreach ($pdo->query("SELECT u.email, u.name, u.role, EXISTS (SELECT 1 FROM master_pic p WHERE p.user_id = u.id AND p.status = 'active') AS pelaku FROM users u")->fetchAll() as $u) {
+        $sebut = $u['role'] === 'superadmin' && !$u['pelaku'] ? 'Super Admin' : (string) $u['name'];
+        $orang[mb_strtolower((string) $u['email'])] = $orang[mb_strtolower((string) $u['name'])] = $sebut;
+    }
+
+    layout('Transaksi Dihapus', function () use ($rows, $q, $total, $nHal, $hal, $per, $orang) {
+        $modul = ['cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'];
         ?>
-        <p class="muted" style="margin-bottom:14px">Data berikut telah dihapus (soft delete). Tidak mempengaruhi dashboard. Hanya superadmin yang dapat melihat halaman ini.</p>
+        <div class="dft-alat">
+            <span class="muted">Transaksi di sini tidak lagi terhitung di laporan mana pun.</span>
+            <div class="kanan"><a class="btn light" href="?r=deletion_request&tab=riwayat">Pulihkan lewat Riwayat Hapus</a></div>
+        </div>
+        <form method="get" class="dft-saring">
+            <input type="hidden" name="r" value="deleted_transactions">
+            <?= dft_cari('q', $q, 'Cari client, perusahaan, unit, PIC, atau alasan', '?r=deleted_transactions') ?>
+            <button type="submit">Cari</button>
+        </form>
         <div class="table-wrap">
-            <table>
-                <thead>
-                    <tr>
-                        <th>ID</th><th>Modul</th><th>Kode</th><th>Client</th>
-                        <th>Tanggal</th><th>Total</th><th>PIC</th>
-                        <th>Dihapus Oleh</th><th>Waktu Hapus</th>
-                    </tr>
-                </thead>
+            <table class="dft mobile-cards">
+                <thead><tr><th>Unit</th><th>Client / Perusahaan</th><th>Periode sewa</th><th class="angka">Nilai</th><th>PIC</th><th>Alasan</th><th>Dihapus</th></tr></thead>
                 <tbody>
-                <?php if (empty($rows)): ?>
-                    <tr><td colspan="9" style="text-align:center;color:var(--muted);padding:24px">Belum ada transaksi yang dihapus.</td></tr>
+                <?php if (!$rows): ?>
+                    <tr class="mc-full"><td colspan="7" class="dft-kosong"><b><?= $q !== '' ? 'Tidak ada yang cocok' : 'Belum ada transaksi yang dihapus' ?></b><?= $q !== '' ? 'Coba kata yang lebih pendek.' : '' ?></td></tr>
                 <?php endif; ?>
-                <?php foreach ($rows as $row): ?>
-                    <tr style="opacity:.7">
-                        <td>#<?= h((string) $row['id']) ?></td>
-                        <td><span style="font-weight:700;text-transform:uppercase;font-size:11px"><?= h($row['module']) ?></span></td>
-                        <td><?= h($row['master_code']) ?></td>
-                        <td><?= h($row['company_name'] ?? '-') ?></td>
-                        <td><?= h($row['start_date'] . ' s/d ' . $row['end_date']) ?></td>
-                        <td><?= money($row['final_amount']) ?></td>
-                        <td><?= h($row['pic_name'] ?? '-') ?></td>
-                        <td style="color:var(--accent);font-weight:600"><?= h($row['deleted_by'] ?? '-') ?></td>
-                        <td><?= h($row['deleted_at']) ?></td>
+                <?php foreach ($rows as $row): $oleh = trim((string) $row['deleted_by']); ?>
+                    <tr>
+                        <td data-label="Unit"><?= unit_html($row['master_code'], $q) ?><span class="kecil rapat"><?= h($modul[$row['module']] ?? $row['module']) ?> · #<?= (int) $row['id'] ?></span></td>
+                        <td data-label="Client"><?= klien_html($row['brand_name'], $row['company_name'], $q) ?></td>
+                        <td data-label="Periode sewa"><?= h(periode_teks($row['start_date'], $row['end_date'])) ?></td>
+                        <td data-label="Nilai" class="angka"><?= money($row['final_amount']) ?></td>
+                        <td data-label="PIC"><?= cari_tandai($row['pic_name'] ?: '—', $q) ?></td>
+                        <td data-label="Alasan"><?= cari_tandai($row['cancel_reason'] ?: '—', $q) ?></td>
+                        <td data-label="Dihapus"><?= h($orang[mb_strtolower($oleh)] ?? ($oleh ?: '—')) ?><span class="kecil rapat"><?= h(tgl_teks($row['deleted_at']) . date(' H:i', strtotime((string) $row['deleted_at']))) ?></span></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
             </table>
         </div>
+        <?= dft_halaman($hal, $nHal, $total, $per, fn(int $h) => '?' . http_build_query(array_filter(['r' => 'deleted_transactions', 'q' => $q, 'page' => $h > 1 ? $h : null]))) ?>
         <?php
     });
 }
@@ -2769,7 +2893,7 @@ function allocation_detail(PDO $pdo): void
     $id = (int) getv('id');
     $stmt = $pdo->prepare(
         'SELECT t.*, (' . recurring_match_sql('t') . ') AS is_recurring,
-                c.company_name, cc.name cp_name, cc.phone cp_phone
+                c.company_name, c.brand_name, cc.name cp_name, cc.phone cp_phone
          FROM transactions t
          LEFT JOIN master_clients c ON c.id = t.client_id
          LEFT JOIN master_client_contacts cc ON cc.id = t.contact_id
@@ -2987,7 +3111,7 @@ function allocation_detail(PDO $pdo): void
             <?php $moduleLabel = ['cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang']; ?>
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap">
                 <div>
-                    <h2><?= h($trx['company_name'] ?? '-') ?> <span class="badge"><?= h($moduleLabel[$trx['module']] ?? $trx['module']) ?></span><?php
+                    <h2><?= h(klien_teks($trx['brand_name'], $trx['company_name'])) ?> <span class="badge"><?= h($moduleLabel[$trx['module']] ?? $trx['module']) ?></span><?php
                         if (($trx['billing_method'] ?? '') === 'spread' || !empty($trx['recurring_flag'])): ?> <span class="badge" style="background:var(--accent-light,#e8f4ff);color:var(--accent,#2563eb)">Recurring</span><?php
                         elseif (!empty($trx['is_recurring'])): ?> <span class="badge" title="Terdeteksi otomatis: pola berulang (unit+klien sama, bulan bersebelahan)" style="background:#fef3c7;color:#92400e">Recurring otomatis</span><?php
                         endif; ?></h2>
@@ -3527,7 +3651,7 @@ function transaction_history_page(PDO $pdo): void
 {
     $id = (int) getv('id');
     $stmt = $pdo->prepare(
-        'SELECT t.*, c.company_name FROM transactions t
+        'SELECT t.*, c.company_name, c.brand_name FROM transactions t
          LEFT JOIN master_clients c ON c.id = t.client_id WHERE t.id = ? AND t.property_id = ?'
     );
     $stmt->execute([$id, current_property_id()]);
@@ -3558,7 +3682,7 @@ function transaction_history_page(PDO $pdo): void
         <div class="panel" style="margin-bottom:14px">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
                 <div>
-                    <h2><?= h($trx['company_name'] ?? '-') ?> <span class="badge"><?= h($moduleLabel[$trx['module']] ?? $trx['module']) ?></span></h2>
+                    <h2><?= h(klien_teks($trx['brand_name'], $trx['company_name'])) ?> <span class="badge"><?= h($moduleLabel[$trx['module']] ?? $trx['module']) ?></span></h2>
                     <p class="muted"><?= h($trx['master_code']) ?> · <?= h($trx['start_date'] . ' s/d ' . $trx['end_date']) ?></p>
                 </div>
                 <a class="btn light" href="?r=allocation_detail&id=<?= $id ?>">← Kembali ke Detail</a>
@@ -3701,10 +3825,10 @@ function transaction_overlaps_page(PDO $pdo): void
     $stmt = $pdo->prepare(
         "SELECT t1.id id1, t1.module, t1.master_code,
                 t1.start_date start1, t1.end_date end1,
-                COALESCE(c1.company_name, '-') client1, COALESCE(t1.pic_name, '-') pic1,
+                c1.company_name client1, c1.brand_name brand1, COALESCE(t1.pic_name, '-') pic1,
                 t2.id id2,
                 t2.start_date start2, t2.end_date end2,
-                COALESCE(c2.company_name, '-') client2, COALESCE(t2.pic_name, '-') pic2,
+                c2.company_name client2, c2.brand_name brand2, COALESCE(t2.pic_name, '-') pic2,
                 -- Lama tabrakannya: yang bertabrakan 3 bulan jelas bukan unit
                 -- yang kebetulan dibagi slot, dan harus ditangani lebih dulu.
                 DATEDIFF(LEAST(t1.end_date, t2.end_date), GREATEST(t1.start_date, t2.start_date)) + 1 hari_tabrak,
@@ -3866,7 +3990,7 @@ function transaction_overlaps_page(PDO $pdo): void
                 <div style="border:1px solid #FCA5A5;border-radius:10px;padding:13px 15px;margin-bottom:12px;background:#FFFBFB">
                     <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;justify-content:space-between">
                         <div style="font-size:14px;font-weight:700;color:#0F2A3F">
-                            <?= h($cl['company_name'] ?? '—') ?><?= !empty($cl['brand']) ? ' <span style="font-weight:400;color:var(--muted)">· ' . h($cl['brand']) . '</span>' : '' ?>
+                            <?= h(klien_teks($cl['brand'] ?? '', $cl['company_name'] ?? '', '—')) ?>
                         </div>
                         <div style="font-size:12.5px;font-weight:800;color:#991B1B;white-space:nowrap">
                             tercatat <?= $n ?>&times; &middot; kelebihan Rp <?= number_format($lebih, 0, ',', '.') ?>
@@ -3976,9 +4100,9 @@ function transaction_overlaps_page(PDO $pdo): void
                                 <span style="font-weight:700;color:<?= $ht >= 15 ? '#b91c1c' : ($ht >= 2 ? '#b45309' : '#64748b') ?>"><?= $ht ?> hari</span><br>
                                 <span style="font-size:11.5px;color:#475569"><?= h($tglID($row['tabrak_mulai'] ?? '')) ?> &ndash; <?= h($tglID($row['tabrak_akhir'] ?? '')) ?></span>
                             </td>
-                            <?php foreach ([['id1','client1','pic1','start1','end1'], ['id2','client2','pic2','start2','end2']] as [$ki,$kc,$kp,$ks,$ke]): ?>
+                            <?php foreach ([['id1','client1','brand1','pic1','start1','end1'], ['id2','client2','brand2','pic2','start2','end2']] as [$ki,$kc,$kb,$kp,$ks,$ke]): ?>
                             <td>
-                                <div><strong><?= h($row[$kc]) ?></strong></div>
+                                <?= klien_html($row[$kb], $row[$kc]) ?>
                                 <div style="font-size:11.5px;color:#475569">PIC <strong><?= h($row[$kp]) ?></strong>
                                     &middot; <?= h($tglID($row[$ks])) ?> &ndash; <?= h($tglID($row[$ke])) ?></div>
                                 <a class="btn light" style="padding:2px 8px;font-size:11px;margin-top:4px;display:inline-block"
@@ -4010,7 +4134,7 @@ function transaction_overlap_check(PDO $pdo): void
     }
 
     $stmt = $pdo->prepare(
-        "SELECT t.id, t.start_date, t.end_date, COALESCE(c.company_name, '-') company_name, COALESCE(t.pic_name, '-') pic_name
+        "SELECT t.id, t.start_date, t.end_date, c.company_name, c.brand_name, COALESCE(t.pic_name, '-') pic_name
          FROM transactions t
          LEFT JOIN master_clients c ON c.id = t.client_id
          WHERE t.master_code = ?
@@ -4023,6 +4147,7 @@ function transaction_overlap_check(PDO $pdo): void
          LIMIT 10"
     );
     $stmt->execute([$masterCode, $pid, $endDate, $startDate, $excludeId, $excludeId]);
-    echo json_encode(['overlaps' => $stmt->fetchAll()]);
+    $bentrok = array_map(fn($o) => ['company_name' => klien_teks($o['brand_name'], $o['company_name'])] + $o, $stmt->fetchAll());
+    echo json_encode(['overlaps' => $bentrok]);
     exit;
 }

@@ -1315,3 +1315,167 @@ select:focus { transform: none; }
 .app form.toolbar .btn, .app form.toolbar button { padding-top: 0; padding-bottom: 0; }
 .app form.toolbar .btn.light { background: #F1F5F9; color: var(--ink2); border: 1px solid var(--line); }
 .app form.toolbar .btn.light:hover { background: #E2E8F0; }
+
+/* =====================================================================
+   DAFTAR — satu gaya untuk semua halaman bertabel (kelas "dft").
+   Urutannya selalu sama: tombol, tab, saringan, tabel, nomor halaman.
+   Fungsinya di app/daftar.php.
+   ===================================================================== */
+
+/* Nama client: brand tebal, nama perusahaan di bawahnya */
+.klien { min-width: 0; line-height: 1.35; overflow-wrap: anywhere; }
+td > .klien { min-width: 128px; }
+.klien b { display: block; font-weight: 700; color: var(--ink); }
+.klien span { display: block; font-size: 12.5px; color: #55647A; }
+mark { background: #FDE68A; color: inherit; border-radius: 3px; padding: 0 1px; }
+
+/* Baris tombol di atas daftar */
+.dft-alat { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.dft-alat > .kanan { margin-left: auto; display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Tab status */
+.dft-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-bottom: 14px; overflow-x: auto; }
+.dft-tabs a { display: inline-flex; align-items: center; gap: 7px; padding: 10px 14px; margin-bottom: -1px;
+    font-size: 13.5px; font-weight: 600; color: var(--ink2); white-space: nowrap; border-bottom: 2px solid transparent; }
+.dft-tabs a:hover { color: var(--ink); }
+.dft-tabs a.aktif { color: var(--primary-dark); border-bottom-color: var(--primary); }
+.dft-tabs a i { font-style: normal; font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 9px; background: #E4E9F0; color: var(--ink2); }
+.dft-tabs a.aktif i { background: var(--soft); color: var(--primary-dark); }
+.dft-tabs a.penting i { background: #DC2626; color: #fff; }
+
+/* Pemberitahuan di atas daftar */
+.dft-info { display: block; margin-bottom: 14px; padding: 10px 14px; border-radius: var(--r); font-size: 13px; line-height: 1.55;
+    border: 1px solid #FDE68A; background: #FFFBEB; color: #854D0E; }
+.dft-info.merah { border-color: #FECACA; background: #FEF2F2; color: #991B1B; }
+.dft-info u { white-space: nowrap; }
+
+/* Saringan: satu kartu, kotak cari paling lebar */
+.dft-saring { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; background: #fff; border: 1px solid var(--line);
+    border-radius: var(--r-lg); padding: 10px 12px; margin-bottom: 12px; }
+.dft-saring select, .dft-saring input, .dft-saring button, .dft-saring > .btn { width: auto; height: 38px; padding-top: 0; padding-bottom: 0; }
+.dft-saring .btn.light { background: #F1F5F9; color: var(--ink2); border-color: var(--line); }
+.dft-saring label { display: flex; align-items: center; gap: 7px; margin: 0; font-size: 12.5px; color: var(--muted); }
+.dft-saring label input { width: 128px; }
+.dft-cari { position: relative; flex: 1 1 280px; min-width: 200px; }
+.dft-cari input { width: 100%; padding-left: 36px; padding-right: 32px;
+    background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%237B8A9C' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='m11 11 3.5 3.5'/%3E%3C/svg%3E") no-repeat 12px center; }
+.dft-cari input::-webkit-search-cancel-button { display: none; }
+.dft-cari a { position: absolute; right: 5px; top: 5px; width: 28px; height: 28px; display: grid; place-items: center;
+    border-radius: 7px; font-size: 18px; color: var(--muted); }
+.dft-cari.layar { max-width: 420px; margin-bottom: 12px; }
+.dft-cari input { text-overflow: ellipsis; }
+.dft-nihil { padding: 18px 2px; }
+tr[hidden], .rnw-card[hidden] { display: none !important; }
+.dft-cari a:hover { background: #F1F5F9; color: var(--ink); }
+.dft-seg { display: inline-flex; flex-wrap: wrap; gap: 2px; background: #EEF2F7; border-radius: var(--r); padding: 3px; }
+.dft-seg a { padding: 6px 11px; border-radius: 8px; font-size: 12.5px; font-weight: 600; color: var(--ink2); white-space: nowrap; }
+.dft-seg a:hover { color: var(--ink); }
+.dft-seg a.aktif { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(15,22,35,.14); }
+
+/* Tabelnya */
+.dft th { text-transform: none; letter-spacing: 0; font-size: 12.5px; color: #55647A; padding: 10px 12px; }
+.dft td { padding: 10px 12px; font-size: 13px; line-height: 1.45; }
+.dft td b, .dft .kuat { color: var(--ink); }
+.dft .kecil { display: block; font-size: 12px; color: var(--muted); }
+.dft .rapat { white-space: nowrap; }
+.dft .angka { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dft td.angka { color: var(--ink); font-weight: 600; }
+.dft td.angka .kecil { font-weight: 400; }
+.dft .tengah { text-align: center; }
+.dft.padat th, .dft.padat td { padding-left: 8px; padding-right: 8px; }
+.dft.padat td > .klien { min-width: 118px; }
+.dft.padat .angka .kecil { white-space: normal; }
+.dft .sebaris { white-space: nowrap; }
+/* Panel rincian sebuah baris: tulisan biasa, bukan gaya baris subtotal. */
+.main table.dft > tbody > tr.mon-rinci > td { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 13px; }
+.main table.dft tr.mon-rinci table, .main table.dft tr.mon-rinci table td { background: none; border: 0; box-shadow: none; }
+.main table.dft tr.mon-rinci table { min-width: 0; }
+.main table.dft tr.mon-rinci table td { white-space: normal !important; }
+.dft td:has(> .awas) { min-width: 124px; }
+.dft td.ringkas { line-height: 1.5; }
+.dft th a { color: inherit; border-bottom: 1px dotted #B6C2D1; }
+.dft th a.aktif { color: var(--primary-dark); border-bottom-color: var(--primary); }
+.dft .awas { display: block; font-size: 12px; font-weight: 600; color: #92400E; }
+.dft .awas.merah { color: #B91C1C; }
+.dft .awas.hijau { color: #166534; }
+.dft .awas.biru { color: #0369A1; }
+.dft tr[data-href] { cursor: pointer; }
+.dft td.dft-kosong { padding: 36px 16px; text-align: center; font-weight: 400; font-size: 13.5px; line-height: 1.7; color: var(--muted);
+    background: #fff; text-transform: none; letter-spacing: 0; border-top: 0; }
+.dft td.dft-kosong > b { display: block; font-size: 14.5px; }
+.pil { display: inline-block; padding: 2px 9px; border-radius: 9px; font-size: 11.5px; font-weight: 700; line-height: 1.5; white-space: nowrap;
+    background: #F1F5F9; color: #334155; }
+
+/* Tombol di baris: kecil, dan melipat ke bawah, bukan mendorong tabel keluar layar */
+.dft-aksi { display: flex; flex-wrap: wrap; gap: 5px; }
+.dft-aksi.satu { flex-wrap: nowrap; }
+.dft a:hover > b { color: var(--primary-dark); text-decoration: underline; }
+.dft-aksi .btn, .dft-aksi button { padding: 5px 10px; min-height: 30px; font-size: 12.5px; border-radius: 8px; box-shadow: none; white-space: nowrap; }
+.dft-aksi .btn:hover, .dft-aksi button:hover { transform: none; }
+.dft-aksi .btn.light { background: #fff; color: var(--ink2); border: 1px solid #D5DCE6; }
+.dft-aksi .btn.light:hover { border-color: var(--primary); color: var(--primary-dark); opacity: 1; }
+.dft-aksi .btn.utama { background: var(--soft); border-color: #A7DDD6; color: var(--primary-dark); }
+.dft-aksi .btn.bahaya { background: #fff; border: 1px solid #FECACA; color: #B91C1C; }
+.dft-aksi .btn.bahaya:hover { background: #FEF2F2; opacity: 1; }
+
+/* Nomor halaman */
+.dft-hal { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+.dft-hal b { color: var(--ink); }
+.dft-hal nav { display: flex; flex-wrap: wrap; gap: 4px; }
+.dft-hal nav > * { min-width: 34px; height: 34px; padding: 0 9px; display: inline-flex; align-items: center; justify-content: center;
+    border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--ink2); font-size: 13px; font-weight: 600; }
+.dft-hal nav > a:hover { border-color: var(--primary); color: var(--primary-dark); }
+.dft-hal nav > .aktif { background: var(--primary); border-color: var(--primary); color: #fff; }
+.dft-hal nav > .mati { opacity: .4; }
+.dft-hal nav > .titik { border: 0; background: none; min-width: 16px; padding: 0; }
+
+/* Dialog konfirmasi hapus */
+.dft-dialog { margin: auto; border: 0; border-radius: 14px; padding: 22px; width: min(480px, calc(100vw - 32px)); color: var(--ink2);
+    box-shadow: 0 24px 60px rgba(15,22,35,.28); }
+.dft-dialog::backdrop { background: rgba(15,22,35,.45); }
+.dft-dialog h3 { margin: 0 0 4px; font-size: 17px; }
+.dft-dialog ul { list-style: none; margin: 14px 0; border: 1px solid var(--line); border-radius: var(--r); }
+.dft-dialog li { display: flex; justify-content: space-between; gap: 14px; padding: 9px 13px; font-size: 13.5px; border-top: 1px solid var(--line); }
+.dft-dialog li:first-child { border-top: 0; }
+.dft-dialog li b { color: var(--ink); text-align: right; overflow-wrap: anywhere; }
+.dft-dialog .dft-info { margin: 0 0 12px; }
+.dft-dialog .dft-info:empty { display: none; }
+.dft-dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.dft-dialog footer .btn.warn { background: #B91C1C; box-shadow: none; }
+
+@media (max-width: 768px) {
+    .dft-alat > .kanan { margin-left: 0; }
+    .dft-saring > * { flex: 1 1 100%; }
+    .dft-saring > .dft-cari { flex: 1 1 0; }
+    .dft-saring > .dft-cari + button { flex: 0 0 auto; width: auto; }
+    td > .klien { min-width: 0; }
+    .dft-saring > label { flex: 1 1 calc(50% - 5px); }
+    .dft-saring select, .dft-saring input, .dft-saring button, .dft-saring > .btn, .dft-saring label input { height: 44px; width: 100%; min-width: 0; justify-content: center; }
+    .dft-saring > .dft-cari + button { width: auto; }
+    .dft-cari a { top: 8px; }
+    .dft-seg { display: flex; }
+    .dft-seg a { flex: 1 1 auto; text-align: center; padding: 9px 11px; }
+    .dft-aksi .btn, .dft-aksi button { min-height: 40px; padding: 8px 13px; font-size: 13.5px; }
+    .dft-hal nav > * { min-width: 40px; height: 40px; }
+    /* Kartu dua kolom: judul kecil di atas isinya, client dan tombol selebar kartu */
+    .main table.dft.mobile-cards > tbody > tr { display: grid; grid-template-columns: 1fr 1fr; gap: 0 14px; padding: 8px 14px; }
+    .main table.dft.mobile-cards > tbody > tr > td { display: block; min-width: 0; padding: 6px 0; border: 0; text-align: left; white-space: normal; }
+    .main table.dft.mobile-cards > tbody > tr > td::before { display: block; margin-bottom: 1px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+    .main table.dft.mobile-cards > tbody > tr > td:empty { display: none; }
+    .main table.dft.mobile-cards > tbody > tr > td:has(.klien), .main table.dft.mobile-cards > tbody > tr > td:has(.dft-aksi),
+    .main table.dft.mobile-cards > tbody > tr > td.lebar, .main table.dft.mobile-cards > tbody > tr > td[colspan] { grid-column: 1 / -1; }
+    .main table.dft.mobile-cards > tbody > tr > td:has(.klien) { order: -1; font-size: 15px; }
+    .main table.dft.mobile-cards > tbody > tr > td:has(.klien)::before, .main table.dft.mobile-cards > tbody > tr > td:has(.dft-aksi)::before { display: none; }
+    .main table.dft.mobile-cards tr[data-href] { cursor: auto; }
+    .main table.dft.mobile-cards .badge { white-space: normal !important; }
+    .main table.dft.mobile-cards > tbody > tr > td:has(> .mon-buka) { grid-column: 1 / -1; order: 9; text-align: left !important; }
+    .main table.dft.mobile-cards .mon-buka { min-height: 40px; padding: 8px 14px !important; }
+    .main table.dft.mobile-cards .mon-buka::after { content: " Rincian"; }
+    /* Tabel kecil di dalam rincian sebuah baris (mis. perjalanan dokumen di
+       Monitoring) tetap daftar biasa, bukan ikut pecah jadi kartu. */
+    .main table.dft.mobile-cards > tbody > tr.mon-rinci > td { padding: 12px 2px !important; }
+    .main table.mobile-cards td table:not(.mobile-cards) { display: table; width: 100%; min-width: 0; }
+    .main table.mobile-cards td table:not(.mobile-cards) tr { display: table-row; padding: 0; border: 0; background: none; box-shadow: none; }
+    .main table.mobile-cards td table:not(.mobile-cards) td { display: table-cell; min-height: 0; border: 0; font-size: 13px; text-align: left;
+        text-transform: none; letter-spacing: 0; font-weight: 400; white-space: normal !important; }
+}

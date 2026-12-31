@@ -148,12 +148,12 @@ function _recurring_list_page(PDO $pdo): void
                 <div style="font-weight:600;color:var(--ink)">Tidak ada kandidat ditemukan</div>
             </div>
         <?php else: ?>
+        <?= dft_cari_layar('#rcTabel tbody tr', 'Cari client, perusahaan, unit, atau PIC') ?>
         <div class="table-wrap">
-            <table style="font-size:12px">
+            <table class="dft padat" id="rcTabel">
                 <thead>
                     <tr>
                         <th>Unit</th>
-                        <th>Modul</th>
                         <th>Properti</th>
                         <th>Client</th>
                         <th>PIC</th>
@@ -170,20 +170,16 @@ function _recurring_list_page(PDO $pdo): void
                     $isHigh = (int)$row['stddev_amount'] === 0;
                 ?>
                     <tr>
-                        <td style="font-weight:600"><?= h($row['master_code']) ?></td>
-                        <td><span style="font-size:11px;font-weight:700;text-transform:uppercase"><?= h($row['module']) ?></span></td>
+                        <td><?= unit_html($row['master_code']) ?><span class="kecil"><?= h(['cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'][$row['module']] ?? $row['module']) ?></span></td>
                         <td style="color:var(--muted)"><?= h($row['property_name']) ?></td>
                         <td>
-                            <?= h($row['company_name'] ?? '-') ?>
-                            <?php if (!empty($row['brand_name'])): ?>
-                                <br><span style="font-size:11px;color:var(--muted)"><?= h($row['brand_name']) ?></span>
-                            <?php endif; ?>
+                            <?= klien_html($row['brand_name'], $row['company_name']) ?>
                         </td>
                         <td style="color:var(--muted)"><?= h($row['pic_name'] ?? '-') ?></td>
                         <td style="text-align:center;font-weight:700"><?= $row['jumlah_bulan'] ?></td>
                         <td style="white-space:nowrap;color:var(--muted)"><?= h($row['period_awal']) ?> – <?= h($row['period_akhir']) ?></td>
-                        <td style="text-align:right"><?= money($row['avg_amount']) ?></td>
-                        <td style="text-align:right;font-weight:600"><?= money($row['total_amount']) ?></td>
+                        <td class="angka" style="font-weight:400"><?= money($row['avg_amount']) ?></td>
+                        <td class="angka"><?= money($row['total_amount']) ?></td>
                         <td style="text-align:center">
                             <?php if ($isHigh): ?>
                                 <span style="background:#d1fae5;color:#065f46;font-size:10px;font-weight:700;padding:2px 8px;border-radius:99px">High</span>
@@ -303,7 +299,7 @@ function _recurring_review_page(PDO $pdo): void
             <div class="form-grid">
                 <div>
                     <label>Client</label>
-                    <input type="text" value="<?= h($first['company_name'] ?? '-') ?><?= !empty($first['brand_name']) ? ' (' . h($first['brand_name']) . ')' : '' ?>" disabled style="background:#f8fafc">
+                    <input type="text" value="<?= h(klien_teks($first['brand_name'] ?? '', $first['company_name'] ?? '')) ?>" disabled style="background:#f8fafc">
                 </div>
                 <div>
                     <label>Unit / Kode Master</label>

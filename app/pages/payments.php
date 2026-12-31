@@ -50,7 +50,7 @@ function _pay_query(PDO $pdo, bool $semuaBaris): array
     // sampai ketemu, seperti membuka buku — jadi abjad nama yang jadi bawaan,
     // bukan tanggal mulai seperti sebelumnya.
     $urutKolom = [
-        'penyewa'  => 'x.company_name', 'unit' => 'x.master_code', 'kontrak' => 'x.contract_no',
+        'penyewa'  => "COALESCE(NULLIF(x.brand_name, ''), x.company_name)", 'unit' => 'x.master_code', 'kontrak' => 'x.contract_no',
         'mulai'    => 'x.start_date',   'pic'  => 'x.pic_name',    'tagihan' => 'x.tagihan',
         'terbayar' => 'x.terbayar',     'sisa' => '(x.tagihan - x.terbayar)',
         'invoice'  => 'x.invoice_no',   'status' => 'x.bayar_status',
@@ -77,9 +77,7 @@ function _pay_query(PDO $pdo, bool $semuaBaris): array
     // sana — ia hasil sub-select, bukan kolom tabel.
     $cariSql = '';
     if ($cari !== '') {
-        $cariSql = '(x.company_name LIKE :q1 OR x.brand_name LIKE :q2 OR x.master_code LIKE :q3
-                     OR x.invoice_no LIKE :q4 OR x.contract_no LIKE :q5)';
-        foreach (['q1', 'q2', 'q3', 'q4', 'q5'] as $k) $params[":$k"] = "%$cari%";
+        $cariSql = cari_sql($cari, ['x.company_name', 'x.brand_name', 'x.master_code', 'x.invoice_no', 'x.contract_no'], $params, 'q');
     }
     $syaratStatus = $status === 'lewat' ? 'x.bayar_lewat = 1' : ($status !== '' ? 'x.bayar_status = :status' : '');
     $gabung = fn(array $a) => ($a = array_filter($a)) ? ' WHERE ' . implode(' AND ', $a) : '';
@@ -176,7 +174,7 @@ function payments_page(PDO $pdo): void
             <div><label class="muted">PIC</label>
                 <select name="pic"><option value="">Semua</option>
                     <?php foreach ($pics as $p): ?><option <?= $f['pic'] === $p ? 'selected' : '' ?>><?= h($p) ?></option><?php endforeach; ?></select></div>
-            <div><label class="muted">Cari</label><input type="text" name="q" value="<?= h($f['q']) ?>" placeholder="Nama, unit, no. kontrak, invoice" style="width:220px"></div>
+            <div><label class="muted">Cari</label><input type="text" name="q" value="<?= h($f['q']) ?>" placeholder="Client, perusahaan, unit, invoice" style="width:220px"></div>
             <input type="hidden" name="sort" value="<?= h($f['sort']) ?>"><input type="hidden" name="dir" value="<?= h($f['dir']) ?>">
             <button type="submit">Terapkan</button>
             <a class="btn light" href="?r=payments&period=semua">Semua periode</a>
@@ -235,29 +233,28 @@ function payments_page(PDO $pdo): void
             <a class="btn <?= $f['status'] === 'lewat' ? '' : 'light' ?>" href="<?= h($qs(['status' => 'lewat', 'page' => ''])) ?>" style="color:#B91C1C">Lewat tempo (<?= (int) $sum['n_lewat'] ?>)</a>
         </div>
 
-        <div class="table-wrap"><table>
+        <div class="table-wrap"><table class="dft padat">
             <?php
             // Judul kolom bisa diklik untuk mengurutkan. Panah menandai kolom yang
             // sedang dipakai, supaya jelas daftar ini sedang urut menurut apa.
-            $th = function (string $label, string $key, string $rata = 'left') use ($f, $qs) {
+            $th = function (string $label, string $key) use ($f, $qs): string {
                 $aktif = $f['sort'] === $key;
                 $balik = ($aktif && $f['dir'] === 'asc') ? 'desc' : 'asc';
                 $panah = $aktif ? ($f['dir'] === 'asc' ? ' ▲' : ' ▼') : '';
-                echo '<th style="text-align:' . $rata . ';white-space:nowrap"><a href="'
-                   . h($qs(['sort' => $key, 'dir' => $balik, 'page' => ''])) . '" title="Urutkan menurut '
-                   . h(mb_strtolower($label)) . '" style="color:inherit;text-decoration:none;border-bottom:1px dotted #CBD5E1'
-                   . ($aktif ? ';font-weight:800;border-bottom-color:#0F766E' : '') . '">' . h($label) . $panah . '</a></th>';
+                return '<a class="sebaris' . ($aktif ? ' aktif' : '') . '" href="' . h($qs(['sort' => $key, 'dir' => $balik, 'page' => '']))
+                   . '" title="Urutkan menurut ' . h(mb_strtolower($label)) . '">' . h($label) . $panah . '</a>';
             };
             ?>
             <thead><tr>
-                <?php $th('Unit', 'unit'); $th('No. Kontrak', 'kontrak'); $th('Penyewa', 'penyewa'); ?>
-                <?php $th('Periode sewa', 'mulai'); $th('PIC', 'pic'); $th('Tagihan', 'tagihan', 'right'); ?>
-                <?php $th('Terbayar', 'terbayar', 'right'); $th('Sisa', 'sisa', 'right'); ?>
-                <?php $th('Invoice', 'invoice'); $th('Status', 'status'); ?>
-                <th></th></tr></thead>
+                <th><?= $th('Unit', 'unit') ?></th><th><?= $th('Client / Perusahaan', 'penyewa') ?></th>
+                <th><?= $th('Periode', 'mulai') ?> / <?= $th('PIC', 'pic') ?></th>
+                <th class="angka"><?= $th('Tagihan', 'tagihan') ?></th>
+                <th class="angka"><?= $th('Terbayar', 'terbayar') ?> / <?= $th('Sisa', 'sisa') ?></th>
+                <th><?= $th('Kontrak', 'kontrak') ?> / <?= $th('Invoice', 'invoice') ?></th>
+                <th><?= $th('Status', 'status') ?></th><th></th></tr></thead>
             <tbody>
             <?php if (!$d['rows']): ?>
-                <tr><td colspan="11" style="text-align:center;color:var(--muted);padding:24px">Tidak ada transaksi yang sesuai saringan.</td></tr>
+                <tr><td colspan="8" class="dft-kosong"><b>Tidak ada transaksi yang sesuai saringan</b></td></tr>
             <?php endif; ?>
             <?php foreach ($d['rows'] as $r):
                 $sisaR = (float) $r['tagihan'] - (float) $r['terbayar'];
@@ -268,13 +265,9 @@ function payments_page(PDO $pdo): void
                 <tr>
                     <td><b><?= h($r['unit_name'] !== '' ? $r['unit_name'] : $r['master_code']) ?></b>
                         <br><span class="muted" style="font-size:11px"><?= h($r['master_code']) ?> &middot; <?= h($modLabel[$r['module']] ?? $r['module']) ?></span></td>
-                    <td style="white-space:nowrap">
-                        <?php if (!empty($r['contract_no'])): ?><b><?= h($r['contract_no']) ?></b>
-                        <?php else: ?><span class="muted" title="Nomor kontrak diisi Departemen Legal saat menyetujui Permintaan Kontrak">—</span><?php endif; ?>
-                    </td>
-                    <td><?= h($r['company_name'] ?? '-') ?><?= !empty($r['brand_name']) ? '<br><span class="muted" style="font-size:11px">' . h($r['brand_name']) . '</span>' : '' ?></td>
-                    <td style="white-space:nowrap"><?= h($r['start_date']) ?><br><span class="muted" style="font-size:11px">s/d <?= h($r['end_date']) ?></span></td>
-                    <td><?= h($r['pic_name'] ?? '-') ?></td>
+                    <td><?= klien_html($r['brand_name'], $r['company_name'], $f['q']) ?></td>
+                    <td><?= h(periode_teks($r['start_date'], $r['end_date'])) ?>
+                        <span class="kecil">PIC <b><?= h($r['pic_name'] ?? '-') ?></b></span></td>
                     <?php
                     // Rincian komponen dipakai dua kali (baris biasa & baris
                     // terbagi), jadi judul tooltipnya dirangkai sekali di sini.
@@ -285,23 +278,22 @@ function payments_page(PDO $pdo): void
                     $labelPlus = '+PPN' . ((float) $r['k_listrik'] > 0 ? '+listrik' : '')
                         . ((float) $r['k_deposit'] > 0 ? '+deposit' : '');
                     ?>
-                    <td style="text-align:right">
+                    <td class="angka">
                         <?php if (!empty($r['bagi_pakai'])): ?>
                             <?php /* Kontrak recurring: yang ditagih bulan ini hanya porsinya.
                                      Nilai kontrak penuh tetap disebut di bawahnya supaya tidak
                                      terlihat seperti angka yang berubah sendiri. */ ?>
                             <?= money($r['bagi_porsi']) ?>
-                            <br><span class="muted" style="font-size:11px;white-space:nowrap">porsi <?= h(pembayaran_nama_bulan($f['period'])) ?>
-                                &middot; dari <?= h(money($r['tagihan'])) ?></span>
-                            <br><span style="display:inline-block;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:4px;
+                            <span class="kecil">porsi <?= h(pembayaran_nama_bulan($f['period'])) ?></span>
+                            <span class="kecil">dari <?= h(money($r['tagihan'])) ?></span>
+                            <span style="display:inline-block;font-size:10.5px;font-weight:700;padding:1px 7px;border-radius:4px;
                                          background:#EDE9FE;color:#6D28D9;white-space:nowrap"
                                   title="Nilai kontrak <?= h(money($r['tagihan'])) ?> dibagi ke <?= (int) $r['bagi_n'] ?> bulan pengakuan.&#10;Angka di atas hanya bagian <?= h(pembayaran_nama_bulan($f['period'], true)) ?>.<?= $tambahan > 0.5 ? '&#10;&#10;' . h($ketKomponen) : '' ?>">terbagi
                                 <?= (int) $r['bagi_n'] ?> bulan</span>
                         <?php else: ?>
                             <?= money($r['tagihan']) ?>
                             <?php if ($tambahan > 0.5): ?>
-                                <br><span class="muted" style="font-size:11px;white-space:nowrap" title="<?= h($ketKomponen) ?>">
-                                    <?= h($labelPlus) ?> &rarr; <?= h(money($r['k_perkiraan'])) ?></span>
+                                <span class="kecil" title="<?= h($ketKomponen) ?>"><?= h($labelPlus) ?> <span class="sebaris">&rarr; <?= h(money($r['k_perkiraan'])) ?></span></span>
                             <?php endif; ?>
                             <?php if ((int) ($r['bagi_n'] ?? 0) === 0): ?>
                                 <?php /* Transaksi tanpa baris alokasi tidak pernah masuk Laporan
@@ -311,41 +303,39 @@ function payments_page(PDO $pdo): void
                                       title="Transaksi ini belum punya pembagian bulan, jadi nilainya tidak masuk Laporan PIC maupun Dashboard. Buka lalu simpan ulang transaksinya.">⚠ belum masuk laporan</span>
                             <?php endif; ?>
                         <?php endif; ?></td>
-                    <td style="text-align:right">
+                    <?php $sisaBulan = (float) ($r['tagihan_bulan'] ?? 0) - (float) ($r['terbayar_bulan'] ?? 0); ?>
+                    <td class="angka">
                         <?php if (!empty($r['bagi_pakai'])): ?>
                             <?= money($r['terbayar_bulan']) ?>
-                            <br><span class="muted" style="font-size:11px;white-space:nowrap">untuk <?= h(pembayaran_nama_bulan($f['period'])) ?></span>
+                            <span class="kecil">untuk <?= h(pembayaran_nama_bulan($f['period'])) ?></span>
                             <?php if ((float) $r['terbayar'] > (float) $r['terbayar_bulan'] + 0.5): ?>
-                                <br><span class="muted" style="font-size:11px;white-space:nowrap">kontrak <?= h(money($r['terbayar'])) ?></span>
+                                <span class="kecil">kontrak <span class="sebaris"><?= h(money($r['terbayar'])) ?></span></span>
                             <?php endif; ?>
                         <?php else: ?>
                             <?= money($r['terbayar']) ?>
                             <?php if ($cocokPerkiraan): ?><br><span style="font-size:11px;color:#047857;white-space:nowrap"
                                 title="Bayarannya pas dengan sewa + PPN + listrik/deposit — bukan kelebihan bayar">sesuai rincian</span><?php endif; ?>
-                        <?php endif; ?></td>
-                    <?php $sisaBulan = (float) ($r['tagihan_bulan'] ?? 0) - (float) ($r['terbayar_bulan'] ?? 0); ?>
-                    <td style="text-align:right">
-                        <?php if (!empty($r['bagi_pakai'])): ?>
-                            <span style="color:<?= $sisaBulan > 0.5 ? '#B91C1C' : 'inherit' ?>"><?= money($sisaBulan) ?></span>
-                            <br><span class="muted" style="font-size:11px;white-space:nowrap">bulan ini</span>
-                        <?php else: ?>
-                            <span style="color:<?= $sisaR > 0.5 ? '#B91C1C' : 'inherit' ?>"><?= money($sisaR) ?></span>
-                        <?php endif; ?></td>
-                    <td style="white-space:nowrap"><?= $r['invoice_no'] ? h($r['invoice_no']) : '<span class="muted">-</span>' ?>
-                        <?= $r['invoice_due'] ? '<br><span class="muted" style="font-size:11px">tempo ' . h($r['invoice_due']) . '</span>' : '' ?></td>
+                        <?php endif; ?>
+                        <?php $sisaIni = !empty($r['bagi_pakai']) ? $sisaBulan : $sisaR; ?>
+                        <span class="kecil" style="white-space:nowrap;color:<?= $sisaIni > 0.5 ? '#B91C1C' : 'inherit' ?>">Sisa <?= money($sisaIni) ?></span></td>
+                    <td>
+                        <?php if (!empty($r['contract_no'])): ?><div><?= nomor_html($r['contract_no'], $f['q']) ?></div>
+                        <?php else: ?><span class="muted sebaris" title="Nomor kontrak diisi Departemen Legal saat menyetujui Permintaan Kontrak">Belum ada kontrak</span><br><?php endif; ?>
+                        <?= $r['invoice_no'] ? nomor_html($r['invoice_no'], $f['q']) : '<span class="muted sebaris">Belum ada invoice</span>' ?>
+                        <?= $r['invoice_due'] ? '<span class="kecil">tempo ' . h(tgl_teks($r['invoice_due'])) . '</span>' : '' ?></td>
                     <td>
                         <?php if (!empty($r['bagi_pakai'])): ?>
                             <?php /* Kontrak recurring punya dua kebenaran sekaligus: bulan ini
                                      bisa lunas sementara kontraknya baru lunas tahun depan.
                                      Dua-duanya ditulis, masing-masing dengan labelnya. */ ?>
-                            <div style="white-space:nowrap"><span class="muted" style="font-size:10.5px"><?= h(pembayaran_nama_bulan($f['period'])) ?></span>
+                            <div><span class="kecil"><?= h(pembayaran_nama_bulan($f['period'])) ?></span>
                                 <?= pembayaran_badge((string) $r['status_bulan'], false) ?></div>
-                            <div style="white-space:nowrap;margin-top:3px"><span class="muted" style="font-size:10.5px">kontrak</span>
+                            <div style="margin-top:4px"><span class="kecil">Seluruh kontrak</span>
                                 <?= pembayaran_badge((string) $r['bayar_status'], (bool) $r['bayar_lewat']) ?></div>
                         <?php else: ?>
                             <?= pembayaran_badge((string) $r['bayar_status'], (bool) $r['bayar_lewat']) ?>
                         <?php endif; ?></td>
-                    <td><a class="btn light" href="?r=payment_form&id=<?= (int) $r['id'] ?>&back=<?= h(urlencode(ltrim($qs([]), '?'))) ?>">Kelola</a></td>
+                    <td><div class="dft-aksi"><a class="btn light utama" href="?r=payment_form&id=<?= (int) $r['id'] ?>&back=<?= h(urlencode(ltrim($qs([]), '?'))) ?>">Kelola</a></div></td>
                 </tr>
             <?php endforeach; ?>
             </tbody>
@@ -794,7 +784,7 @@ function payment_form(PDO $pdo): void
                          kodenya tetap tertulis di bawahnya. */ ?>
                 <div class="pf-judul"><?= h($trx['unit_name'] !== '' ? $trx['unit_name'] : $trx['master_code']) ?></div>
                 <div class="pf-sub"><?= h($trx['master_code']) ?> &middot; <?= h($modLabel[$trx['module']] ?? $trx['module']) ?>
-                    &middot; <?= h($trx['company_name'] ?? '-') ?><?= !empty($trx['brand_name']) ? ' (' . h($trx['brand_name']) . ')' : '' ?></div>
+                    &middot; <?= h(klien_teks($trx['brand_name'], $trx['company_name'])) ?></div>
             </div>
             <div style="display:flex;gap:8px;align-items:center">
                 <?= pembayaran_badge((string) $trx['bayar_status'], (bool) $trx['bayar_lewat']) ?>

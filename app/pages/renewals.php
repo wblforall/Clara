@@ -288,6 +288,7 @@ function _renewal_list(PDO $pdo): void
                 <span style="font-size:13px">Semua kontrak aman untuk saat ini.</span>
             </div>
         <?php else: ?>
+        <?= dft_cari_layar('.rnw-card', 'Cari client, perusahaan, unit, atau PIC') ?>
         <div class="rnw-cards">
             <?php foreach ($cards as $c):
                 $st        = $statuses[$c['renewal_status']] ?? $statuses['none'];
@@ -304,10 +305,9 @@ function _renewal_list(PDO $pdo): void
                         <?= $c['billing_method'] === 'spread' ? 'Recurring' : ($moduleLabel[$c['module']] ?? strtoupper($c['module'])) ?>
                     </span>
                 </div>
-                <div class="rnw-client"><?= h($c['company_name'] ?? '—') ?></div>
-                <?php if (!empty($c['brand_name'])): ?>
-                    <div class="rnw-brand"><?= h($c['brand_name']) ?></div>
-                <?php endif; ?>
+                <?php [$atas, $bawah] = klien_pasangan($c['brand_name'], $c['company_name']); ?>
+                <div class="rnw-client"><?= h($atas ?: '—') ?></div>
+                <?php if ($bawah !== ''): ?><div class="rnw-brand"><?= h($bawah) ?></div><?php endif; ?>
 
                 <div class="rnw-meta">
                     <div>

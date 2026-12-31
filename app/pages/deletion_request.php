@@ -145,13 +145,11 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
                    o.id AS offer_id, o.offer_no,
                    ' . _dr_sql_ntrx('s') . '                                AS n_trx,
                    ' . _dr_sql_dibayar('s') . '                             AS dibayar,
-                   COALESCE(c.company_name, tc.company_name, oc.company_name) AS client_name
+                   k.company_name AS client_name, k.brand_name
               FROM skp_documents s
-              LEFT JOIN master_clients c  ON c.id = s.client_id
-              LEFT JOIN transactions t    ON t.id = s.transaction_id
-              LEFT JOIN master_clients tc ON tc.id = t.client_id
-              LEFT JOIN offers o          ON o.id = s.offer_id AND o.deleted_at IS NULL
-              LEFT JOIN master_clients oc ON oc.id = o.client_id
+              LEFT JOIN transactions t   ON t.id = s.transaction_id
+              LEFT JOIN offers o         ON o.id = s.offer_id AND o.deleted_at IS NULL
+              LEFT JOIN master_clients k ON k.id = COALESCE(s.client_id, t.client_id, o.client_id)
              WHERE ' . implode(' AND ', $where) . '
              ORDER BY s.id DESC LIMIT ' . ($batas + 1);
     $st = $pdo->prepare($sql);
@@ -200,7 +198,7 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
                       WHERE a2.transaction_id = t.id) AS income_aktif,
                     (SELECT COALESCE(SUM(pb.amount), 0) FROM transaction_payments pb
                       WHERE pb.transaction_id = t.id AND pb.deleted_at IS NULL) AS dibayar,
-                    tc2.company_name AS client_name
+                    tc2.company_name AS client_name, tc2.brand_name
                FROM transactions t
                LEFT JOIN master_clients tc2 ON tc2.id = t.client_id
               WHERE " . implode(' AND ', $w2) . " AND t.module = ?
@@ -236,6 +234,7 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
             'income_aktif'   => $r['income_aktif'],
             'dibayar'        => $r['dibayar'],
             'client_name'    => $r['client_name'],
+            'brand_name'     => $r['brand_name'],
             'pic_name'       => $r['pic_name'],
         ];
     }
@@ -269,7 +268,7 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
                     0 AS income_aktif,
                     EXISTS (SELECT 1 FROM skp_documents sx
                              WHERE sx.offer_id = o.id AND sx.deleted_at IS NOT NULL) AS skp_dihapus,
-                    oc3.company_name AS client_name
+                    oc3.company_name AS client_name, oc3.brand_name
                FROM offers o
                LEFT JOIN master_clients oc3 ON oc3.id = o.client_id
               WHERE ' . implode(' AND ', $w3) . '
@@ -298,6 +297,7 @@ function _dr_dokumen_saya(PDO $pdo, int $pid, array &$terpotong = []): array
             'income_aktif'   => 0,
             'skp_dihapus'    => (int) $r['skp_dihapus'],
             'client_name'    => $r['client_name'],
+            'brand_name'     => $r['brand_name'],
             'pic_name'       => $r['pic_name'],
         ];
     }
@@ -457,6 +457,16 @@ function _dr_rantai(PDO $pdo, int $pid, int $skpId): array
     return array_merge($kosong, $st->fetch(PDO::FETCH_ASSOC) ?: []);
 }
 
+/** Id client sebuah pengajuan; barisnya sendiri hanya menyimpan nama perusahaan. */
+function _dr_sql_klien(string $d): string
+{
+    return "COALESCE((SELECT tk.client_id FROM transactions tk WHERE tk.id = $d.transaction_id),
+                     (SELECT ok.client_id FROM offers ok WHERE ok.id = $d.offer_id),
+                     (SELECT COALESCE(sk.client_id, st.client_id, so.client_id) FROM skp_documents sk
+                        LEFT JOIN transactions st ON st.id = sk.transaction_id
+                        LEFT JOIN offers so ON so.id = sk.offer_id WHERE sk.id = $d.skp_id))";
+}
+
 /** Jumlah transaksi hidup di bawah satu dokumen. */
 function _dr_sql_ntrx(string $s): string
 {
@@ -522,7 +532,8 @@ function deletion_request_page(PDO $pdo): void
     if (!isset($tabs[$tab])) $tab = $bolehPutus && $stat['n_menunggu'] > 0 ? 'putus' : 'ajukan';
 
     $ambil = function (string $where, array $par, int $batas = 500) use ($pdo): array {
-        $st = $pdo->prepare('SELECT * FROM deletion_requests WHERE ' . $where . ' ORDER BY id DESC LIMIT ' . $batas);
+        $st = $pdo->prepare('SELECT d.*, (SELECT k.brand_name FROM master_clients k WHERE k.id = ' . _dr_sql_klien('d') . ') AS brand_name
+                               FROM deletion_requests d WHERE ' . $where . ' ORDER BY d.id DESC LIMIT ' . $batas);
         $st->execute($par);
         return $st->fetchAll(PDO::FETCH_ASSOC);
     };
@@ -550,19 +561,19 @@ function deletion_request_page(PDO $pdo): void
         $p = [$pid];
         if ($fStatus !== '') { $w .= ' AND status = ?'; $p[] = $fStatus; }
         if ($q !== '') {
-            $kol = ['doc_no', 'client_name', 'master_code', 'periode', 'pic_name', 'alasan', 'requested_by', 'decided_by'];
-            $w  .= ' AND (' . implode(' OR ', array_map(fn($k) => "$k LIKE ?", $kol))
-                 . ' OR offer_id IN (SELECT o.id FROM offers o WHERE o.offer_no LIKE ?))';
-            $cari = '%' . addcslashes($q, '%_\\') . '%';
-            foreach ($kol as $_) $p[] = $cari;
-            $p[] = $cari;
+            $w .= ' AND ' . cari_sql($q, [
+                'd.doc_no', 'd.client_name', 'd.master_code', 'd.periode', 'd.pic_name', 'd.alasan', 'd.requested_by', 'd.decided_by',
+                'EXISTS (SELECT 1 FROM offers o WHERE o.id = d.offer_id AND o.offer_no LIKE ?)',
+                'EXISTS (SELECT 1 FROM master_clients k WHERE k.id = ' . _dr_sql_klien('d') . ' AND k.brand_name LIKE ?)',
+            ], $p);
         }
-        $c = $pdo->prepare('SELECT COUNT(*) FROM deletion_requests WHERE ' . $w);
+        $c = $pdo->prepare('SELECT COUNT(*) FROM deletion_requests d WHERE ' . $w);
         $c->execute($p);
         $nCocok = (int) $c->fetchColumn();
         $nHal   = max(1, (int) ceil($nCocok / $perHal));
         $hal    = min($nHal, max(1, (int) getv('hal', 1)));
-        $st = $pdo->prepare('SELECT d.*, (SELECT o.offer_no FROM offers o WHERE o.id = d.offer_id) AS offer_no
+        $st = $pdo->prepare('SELECT d.*, (SELECT o.offer_no FROM offers o WHERE o.id = d.offer_id) AS offer_no,
+                                    (SELECT k.brand_name FROM master_clients k WHERE k.id = ' . _dr_sql_klien('d') . ') AS brand_name
                                FROM deletion_requests d WHERE ' . $w . '
                               ORDER BY d.id DESC LIMIT ' . $perHal . ' OFFSET ' . (($hal - 1) * $perHal));
         $st->execute($p);
@@ -604,7 +615,7 @@ function deletion_request_page(PDO $pdo): void
             $t = trim((string) $t);
             return $t !== '' ? date('d/m/y H:i', strtotime($t)) : '—';
         };
-        $selDok = function (array $d): string {
+        $selDok = function (array $d) use ($q): string {
             $no    = (string) ($d['doc_no'] ?? '');
             $skp   = (int) ($d['skp_id'] ?? 0);
             // Baris dokumen yang sudah dihapus juga menyimpan offer_id asalnya,
@@ -618,7 +629,7 @@ function deletion_request_page(PDO $pdo): void
             $modul = _dr_modul($d['module'] ?? null);
             $sub   = ($offer > 0 ? 'Surat Penawaran · ' : '') . ($modul !== '—' ? $modul : '');
             return '<td class="dr-dok" data-urut="' . h($no) . '"><div class="dr-no">' . h($no) . '</div>'
-                 . '<div class="dr-sub">' . h($d['client_name'] ?: '—') . '</div>'
+                 . klien_html($d['brand_name'] ?? '', $d['client_name'], $q)
                  . (trim($sub, ' ·') !== '' ? '<div class="dr-sub">' . h(trim($sub, ' ·')) . '</div>' : '') . '</td>';
         };
         $selUnit = fn(array $d): string => '<td><div class="dr-kuat">' . h($d['master_code'] ?: '—') . '</div>'
@@ -668,7 +679,7 @@ function deletion_request_page(PDO $pdo): void
         .dr-tabel th[data-sort]:hover { background:#EEF2F7 }
         .dr-tabel .kanan { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums }
         .dr-no { font-weight:700; color:var(--ink); font-size:13.5px; overflow-wrap:anywhere }
-        .dr-dok { min-width:220px }
+        .dr-dok { min-width:176px }
         .dr-kuat { font-weight:600; color:var(--ink) }
         .dr-sub { font-size:12px; color:var(--muted); line-height:1.5 }
         .dr-rapat { white-space:nowrap }
@@ -676,7 +687,7 @@ function deletion_request_page(PDO $pdo): void
         .dr-tabel tr:has(.dr-pick:checked) td { background:#FEF5F5 }
         .dr-pick, .dr-kotak { width:16px; height:16px; margin:2px 0 0; cursor:pointer; accent-color:#dc2626 }
         .dr-pil { display:inline-block; padding:3px 9px; border-radius:9px; font-size:11.5px; font-weight:700; white-space:nowrap }
-        .dr-jejak { min-width:270px; max-width:400px; font-size:12.5px; line-height:1.55 }
+        .dr-jejak { min-width:236px; max-width:400px; font-size:12.5px; line-height:1.55 }
         .dr-jejak ul { list-style:none; margin:6px 0 0; padding:0; color:var(--muted); font-size:12px }
         .dr-jejak ul b { color:var(--ink2) }
         .dr-awas { color:#92400e; font-size:12px; font-weight:600; line-height:1.5 }
@@ -897,7 +908,7 @@ function deletion_request_page(PDO $pdo): void
                                            data-nilai="<?= (float) $d['total_amount'] ?>" data-income="<?= $inc ?>" data-dibayar="<?= $dibayar ?>"></td>
                                 <td class="dr-dok" data-urut="<?= h($nama) ?>">
                                     <div class="dr-no"><?= h($nama) ?></div>
-                                    <div class="dr-sub"><?= h($d['client_name'] ?: '—') ?></div>
+                                    <?= klien_html($d['brand_name'] ?? '', $d['client_name']) ?>
                                     <div class="dr-sub"><?= $jb === 'offer' ? 'Surat Penawaran · ' : '' ?><?= h(_dr_modul($d['module'] ?? null)) ?></div></td>
                                 <td data-urut="<?= h((string) $d['start_date']) ?>">
                                     <div class="dr-kuat"><?= h($d['master_code'] ?: '—') ?></div>
@@ -964,7 +975,7 @@ function deletion_request_page(PDO $pdo): void
                             <td><?php if ($d['status'] === 'menunggu'):
                                     $wa = rawurlencode('Mohon bantu putuskan pengajuan penghapusan data di CLARA.' . "\n\n"
                                         . 'Dokumen: ' . ($d['doc_no'] ?: 'draft #' . $d['skp_id']) . "\n"
-                                        . 'Client: ' . ($d['client_name'] ?: '-') . "\n"
+                                        . 'Client: ' . klien_teks($d['brand_name'] ?? '', $d['client_name']) . "\n"
                                         . 'Nilai: ' . money($d['nilai']) . "\n"
                                         . 'Alasan: ' . $d['alasan'] . "\n\n"
                                         . 'Buka menu Pengajuan Hapus Data di CLARA. Terima kasih.'); ?>
@@ -1463,7 +1474,7 @@ function _dr_hapus_satu(PDO $pdo, int $pid, array $d, string $uname): array
         $nAlok += $del->rowCount();
         $pdo->prepare('UPDATE transactions SET deleted_at = NOW(), deleted_by = ?, cancel_reason = ?
                         WHERE id = ? AND property_id = ?')
-            ->execute([$uname, 'Pengajuan hapus #' . $id . ': ' . $d['alasan'], $tid, $pid]);
+            ->execute([$uname, mb_substr('Pengajuan hapus #' . $id . ': ' . $d['alasan'], 0, 255), $tid, $pid]);
     }
 
     // Dokumennya ditandai terhapus, bukan dibuang. Nomornya sudah terbit dan

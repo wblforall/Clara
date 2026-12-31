@@ -1387,8 +1387,7 @@ function calendar_detail(PDO $pdo): void
                     <?php /* Cukup nama unitnya — kodenya tidak dipakai tim sehari-hari. */ ?>
                     <td><b><?= h($b['unit_nama']) ?></b>
                         <?= (float) $b['area_sqm'] > 0 ? '<br><span class="muted" style="font-size:11px">' . angka($b['area_sqm']) . ' m²</span>' : '' ?></td>
-                    <td><b><?= h($b['brand_name'] ?: $b['company_name'] ?: '-') ?></b>
-                        <?= $b['brand_name'] && $b['company_name'] ? '<br><span class="muted" style="font-size:11px">' . h($b['company_name']) . '</span>' : '' ?></td>
+                    <td><?= klien_html($b['brand_name'], $b['company_name']) ?></td>
                     <td style="white-space:nowrap"><?= h($tgl($b['start_date'])) ?> – <?= h($tgl($b['end_date'])) ?>
                         <br><span class="muted" style="font-size:11px"><?= (int) ((strtotime((string) $b['end_date']) - strtotime((string) $b['start_date'])) / 86400 + 1) ?> hari</span></td>
                     <td><span class="cd-jenis" style="<?= (int) $b['recurring'] ? 'background:#DBEAFE;color:#1E40AF' : 'background:#FEF3C7;color:#92400E' ?>">

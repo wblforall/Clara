@@ -205,7 +205,7 @@ function _pic_render_section(array $sec, string $period, array $moduleLabel, str
                             <tr style="border-top:1px solid var(--line)">
                                 <td style="padding:5px 10px"><?= h($trx['master_code']) ?></td>
                                 <td style="padding:5px 10px">
-                                    <?= h($trx['company_name']) ?>
+                                    <?= klien_html($trx['brand_name'], $trx['company_name']) ?>
                                     <?= !empty($trx['is_recurring']) ? ' <span class="badge" style="font-size:10px;background:#e0f2fe;color:#0369a1">Recurring</span>' : '' ?>
                                 </td>
                                 <td style="padding:5px 10px"><?= h($moduleLabel[$trx['module']] ?? $trx['module']) ?></td>
@@ -529,7 +529,7 @@ td{padding:5px 8px;border:1px solid #E4E9F0;vertical-align:middle}
         ?>
         <tr<?= $isRecurring ? ' style="background:#eff6ff"' : '' ?>>
             <td><?= h($trx['master_code']) ?></td>
-            <td><?= h($trx['company_name']) ?><?= $trx['brand_name'] ? ' <span style="color:#64748b">(' . h($trx['brand_name']) . ')</span>' : '' ?></td>
+            <td><?= h(klien_teks($trx['brand_name'], $trx['company_name'])) ?></td>
             <td style="color:<?= $isRecurring ? '#0369a1' : '#64748b' ?>;font-weight:<?= $isRecurring ? '700' : '400' ?>">
                 <?= $isRecurring ? 'Recurring' : 'Regular' ?>
             </td>

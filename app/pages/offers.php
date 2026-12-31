@@ -1309,32 +1309,45 @@ function offers_list_page(PDO $pdo): void
     // Pembatasan per-sales: role 'sales' hanya lihat miliknya sendiri.
     $scope = current_sales_scope($pdo, $pid);
     $scopeSql = $scope ? ' AND (o.pic_name = ? OR o.created_by = ?)' : '';
-    $scopeSqlC = $scope ? ' AND (pic_name = ? OR created_by = ?)' : '';
     $scopeP = $scope ? [$scope['pic'], $scope['uname']] : [];
 
-    // Hitung jumlah per tab (badge) — ikut filter modul + scope sales.
+    $q      = trim((string) getv('q', ''));
+    $cariP  = [];
+    $cariS  = $q === '' ? '' : ' AND ' . cari_sql($q, [
+        'c.company_name', 'c.brand_name', 'o.offer_no', 'o.master_code',
+        'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = o.id AND oq.master_code LIKE ?)',
+    ], $cariP);
+    $dari  = 'FROM offers o LEFT JOIN master_clients c ON c.id = o.client_id WHERE o.property_id = ? AND o.deleted_at IS NULL'
+           . ($module ? ' AND o.module = ?' : '') . $scopeSql . $cariS;
+    $dariP = array_merge([$pid], $module ? [$module] : [], $scopeP, $cariP);
+
+    // Hitung jumlah per tab (badge) — ikut filter modul, scope sales, dan kata
+    // yang dicari, supaya terlihat bila yang dicari ada di tab lain.
     $counts = ['on_going' => 0, 'deal' => 0, 'closed' => 0];
-    $cq = 'SELECT status, COUNT(*) c FROM offers WHERE property_id = ? AND deleted_at IS NULL'
-        . ($module ? ' AND module = ?' : '') . $scopeSqlC . ' GROUP BY status';
-    $cs = $pdo->prepare($cq);
-    $cs->execute(array_merge([$pid], $module ? [$module] : [], $scopeP));
+    $cs = $pdo->prepare("SELECT o.status, COUNT(*) c $dari GROUP BY o.status");
+    $cs->execute($dariP);
     foreach ($cs->fetchAll() as $r) {
         foreach ($tabStatuses as $t => $sts) if (in_array($r['status'], $sts, true)) $counts[$t] += (int)$r['c'];
     }
 
+    $per  = 25;
+    $nHal = max(1, (int) ceil($counts[$tab] / $per));
+    $hal  = min($nHal, max(1, (int) getv('page', 1)));
     $in = implode(',', array_fill(0, count($tabStatuses[$tab]), '?'));
     $stmt = $pdo->prepare(
-        "SELECT o.*, c.company_name,
+        "SELECT o.*, c.company_name, c.brand_name,
                 (SELECT COUNT(*) FROM offer_items oi WHERE oi.offer_id = o.id) AS komponen,
+                (SELECT GROUP_CONCAT(ok.master_code ORDER BY ok.sort_order, ok.id SEPARATOR ' · ') FROM offer_items ok WHERE ok.offer_id = o.id) AS kode_paket,
                 (SELECT s.id FROM skp_documents s
                   WHERE s.offer_id = o.id AND s.deleted_at IS NULL ORDER BY s.id DESC LIMIT 1) AS skp_id
-         FROM offers o LEFT JOIN master_clients c ON c.id = o.client_id
-         WHERE o.property_id = ? AND o.deleted_at IS NULL AND o.status IN ($in)" . ($module ? ' AND o.module = ?' : '') . $scopeSql . " ORDER BY o.id DESC"
+         $dari AND o.status IN ($in) ORDER BY o.id DESC LIMIT $per OFFSET " . (($hal - 1) * $per)
     );
-    $stmt->execute(array_merge([$pid], $tabStatuses[$tab], $module ? [$module] : [], $scopeP));
+    $stmt->execute(array_merge($dariP, $tabStatuses[$tab]));
     $rows = $stmt->fetchAll();
+    $url = fn(array $x) => '?' . http_build_query(array_filter(
+        array_merge(['r' => 'offers', 'tab' => $tab, 'module' => $module, 'q' => $q], $x), fn($v) => $v !== '' && $v !== null));
 
-    layout('Surat Penawaran', function () use ($rows, $tab, $counts, $module) {
+    layout('Surat Penawaran', function () use ($rows, $tab, $counts, $module, $q, $url, $hal, $nHal, $per) {
         $badge = [
             'draft'     => ['Draft', '#64748b', '#f1f5f9'],
             'sent'      => ['Terkirim', '#0369a1', '#e0f2fe'],
@@ -1343,40 +1356,33 @@ function offers_list_page(PDO $pdo): void
             'cancelled' => ['Tidak Deal', '#991b1b', '#fee2e2'],
         ];
         ?>
-        <div class="toolbar" style="gap:8px;flex-wrap:wrap">
+        <div class="dft-alat">
             <?php /* Penawaran sekarang khusus Exhibition. Gudang & Media tidak
                      lewat surat penawaran — dokumennya langsung dibuat di menu
                      SKP (SKS Gudang / Form Utilities). */ ?>
             <a class="btn" href="?r=offer_form&module=cl">+ Buat Penawaran Exhibition</a>
-            <a class="btn light" href="?r=skp" title="Gudang &amp; Media tidak lewat Surat Penawaran">📦📺 Gudang / Media → buat di SKP</a>
-            <div style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap">
-                <?php
-                $mq = $module ? '&module=' . $module : '';
-                $tabs = [
-                    'on_going' => ['On Going', '#0d9488'],
-                    'deal'     => ['Deal', '#166534'],
-                    'closed'   => ['Tidak Deal', '#991b1b'],
-                ];
-                foreach ($tabs as $k => [$lbl, $clr]): $active = $tab === $k; ?>
-                    <a class="btn light" style="<?= $active ? 'background:' . $clr . ';color:#fff' : '' ?>" href="?r=offers&tab=<?= $k . $mq ?>">
-                        <?= $lbl ?> <span class="badge" style="<?= $active ? 'background:rgba(255,255,255,.25);color:#fff' : '' ?>"><?= (int)$counts[$k] ?></span>
-                    </a>
+            <div class="kanan"><a class="btn light" href="?r=skp" title="Gudang &amp; Media tidak lewat Surat Penawaran">Gudang / Media → buat di SKP</a></div>
+        </div>
+        <nav class="dft-tabs" aria-label="Status penawaran">
+            <?php foreach (['on_going' => 'On Going', 'deal' => 'Deal', 'closed' => 'Tidak Deal'] as $k => $lbl): ?>
+                <a href="<?= h($url(['tab' => $k])) ?>"<?= $tab === $k ? ' class="aktif" aria-current="page"' : '' ?>><?= $lbl ?> <i><?= (int) $counts[$k] ?></i></a>
+            <?php endforeach; ?>
+        </nav>
+        <form method="get" class="dft-saring">
+            <input type="hidden" name="r" value="offers"><input type="hidden" name="tab" value="<?= h($tab) ?>">
+            <?php if ($module): ?><input type="hidden" name="module" value="<?= h($module) ?>"><?php endif; ?>
+            <?= dft_cari('q', $q, 'Cari client, perusahaan, unit, atau nomor penawaran', $url(['q' => ''])) ?>
+            <button type="submit">Cari</button>
+            <div class="dft-seg" role="group" aria-label="Modul">
+                <?php foreach (['' => 'Semua', 'cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'] as $mk => $mlbl): ?>
+                    <a href="<?= h($url(['module' => $mk])) ?>"<?= $module === $mk ? ' class="aktif"' : '' ?>><?= h($mlbl) ?></a>
                 <?php endforeach; ?>
             </div>
-        </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:10px">
-            <span style="font-size:12px;color:var(--muted);margin-right:2px">Modul:</span>
-            <?php
-            $modFilters = ['' => 'Semua', 'cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'];
-            foreach ($modFilters as $mk => $mlbl): $mactive = $module === $mk;
-                [$ml, $mc, $mbg] = $mk ? _offer_module_badge($mk) : ['Semua', '#fff', '#0d9488']; ?>
-                <a class="btn light" style="padding:5px 12px;font-size:12.5px;<?= $mactive ? 'background:' . ($mk ? $mbg : '#0d9488') . ';color:' . ($mk ? $mc : '#fff') . ';font-weight:700' : '' ?>" href="?r=offers&tab=<?= $tab ?><?= $mk ? '&module=' . $mk : '' ?>"><?= h($mlbl) ?></a>
-            <?php endforeach; ?>
-        </div>
-        <div class="panel" style="margin-top:12px">
+        </form>
+        <div>
             <div class="table-wrap">
-                <table style="font-size:12.5px">
-                    <thead><tr><th>No. Penawaran</th><th>Modul</th><th>Client</th><th>Periode</th><th>Nilai</th><th>Revisi</th><th>Status</th><th></th></tr></thead>
+                <table class="dft">
+                    <thead><tr><th>No. Penawaran</th><th>Client / Perusahaan</th><th>Unit</th><th>Periode sewa</th><th class="angka">Nilai</th><th>Status</th><th>Aksi</th></tr></thead>
                     <tbody>
                     <?php /* Kosong yang MENJELASKAN DIRINYA. Menu "SKP Exhibition"
                              mengarahkan ke tab Deal ini, jadi orang yang baru saja
@@ -1386,8 +1392,10 @@ function offers_list_page(PDO $pdo): void
                              ("Belum ada penawaran.") malah terbaca seperti
                              penawarannya hilang. */ ?>
                     <?php if (!$rows): ?>
-                        <tr><td colspan="8" style="padding:24px;color:var(--muted)">
-                        <?php if ($tab === 'deal'): ?>
+                        <tr><td colspan="7" class="dft-kosong">
+                        <?php if ($q !== ''): ?>
+                            <b>Tidak ada yang cocok di tab ini</b>Coba kata yang lebih pendek, atau lihat angka di tab lain.
+                        <?php elseif ($tab === 'deal'): ?>
                             <div style="text-align:center;line-height:1.75">
                                 <div style="font-weight:700;color:var(--ink,#0f172a);margin-bottom:4px">Belum ada penawaran yang DEAL.</div>
                                 <strong>SKP Exhibition</strong> hanya bisa dibuat dari penawaran yang sudah
@@ -1409,45 +1417,44 @@ function offers_list_page(PDO $pdo): void
                         </td></tr>
                     <?php endif; ?>
                     <?php foreach ($rows as $r): $b = $badge[$r['status']] ?? $badge['draft']; $href = '?r=offer_view&id=' . (int)$r['id']; ?>
-                        <tr style="cursor:pointer" onclick="if(!event.target.closest('a'))location.href='<?= $href ?>'">
-                            <td style="white-space:nowrap;font-weight:600"><a href="<?= $href ?>" style="color:#0369a1;text-decoration:none"><?= h($r['offer_no'] ?? '—') ?></a></td>
+                        <tr data-href="<?= $href ?>" onclick="if(!event.target.closest('a'))location.href=this.dataset.href">
                             <?php /* Penawaran berkomponen >=2 adalah paket, walau kolom
                                      module-nya masih 'cl' (penanda lama tidak tersimpan).
-                                     Jumlah lokasinya disebut supaya terbaca sekali lihat. */ ?>
-                            <td><?php $kmp = (int) ($r['komponen'] ?? 0);
-                                      [$ml, $mc, $mbg] = _offer_module_badge($kmp >= 2 ? 'bundle' : $r['module']); ?>
-                                <span class="badge" style="color:<?= $mc ?>;background:<?= $mbg ?>"><?= h($ml) ?><?= $kmp >= 2 ? ' · ' . $kmp . ' lokasi' : '' ?></span></td>
-                            <td><?= h($r['company_name'] ?? '-') ?></td>
-                            <td style="white-space:nowrap;font-size:11.5px"><?= $r['start_date'] ? h(date('d/m/y', strtotime($r['start_date'])) . '–' . date('d/m/y', strtotime($r['end_date']))) : '—' ?></td>
+                                     Jumlah lokasinya disebut supaya terbaca sekali lihat. */
+                            $kmp = (int) ($r['komponen'] ?? 0);
+                            [$ml, $mc, $mbg] = _offer_module_badge($kmp >= 2 ? 'bundle' : $r['module']); ?>
+                            <td><a href="<?= $href ?>"><?= nomor_html($r['offer_no'] ?: 'Draft #' . (int) $r['id'], $q) ?></a>
+                                <span class="pil" style="color:<?= $mc ?>;background:<?= $mbg ?>"><?= h($ml) ?><?= $kmp >= 2 ? ' · ' . $kmp . ' lokasi' : '' ?></span><?php if ((int) $r['revision_count'] > 0): ?> <span class="pil">Revisi <?= (int) $r['revision_count'] ?>×</span><?php endif; ?></td>
+                            <td><?= klien_html($r['brand_name'], $r['company_name'], $q) ?></td>
+                            <td><?= unit_html(($r['kode_paket'] ?? '') ?: $r['master_code'], $q) ?></td>
+                            <td><?= h(periode_teks($r['start_date'], $r['end_date'])) ?></td>
                             <?php /* Dulu kolom ini "Harga/bln". Harga per bulan sekarang
                                      diketik sendiri dan memang sering dikosongkan, jadi
                                      kolomnya akan berisi "Rp 0" di hampir semua baris.
                                      Nilai kontraknya selalu ada, dan justru itu yang
                                      dicari orang saat memindai daftar. */ ?>
-                            <td style="white-space:nowrap"><?= money($r['override_amount'] ?: $r['total_calculated']) ?></td>
-                            <td style="text-align:center"><?= (int)$r['revision_count'] ?>×</td>
-                            <td><span class="badge" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span><?php if ($r['status'] === 'cancelled' && !empty($r['lost_category'])): ?><div style="font-size:10.5px;color:#991b1b;margin-top:2px"><?= h(offer_lost_label($r['lost_category'])) ?></div><?php endif; ?>
+                            <td class="angka"><?= money($r['override_amount'] ?: $r['total_calculated']) ?></td>
+                            <td><span class="pil" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span><?php if ($r['status'] === 'cancelled' && !empty($r['lost_category'])): ?><span class="awas merah"><?= h(offer_lost_label($r['lost_category'])) ?></span><?php endif; ?>
                                 <?php /* Penawaran DEAL belum tentu bisa jadi SKP: tanda tangan
                                          client adalah syarat kedua, dan selama ini baru
                                          ketahuan setelah tombol "Buat SKP" ditekan dan
                                          memantul kembali. Disebut di daftarnya. */ ?>
                                 <?php if ($r['status'] === 'deal'): ?>
                                     <?php if (!empty($r['skp_id'])): ?>
-                                        <div style="font-size:10.5px;color:#166534;margin-top:3px">SKP sudah dibuat</div>
+                                        <span class="awas hijau">SKP sudah dibuat</span>
                                     <?php elseif (empty($r['signed_at'])): ?>
-                                        <div style="font-size:10.5px;color:#92400e;margin-top:3px">⚠ belum diteken client &mdash; SKP belum bisa dibuat</div>
+                                        <span class="awas">Belum diteken client, SKP belum bisa dibuat</span>
                                     <?php else: ?>
-                                        <div style="font-size:10.5px;color:#0369a1;margin-top:3px">siap dibuatkan SKP</div>
+                                        <span class="awas biru">Siap dibuatkan SKP</span>
                                     <?php endif; ?>
                                 <?php endif; ?></td>
-                            <td style="white-space:nowrap">
-                                <?php if ($r['offer_no']): ?><a class="btn light" href="?r=offer_print&id=<?= (int)$r['id'] ?>" target="_blank">PDF</a><?php endif; ?>
-                            </td>
+                            <td><div class="dft-aksi satu"><a class="btn light utama" href="<?= $href ?>">Buka</a><?php if ($r['offer_no']): ?><a class="btn light" href="?r=offer_print&id=<?= (int)$r['id'] ?>" target="_blank">PDF</a><?php endif; ?></div></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
                 </table>
             </div>
+            <?= dft_halaman($hal, $nHal, (int) $counts[$tab], $per, fn(int $n) => $url(['page' => $n])) ?>
         </div>
         <?php
     });

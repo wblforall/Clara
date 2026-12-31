@@ -57,6 +57,7 @@ function _cr_skp_context(PDO $pdo, int $skpId, int $pid): ?array
         'skp'          => $skp,
         'skp_no'       => $skp['skp_no'] ?? '',
         'company_name' => $d['company_name'] ?? '',
+        'brand_name'   => $d['brand_name'] ?? '',
         'cp_name'      => $d['cp_name'] ?? '',
         'sales'        => $d['sales'] ?? '',
         'has_ktp'      => in_array('ktp', $kinds, true),
@@ -105,9 +106,12 @@ function contract_request_list(PDO $pdo): void
     require_permission('manage_skp');
     $pid = current_property_id();
     $stmt = $pdo->prepare(
-        'SELECT cr.*, s.skp_no, s.doc_type
+        'SELECT cr.*, s.skp_no, s.doc_type, k.brand_name, k.company_name
          FROM contract_requests cr
          JOIN skp_documents s ON s.id = cr.skp_id
+         LEFT JOIN transactions t   ON t.id = s.transaction_id
+         LEFT JOIN offers o         ON o.id = s.offer_id
+         LEFT JOIN master_clients k ON k.id = COALESCE(s.client_id, t.client_id, o.client_id)
          WHERE cr.property_id = ? AND s.deleted_at IS NULL
          ORDER BY cr.id DESC'
     );
@@ -127,14 +131,16 @@ function contract_request_list(PDO $pdo): void
         </div>
         <div class="panel" style="margin-top:12px">
             <p style="margin:0 0 10px;color:var(--muted);font-size:13px">Dibuat dari halaman <strong>SKP</strong> yang sudah ditandatangani customer (tombol "Ajukan Kontrak ke Legal"). Cetak PDF lalu kirim ke Departemen Legal beserta SKP &amp; Surat Penawaran.</p>
+            <?= $rows ? dft_cari_layar('#crTabel tbody tr', 'Cari client, perusahaan, nomor kontrak, atau SKP') : '' ?>
             <div class="table-wrap">
-                <table class="mobile-cards" style="font-size:12.5px">
-                    <thead><tr><th>No. Formulir</th><th>No. Kontrak</th><th>SKP</th><th>Jenis Kontrak</th><th>Status</th><th>Dibuat</th><th></th></tr></thead>
+                <table class="dft mobile-cards" id="crTabel">
+                    <thead><tr><th>No. Formulir</th><th>Client / Perusahaan</th><th>No. Kontrak</th><th>SKP</th><th>Jenis Kontrak</th><th>Status</th><th>Dibuat</th><th></th></tr></thead>
                     <tbody>
-                    <?php if (!$rows): ?><tr class="mc-full"><td colspan="7" style="text-align:center;color:var(--muted);padding:24px">Belum ada permintaan kontrak.</td></tr><?php endif; ?>
+                    <?php if (!$rows): ?><tr class="mc-full"><td colspan="8" class="dft-kosong"><b>Belum ada permintaan kontrak</b></td></tr><?php endif; ?>
                     <?php foreach ($rows as $r): $b = $badge[$r['status']] ?? $badge['draft']; ?>
                         <tr>
-                            <td data-label="No. Formulir" style="white-space:nowrap;font-weight:600"><?= h($r['req_no'] ?? '—') ?></td>
+                            <td data-label="No. Formulir"><?= nomor_html($r['req_no'] ?: '—') ?></td>
+                            <td data-label="Client"><?= klien_html($r['brand_name'], $r['company_name']) ?></td>
                             <?php /* Nomor dari Legal: inilah dasar invoice, jadi ditaruh
                                      sebelah nomor formulir seperti di berkas Income Marketing. */ ?>
                             <td data-label="No. Kontrak" style="white-space:nowrap">
@@ -143,14 +149,14 @@ function contract_request_list(PDO $pdo): void
                                 <?php elseif ($r['status'] === 'approved'): ?><span style="color:#B45309;font-size:11.5px">menunggu nomor</span>
                                 <?php else: ?><span class="muted">—</span><?php endif; ?>
                             </td>
-                            <td data-label="SKP" style="white-space:nowrap"><?= h($r['skp_no'] ?? '—') ?></td>
+                            <td data-label="SKP"><?= nomor_html($r['skp_no'] ?: '—') ?></td>
                             <td data-label="Jenis Kontrak"><?= h($types[$r['contract_type']] ?? 'Sewa Menyewa') ?></td>
                             <td data-label="Status"><span class="badge" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span></td>
                             <td data-label="Dibuat" style="font-size:11.5px;color:var(--muted)"><?= h($r['created_by'] ?? '-') ?><br><?= h(substr($r['created_at'] ?? '', 0, 16)) ?></td>
-                            <td style="white-space:nowrap">
-                                <a class="btn light" href="?r=contract_request_form&id=<?= (int)$r['id'] ?>"><?= $r['status'] === 'draft' ? 'Edit' : 'Lihat' ?></a>
+                            <td><div class="dft-aksi satu">
+                                <a class="btn light utama" href="?r=contract_request_form&id=<?= (int)$r['id'] ?>"><?= $r['status'] === 'draft' ? 'Edit' : 'Lihat' ?></a>
                                 <a class="btn light" href="?r=contract_request_print&id=<?= (int)$r['id'] ?>" target="_blank">PDF</a>
-                            </td>
+                            </div></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -212,7 +218,7 @@ function contract_request_form(PDO $pdo): void
         <div class="panel" style="margin-top:12px">
             <strong>Formulir Permintaan Pembuatan/Review Kontrak</strong>
             · SKP: <strong><?= h($ctx['skp_no'] ?: '-') ?></strong>
-            · Penyewa: <strong><?= h($ctx['company_name'] ?: '-') ?></strong>
+            · Client: <strong><?= h(klien_teks($ctx['brand_name'], $ctx['company_name'])) ?></strong>
             <?php if ($cr && $cr['req_no']): ?> · No: <strong><?= h($cr['req_no']) ?></strong><?php endif; ?>
             <?php if ($cr && $cr['status'] === 'sent'): ?> · <span class="badge" style="color:#92400e;background:#fef3c7">Terkirim ke Legal</span><?php endif; ?>
             <?php if ($cr && $cr['status'] === 'approved'): ?> · <span class="badge" style="color:#166534;background:#dcfce7">✓ Disetujui Legal</span><?php endif; ?>
@@ -258,7 +264,7 @@ function contract_request_form(PDO $pdo): void
         <?php endif; ?>
 
         <form class="panel" method="post" action="?r=contract_request_save" style="margin-top:12px" enctype="multipart/form-data"
-              data-konf="<?= h(json_encode(['client' => (string) ($ctx['company_name'] ?? ''), 'skp_no' => (string) ($ctx['skp_no'] ?? ''), 'bukti' => !empty($ctx['bukti_file'])], JSON_UNESCAPED_UNICODE)) ?>">
+              data-konf="<?= h(json_encode(['client' => klien_teks($ctx['brand_name'] ?? '', $ctx['company_name'] ?? '', ''), 'skp_no' => (string) ($ctx['skp_no'] ?? ''), 'bukti' => !empty($ctx['bukti_file'])], JSON_UNESCAPED_UNICODE)) ?>">
             <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
             <input type="hidden" name="id" value="<?= (int)($cr['id'] ?? 0) ?>">
             <input type="hidden" name="skp_id" value="<?= (int)$skpId ?>">

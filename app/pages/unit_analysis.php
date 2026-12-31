@@ -1211,7 +1211,7 @@ function unit_analysis_detail_page(PDO $pdo): void
             <?php if (!$pen['ringkas']): ?><div class="ua-empty">Tidak ada penyewa<?= $meta['dibatasi_sales'] ? ' milik Anda' : '' ?> pada jendela ini.</div><?php else: ?>
             <div class="table-wrap"><table class="ua-table"><thead><tr><th class="nos">Penyewa</th><th class="nos num">Kontrak</th><th class="nos num">Total hari</th><th class="nos num">Nilai diakui</th><th class="nos num">Nilai prorata</th><th class="nos">Periode pertama</th><th class="nos">Periode terakhir</th></tr></thead><tbody>
             <?php foreach ($pen['ringkas'] as $p): ?>
-                <tr><td class="wrap"><b><?= _ua_e($p['nama']) ?></b><?php if ($p['brand'] !== ''): ?><span class="sub"><?= _ua_e($p['brand']) ?></span><?php endif; ?></td>
+                <tr><td class="wrap"><?= klien_html($p['brand'], $p['nama']) ?></td>
                     <td class="num"><?= (int) $p['kontrak'] ?></td><td class="num"><?= (int) $p['hari'] ?></td><td class="num"><?= _ua_e(money($p['nilai'])) ?></td><td class="num"><?= _ua_e(money($p['nilai_prorata'])) ?></td>
                     <td><?= _ua_e(_ua_tgl($p['pertama'])) ?></td><td><?= _ua_e(_ua_tgl($p['terakhir'])) ?></td></tr>
             <?php endforeach; ?>
@@ -1224,7 +1224,7 @@ function unit_analysis_detail_page(PDO $pdo): void
             <?php if (!$pen['kontrak']): ?><div class="ua-empty">Tidak ada kontrak pada jendela ini.</div><?php else: ?>
             <div class="table-wrap"><table class="ua-table"><thead><tr><th class="nos">Penyewa</th><th class="nos">Mulai</th><th class="nos">Selesai</th><th class="nos num">Durasi</th><th class="nos num">Nilai kontrak</th><th class="nos num">Tarif efektif / hari</th><th class="nos num">Hari &amp; nilai di jendela</th><th class="nos">PIC</th><th class="nos">Status</th><th class="nos">Catatan</th></tr></thead><tbody>
             <?php foreach ($pen['kontrak'] as $k): ?>
-                <tr><td class="wrap"><b><?= _ua_e($k['klien']) ?></b><?php if ($k['brand'] !== ''): ?><span class="sub"><?= _ua_e($k['brand']) ?></span><?php endif; ?></td>
+                <tr><td class="wrap"><?= klien_html($k['brand'], $k['klien']) ?></td>
                     <td><?= _ua_e(_ua_tgl($k['mulai'])) ?></td><td><?= _ua_e(_ua_tgl($k['selesai'])) ?></td><td class="num"><?= (int) $k['durasi_hari'] ?> hr</td>
                     <td class="num"><?= _ua_e(money($k['nilai_kontrak'])) ?></td><td class="num"><?= _ua_e(money($k['tarif_per_hari'])) ?></td>
                     <td class="num"><?= (int) $k['hari_jendela'] ?> hr<span class="sub">prorata <?= _ua_e(money($k['nilai_prorata'])) ?> · diakui <?= _ua_e(money($k['nilai_jendela'])) ?><?= $k['hari_terjadwal'] > 0 ? ' · +' . (int) $k['hari_terjadwal'] . ' hr terjadwal' : '' ?></span></td>

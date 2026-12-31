@@ -76,7 +76,7 @@ function konfirmasi_cek(PDO $pdo): void
         $in = implode(',', array_fill(0, count($kode), '?'));
         $st = $pdo->prepare(
             "SELECT t.id, t.client_id, t.master_code, t.start_date, t.end_date,
-                    COALESCE(c.company_name, '-') AS client, COALESCE(t.pic_name, '-') AS pic
+                    c.brand_name, c.company_name, COALESCE(t.pic_name, '-') AS pic
                FROM transactions t
                LEFT JOIN master_clients c ON c.id = t.client_id
               WHERE t.property_id = ? AND t.master_code IN ($in)
@@ -92,7 +92,7 @@ function konfirmasi_cek(PDO $pdo): void
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $sama = $client > 0 && (int) $r['client_id'] === $client;
             $hasil[$sama ? 'dobel' : 'bentrok'][] = [
-                'nama' => 'Transaksi #' . $r['id'], 'client' => $r['client'], 'unit' => $r['master_code'],
+                'nama' => 'Transaksi #' . $r['id'], 'client' => klien_teks($r['brand_name'], $r['company_name']), 'unit' => $r['master_code'],
                 'mulai' => $r['start_date'], 'selesai' => $r['end_date'], 'pic' => $r['pic'],
             ];
         }

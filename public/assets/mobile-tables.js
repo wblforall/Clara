@@ -39,8 +39,9 @@
         return;
       }
 
-      // Ambil baris header daun (thead tr terakhir).
-      var headRows = table.querySelectorAll('thead tr');
+      // Ambil baris header daun (thead tr terakhir) milik tabel ini sendiri,
+      // bukan milik tabel lain yang bersarang di dalam barisnya.
+      var headRows = table.tHead ? table.tHead.rows : [];
       var headRow = headRows.length ? headRows[headRows.length - 1] : null;
       var ths = headRow ? headRow.querySelectorAll('th') : [];
 
@@ -54,7 +55,11 @@
         return th.textContent.trim();
       });
 
-      table.querySelectorAll('tbody tr').forEach(function (tr) {
+      var baris = [];
+      Array.prototype.forEach.call(table.tBodies, function (tb) {
+        Array.prototype.push.apply(baris, tb.rows);
+      });
+      baris.forEach(function (tr) {
         if (rowHasColspan(tr)) { tr.classList.add('mc-full'); return; }
         var cells = tr.children;
         for (var j = 0; j < cells.length; j++) {

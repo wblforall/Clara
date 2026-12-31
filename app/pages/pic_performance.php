@@ -22,7 +22,7 @@ function pic_pipeline_page(PDO $pdo): void
 
     // Semua penawaran dalam rentang (berdasarkan tanggal dibuat) + telepon kontak.
     $st = $pdo->prepare(
-        "SELECT o.*, c.company_name, ct.phone AS contact_phone
+        "SELECT o.*, c.company_name, c.brand_name, ct.phone AS contact_phone
          FROM offers o
          LEFT JOIN master_clients c ON c.id = o.client_id
          LEFT JOIN master_client_contacts ct ON ct.id = o.contact_id
@@ -248,7 +248,7 @@ function pic_pipeline_page(PDO $pdo): void
                     <tr>
                         <td style="white-space:nowrap"><?= h($o['offer_no'] ?? '—') ?><div style="font-size:10.5px;color:var(--muted)"><?= h(date('d/m/y', strtotime($o['created_at']))) ?></div></td>
                         <td style="white-space:nowrap"><?= h($o['pic_name'] ?? '—') ?></td>
-                        <td><?= h($o['company_name'] ?? '-') ?></td>
+                        <td><?= klien_html($o['brand_name'], $o['company_name']) ?></td>
                         <td><?= $o['status'] === 'cancelled' ? 'Tidak Deal' : ($o['status'] === 'deal' ? 'Deal' : ucfirst($o['status'])) ?><?php if ($o['status'] === 'cancelled' && !empty($o['lost_category'])): ?><div style="font-size:10px;color:#991b1b"><?= h(offer_lost_label($o['lost_category'])) ?></div><?php endif; ?></td>
                         <td style="font-size:11px;color:#475569"><?= h(implode(' · ', $fa['flags'])) ?></td>
                         <td style="text-align:center"><span class="badge" style="color:<?= $fc ?>;background:<?= $fb ?>;font-weight:700"><?= $fa['score'] ?> · <?= $fl ?></span></td>

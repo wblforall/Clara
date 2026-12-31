@@ -1698,7 +1698,7 @@ function export_transactions_xlsx(PDO $pdo): void
 
     $where  = ['t.module = :module', 't.deleted_at IS NULL', 't.property_id = :property_id'];
     $params = [':module' => $module, ':property_id' => current_property_id()];
-    if ($search !== '')    { $where[] = '(c.company_name LIKE :search OR c.brand_name LIKE :search OR t.master_code LIKE :search)'; $params[':search'] = '%' . $search . '%'; }
+    if ($search !== '')    { $where[] = trx_cari_sql($search, $params); }
     if ($filterPic !== '') { $where[] = 't.pic_name = :pic'; $params[':pic'] = $filterPic; }
     // Role 'sales': hanya transaksi miliknya, sama dengan Daftar Transaksi.
     [$scopeSql, $scopeP] = current_sales_scope_sql_named($pdo, current_property_id());
@@ -1707,7 +1707,7 @@ function export_transactions_xlsx(PDO $pdo): void
     if ($dateTo !== '')    { $where[] = 't.end_date <= :date_to'; $params[':date_to'] = $dateTo; }
 
     $stmt = $pdo->prepare(
-        'SELECT t.id, t.created_at, t.module, t.master_code, c.company_name,
+        'SELECT t.id, t.created_at, t.module, t.master_code, c.company_name, c.brand_name,
                 cc.name cp_name, cc.phone cp_phone, t.pic_name,
                 t.start_date, t.end_date, t.total_calculated, t.final_amount, t.invoice_no
          FROM transactions t
@@ -1725,6 +1725,7 @@ function export_transactions_xlsx(PDO $pdo): void
             $r['created_at'],
             $moduleLabel[$r['module']] ?? $r['module'],
             $r['master_code'],
+            klien_pasangan($r['brand_name'], $r['company_name'])[0] ?: '-',
             $r['company_name'] ?? '-',
             $r['cp_name'] ?? '-',
             $r['cp_phone'] ?? '',
@@ -1737,7 +1738,7 @@ function export_transactions_xlsx(PDO $pdo): void
         ];
     }
     xlsx_download('transaksi_' . $module . '_' . date('Ymd') . '.xlsx', [
-        'No', 'Tgl Input', 'Modul', 'Kode Unit', 'Client/Perusahaan', 'Contact Person', 'No. Telepon',
+        'No', 'Tgl Input', 'Modul', 'Kode Unit', 'Client', 'Perusahaan', 'Contact Person', 'No. Telepon',
         'PIC', 'Tgl Mulai', 'Tgl Selesai', 'Total Hitung', 'Final Amount', 'No. Invoice',
     ], $data);
 }

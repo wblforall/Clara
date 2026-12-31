@@ -797,7 +797,7 @@ function m2_unit_detail_page(PDO $pdo): void
                 <h2>Penyewa sebelumnya</h2>
                 <?php if (!$sebelum): ?><div class="m2-empty" style="padding:12px 0 4px">Belum pernah disewa.</div>
                 <?php else: foreach ($sebelum as $s): ?>
-                <div class="m2-prior"><span><?= h($s['brand_name'] ?: $s['company_name'] ?: '-') ?></span><span><?= h(m2_tgl_pendek($s['mulai']) . ' – ' . m2_tgl_pendek($s['selesai'])) ?><?= (int) $s['n'] > 1 ? ' · ' . (int) $s['n'] . ' kali' : '' ?></span></div>
+                <div class="m2-prior"><span><?= h(klien_teks($s['brand_name'], $s['company_name'])) ?></span><span><?= h(m2_tgl_pendek($s['mulai']) . ' – ' . m2_tgl_pendek($s['selesai'])) ?><?= (int) $s['n'] > 1 ? ' · ' . (int) $s['n'] . ' kali' : '' ?></span></div>
                 <?php endforeach; endif; ?>
             </section>
         </main>

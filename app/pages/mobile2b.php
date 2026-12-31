@@ -37,6 +37,14 @@ function _m2_chips(array $chip): string
     return $o . '</div>';
 }
 
+/** Kotak cari di kepala halaman. $simpan: saringan yang ikut terbawa. */
+function _m2_cari(string $r, string $q, string $petunjuk, array $simpan = []): string
+{
+    $o = '<form class="m2-search" method="get"><input type="hidden" name="r" value="' . h($r) . '">';
+    foreach (array_filter($simpan) as $k => $v) $o .= '<input type="hidden" name="' . h($k) . '" value="' . h((string) $v) . '">';
+    return $o . '<label>' . m2_ic('cari') . '<input type="search" name="q" value="' . h($q) . '" placeholder="' . h($petunjuk) . '" aria-label="' . h($petunjuk) . '"></label></form>';
+}
+
 function _m2_modul(string $m): array
 {
     return ['cl' => ['Exhibition', '#0F766E', '#CCFBF1'], 'media' => ['Media', '#075985', '#E0F2FE'], 'gudang' => ['Gudang', '#92400E', '#FEF3C7']][$m] ?? [strtoupper($m), '#374151', '#F1F5F9'];
@@ -68,11 +76,16 @@ function m2_offers_page(PDO $pdo): void
     if (!in_array($module, ['cl', 'media', 'gudang'], true)) $module = '';
 
     [$sc, $sp]   = current_sales_scope_sql($pdo, $pid, 'o.pic_name', 'o.created_by');
-    [$scC, $spC] = current_sales_scope_sql($pdo, $pid, 'pic_name', 'created_by');
+    $q = trim((string) getv('q', ''));
+    if ($q !== '') {
+        $sc .= ' AND ' . cari_sql($q, ['c.company_name', 'c.brand_name', 'o.offer_no', 'o.master_code',
+            'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = o.id AND oq.master_code LIKE ?)'], $sp);
+    }
 
     $counts = ['on_going' => 0, 'deal' => 0, 'closed' => 0];
-    $cs = $pdo->prepare('SELECT status, COUNT(*) c FROM offers WHERE property_id = ? AND deleted_at IS NULL' . ($module ? ' AND module = ?' : '') . $scC . ' GROUP BY status');
-    $cs->execute(array_merge([$pid], $module ? [$module] : [], $spC));
+    $cs = $pdo->prepare('SELECT o.status, COUNT(*) c FROM offers o LEFT JOIN master_clients c ON c.id = o.client_id
+                          WHERE o.property_id = ? AND o.deleted_at IS NULL' . ($module ? ' AND o.module = ?' : '') . $sc . ' GROUP BY o.status');
+    $cs->execute(array_merge([$pid], $module ? [$module] : [], $sp));
     foreach ($cs->fetchAll() as $r) foreach ($tabStatus as $t => $sts) if (in_array($r['status'], $sts, true)) $counts[$t] += (int) $r['c'];
 
     $in = implode(',', array_fill(0, count($tabStatus[$tab]), '?'));
@@ -81,13 +94,14 @@ function m2_offers_page(PDO $pdo): void
     $st->execute(array_merge([$pid], $tabStatus[$tab], $module ? [$module] : [], $sp));
     $rows = $st->fetchAll();
 
-    layout('Penawaran', function () use ($rows, $tab, $counts, $module) {
-        $mq = $module ? '&module=' . $module : '';
+    layout('Penawaran', function () use ($rows, $tab, $counts, $module, $q) {
+        $uq = $q !== '' ? '&q=' . urlencode($q) : '';
+        $mq = ($module ? '&module=' . $module : '') . $uq;
         $chip = '<div style="margin-top:12px">' . _m2_chips([
             ['?r=m2_offers&tab=on_going' . $mq, 'Berjalan', $tab === 'on_going', $counts['on_going']],
             ['?r=m2_offers&tab=deal' . $mq, 'Deal', $tab === 'deal', $counts['deal']],
             ['?r=m2_offers&tab=closed' . $mq, 'Tidak deal', $tab === 'closed', $counts['closed']],
-        ]) . '</div>';
+        ]) . '</div>' . _m2_cari('m2_offers', $q, 'Cari client, perusahaan, unit', ['tab' => $tab, 'module' => $module]);
         _m2_head('Dokumen', current_property()['name'] ?? '', _m2_seg_dokumen('o'), $chip);
         $badge = ['draft' => ['Draft', '#475569', '#F1F5F9'], 'sent' => ['Terkirim', '#075985', '#E0F2FE'], 'nego' => ['Negosiasi', '#92400E', '#FEF3C7'],
                   'deal' => ['Deal', '#166534', '#DCFCE7'], 'cancelled' => ['Tidak deal', '#991B1B', '#FEE2E2']];
@@ -95,18 +109,17 @@ function m2_offers_page(PDO $pdo): void
         ?>
         <main class="m2-wrap">
             <div class="m2-chipline">
-                <?php foreach ($mods as $k => $l): ?><a href="?r=m2_offers&tab=<?= h($tab) ?><?= $k ? '&module=' . $k : '' ?>" class="<?= $module === $k ? 'on' : '' ?>"><?= h($l) ?></a><?php endforeach; ?>
+                <?php foreach ($mods as $k => $l): ?><a href="?r=m2_offers&tab=<?= h($tab) ?><?= ($k ? '&module=' . $k : '') . h($uq) ?>" class="<?= $module === $k ? 'on' : '' ?>"><?= h($l) ?></a><?php endforeach; ?>
             </div>
-            <?php if (!$rows): ?><div class="m2-card m2-empty">Belum ada penawaran di tab ini.</div><?php endif; ?>
+            <?php if (!$rows): ?><div class="m2-card m2-empty"><?= $q !== '' ? 'Tidak ada yang cocok di tab ini.' : 'Belum ada penawaran di tab ini.' ?></div><?php endif; ?>
             <?php foreach ($rows as $o):
                 $b = $badge[$o['status']] ?? $badge['draft'];
                 [$ml, $mc, $mbg] = _m2_modul((string) $o['module']);
-                $amt = !empty($o['override_amount']) ? $o['override_amount'] : ($o['total_calculated'] ?? 0);
-                $nama = $o['brand_name'] ?: $o['company_name'] ?: '—'; ?>
+                $amt = !empty($o['override_amount']) ? $o['override_amount'] : ($o['total_calculated'] ?? 0); ?>
             <article class="m2-o">
                 <a class="mn" href="?r=offer_view&id=<?= (int) $o['id'] ?>">
                     <div class="h"><b><?= h($o['offer_no'] ?: '(draft)') ?></b><span class="m2-st" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span></div>
-                    <div class="nm"><?= h($nama) ?></div>
+                    <div class="nm"><?= klien_html($o['brand_name'], $o['company_name'], $q) ?></div>
                     <div class="meta"><span class="m2-mod" style="color:<?= $mc ?>;background:<?= $mbg ?>"><?= h($ml) ?></span>
                         <span><?= h(_m2_tgl_pendek_aman($o['start_date'])) ?> – <?= h(_m2_tgl_pendek_aman($o['end_date'])) ?></span>
                         <b><?= m2_rp((float) $amt) ?></b></div>
@@ -151,18 +164,23 @@ function m2_skp_page(PDO $pdo): void
     }
     [$ssc, $ssp] = current_sales_scope_sql($pdo, $pid, ['s.pic_name', 'o.pic_name', 't.pic_name'], 's.created_by');
     if ($ssc !== '') { $where[] = substr($ssc, 5); $params = array_merge($params, $ssp); }
+    $q = trim((string) getv('q', ''));
+    if ($q !== '') {
+        $where[] = cari_sql($q, ['k.company_name', 'k.brand_name', 's.skp_no COLLATE utf8mb4_general_ci', 's.master_code COLLATE utf8mb4_general_ci',
+            't.master_code', 'o.master_code', 'o.offer_no',
+            'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = s.offer_id AND oq.master_code LIKE ?)'], $params);
+    }
 
     $st = $pdo->prepare(
         'SELECT s.*, COALESCE(s.master_code, t.master_code, o.master_code) master_code,
                 (SELECT COUNT(*) FROM offer_items oi1 WHERE oi1.offer_id = s.offer_id) paket_n,
                 COALESCE(s.start_date, t.start_date, o.start_date) start_date, COALESCE(s.end_date, t.end_date, o.end_date) end_date,
                 COALESCE(s.module, t.module, o.module) module,
-                COALESCE(sc.brand_name, tc.brand_name, oc.brand_name) brand_name,
-                COALESCE(sc.company_name, tc.company_name, oc.company_name) company_name
+                k.brand_name, k.company_name
            FROM skp_documents s
-           LEFT JOIN transactions t ON t.id = s.transaction_id LEFT JOIN master_clients tc ON tc.id = t.client_id
-           LEFT JOIN offers o ON o.id = s.offer_id LEFT JOIN master_clients oc ON oc.id = o.client_id
-           LEFT JOIN master_clients sc ON sc.id = s.client_id
+           LEFT JOIN transactions t ON t.id = s.transaction_id
+           LEFT JOIN offers o ON o.id = s.offer_id
+           LEFT JOIN master_clients k ON k.id = COALESCE(s.client_id, t.client_id, o.client_id)
           WHERE ' . implode(' AND ', $where) . ' ORDER BY s.id DESC LIMIT 80');
     $st->execute($params);
     $rows = $st->fetchAll();
@@ -174,34 +192,35 @@ function m2_skp_page(PDO $pdo): void
         $rows[$i]['_ket'] = ApprovalLine::keterangan($r, $alur[$dt]);
     }
 
-    layout('SKP / SKS', function () use ($rows, $status, $giliran, $module, $antrean) {
-        $mq = $module ? '&module=' . $module : '';
+    layout('SKP / SKS', function () use ($rows, $status, $giliran, $module, $antrean, $q) {
+        $uq = $q !== '' ? '&q=' . urlencode($q) : '';
+        $mq = ($module ? '&module=' . $module : '') . $uq;
         $chip = [];
         if (can('approve_skp')) $chip[] = ['?r=m2_skp&giliran=1' . $mq, 'Giliran saya', $giliran, count($antrean)];
         $chip[] = ['?r=m2_skp' . $mq, 'Semua', !$giliran && $status === '', null];
         foreach (['draft' => 'Draft', 'submitted' => 'Menunggu', 'approved' => 'Disetujui', 'signed' => 'Bertanda tangan', 'rejected' => 'Dikembalikan'] as $k => $l)
             $chip[] = ['?r=m2_skp&status=' . $k . $mq, $l, !$giliran && $status === $k, null];
-        _m2_head($giliran ? 'Persetujuan' : 'Dokumen', current_property()['name'] ?? '', $giliran ? [] : _m2_seg_dokumen('s'), '<div style="margin-top:12px">' . _m2_chips($chip) . '</div>');
+        _m2_head($giliran ? 'Persetujuan' : 'Dokumen', current_property()['name'] ?? '', $giliran ? [] : _m2_seg_dokumen('s'), '<div style="margin-top:12px">' . _m2_chips($chip) . '</div>'
+            . _m2_cari('m2_skp', $q, 'Cari client, perusahaan, unit', ['giliran' => $giliran ? '1' : '', 'status' => $giliran ? '' : $status, 'module' => $module]));
         $badge = ['draft' => ['Draft', '#475569', '#F1F5F9'], 'submitted' => ['Menunggu persetujuan', '#92400E', '#FEF3C7'], 'approved' => ['Disetujui · perlu TTD', '#166534', '#DCFCE7'],
                   'signed' => ['Bertanda tangan', '#075985', '#E0F2FE'], 'rejected' => ['Dikembalikan', '#991B1B', '#FEE2E2']];
         $mods = ['' => 'Semua', 'cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'];
-        $dasar = '?r=m2_skp' . ($giliran ? '&giliran=1' : ($status ? '&status=' . $status : ''));
+        $dasar = '?r=m2_skp' . ($giliran ? '&giliran=1' : ($status ? '&status=' . $status : '')) . $uq;
         ?>
         <main class="m2-wrap">
             <div class="m2-chipline">
                 <?php foreach ($mods as $k => $l): ?><a href="<?= h($dasar . ($k ? '&module=' . $k : '')) ?>" class="<?= $module === $k ? 'on' : '' ?>"><?= h($l) ?></a><?php endforeach; ?>
             </div>
-            <?php if (!$rows): ?><div class="m2-card m2-empty"><?= $giliran ? 'Tidak ada dokumen yang menunggu Anda.' : 'Belum ada dokumen di saringan ini.' ?></div><?php endif; ?>
+            <?php if (!$rows): ?><div class="m2-card m2-empty"><?= $q !== '' ? 'Tidak ada yang cocok di saringan ini.' : ($giliran ? 'Tidak ada dokumen yang menunggu Anda.' : 'Belum ada dokumen di saringan ini.') ?></div><?php endif; ?>
             <?php foreach ($rows as $s):
                 $b = $badge[$s['status']] ?? $badge['draft'];
                 [$ml, $mc, $mbg] = _m2_modul((string) $s['module']);
                 $kode = (int) $s['paket_n'] > 1 ? 'Paket ' . (int) $s['paket_n'] . ' unit' : (string) $s['master_code'];
-                $edit = in_array($s['status'], ['draft', 'rejected'], true);
-                $nama = $s['brand_name'] ?: $s['company_name'] ?: '—'; ?>
+                $edit = in_array($s['status'], ['draft', 'rejected'], true); ?>
             <article class="m2-o">
                 <a class="mn" href="?r=skp_form&id=<?= (int) $s['id'] ?>">
                     <div class="h"><b><?= h($s['skp_no'] ?: strtoupper((string) ($s['doc_type'] ?? 'skp')) . ' (draft)') ?></b><span class="m2-st" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span></div>
-                    <div class="nm"><?= h($nama) ?></div>
+                    <div class="nm"><?= klien_html($s['brand_name'], $s['company_name'], $q) ?></div>
                     <div class="meta"><span class="m2-mod" style="color:<?= $mc ?>;background:<?= $mbg ?>"><?= h($ml) ?></span>
                         <span><?= h($kode) ?> · <?= h(_m2_tgl_pendek_aman($s['start_date'])) ?> – <?= h(_m2_tgl_pendek_aman($s['end_date'])) ?></span></div>
                     <?php if ($s['status'] === 'submitted' && !empty($s['_ket'])): ?><div class="ket"><?= h($s['_ket']) ?></div><?php endif; ?>
@@ -287,7 +306,7 @@ function m2_pipeline_page(PDO $pdo): void
                 $amt = !empty($o['override_amount']) ? $o['override_amount'] : ($o['total_calculated'] ?? 0); ?>
             <article class="m2-o">
                 <a class="mn" href="?r=offer_view&id=<?= (int) $o['id'] ?>">
-                    <div class="h"><b><?= h($o['brand_name'] ?: $o['company_name'] ?: '—') ?></b><span class="m2-st" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span></div>
+                    <div class="h"><?= klien_html($o['brand_name'], $o['company_name']) ?><span class="m2-st" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span></div>
                     <div class="meta"><span><?= h($o['offer_no'] ?: '(draft)') ?> · <?= h(_m2_tgl_pendek_aman($o['start_date'])) ?> – <?= h(_m2_tgl_pendek_aman($o['end_date'])) ?></span><b><?= m2_rp((float) $amt) ?></b></div>
                 </a>
             </article>
@@ -312,7 +331,7 @@ function m2_klien_page(PDO $pdo): void
                               FROM transactions t WHERE t.property_id = ? AND t.deleted_at IS NULL AND t.client_id IS NOT NULL $sc) z
                      GROUP BY client_id) x ON x.client_id = c.id";
     $params = array_merge([$pid], $sp);
-    if ($q !== '') { $sql .= ' WHERE (c.company_name LIKE ? OR c.brand_name LIKE ?)'; $params[] = "%$q%"; $params[] = "%$q%"; }
+    if ($q !== '') { $sql .= ' WHERE ' . cari_sql($q, ['c.company_name', 'c.brand_name'], $params); }
     $sql .= ' ORDER BY (x.akhir >= CURDATE()) DESC, x.akhir DESC LIMIT 60';
     $st = $pdo->prepare($sql);
     $st->execute($params);

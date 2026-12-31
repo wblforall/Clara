@@ -169,21 +169,15 @@ function _mon_ambil(PDO $pdo, int $pid, array $f): array
     }
 
     if ($f['q'] !== '') {
-        $where[] = '(s.skp_no COLLATE utf8mb4_general_ci LIKE ?
-                     OR s.master_code COLLATE utf8mb4_general_ci LIKE ?
-                     OR t.master_code LIKE ? OR o.master_code LIKE ?
-                     OR o.offer_no LIKE ?
-                     OR sc.company_name LIKE ? OR tc.company_name LIKE ? OR oc.company_name LIKE ?
-                     OR sc.brand_name LIKE ? OR tc.brand_name LIKE ? OR oc.brand_name LIKE ?
-                     OR s.cp_name COLLATE utf8mb4_general_ci LIKE ?
-                     OR cr.req_no LIKE ? OR cr.contract_no LIKE ?
-                     OR EXISTS (SELECT 1 FROM offer_items oi9 WHERE oi9.offer_id = s.offer_id AND oi9.master_code LIKE ?)
-                     OR EXISTS (SELECT 1 FROM transactions tq
-                                 WHERE tq.property_id = s.property_id AND tq.deleted_at IS NULL
-                                   AND (tq.id = s.transaction_id
-                                        OR (t.bundle_id IS NOT NULL AND tq.bundle_id = t.bundle_id))
-                                   AND (tq.invoice_no LIKE ? OR tq.contract_no LIKE ?)))';
-        for ($i = 0; $i < 17; $i++) $params[] = '%' . $f['q'] . '%';
+        $where[] = cari_sql($f['q'], [
+            'k.company_name', 'k.brand_name', 's.skp_no COLLATE utf8mb4_general_ci', 's.master_code COLLATE utf8mb4_general_ci',
+            't.master_code', 'o.master_code', 'o.offer_no', 's.cp_name COLLATE utf8mb4_general_ci', 'cr.req_no', 'cr.contract_no',
+            'EXISTS (SELECT 1 FROM offer_items oi9 WHERE oi9.offer_id = s.offer_id AND oi9.master_code LIKE ?)',
+            "EXISTS (SELECT 1 FROM transactions tq
+                      WHERE tq.property_id = s.property_id AND tq.deleted_at IS NULL
+                        AND (tq.id = s.transaction_id OR (t.bundle_id IS NOT NULL AND tq.bundle_id = t.bundle_id))
+                        AND CONCAT_WS(' ', tq.invoice_no, tq.contract_no) LIKE ?)",
+        ], $params);
     }
 
     // Sales hanya melihat miliknya: PIC dokumen / penawaran / transaksi, atau
@@ -212,8 +206,7 @@ function _mon_ambil(PDO $pdo, int $pid, array $f): array
                    ' . $tglMulai . '                                                AS start_date,
                    ' . $tglAkhir . '                                                AS end_date,
                    COALESCE(s.module, t.module, o.module)                           AS module,
-                   COALESCE(sc.company_name, tc.company_name, oc.company_name)      AS company_name,
-                   COALESCE(sc.brand_name, tc.brand_name, oc.brand_name)            AS brand_name,
+                   k.company_name, k.brand_name,
                    COALESCE(NULLIF(s.pic_name,\'\'), NULLIF(t.pic_name,\'\'),
                             NULLIF(o.pic_name,\'\'))                                AS pic_name,
                    o.offer_no, o.status AS offer_status, o.deal_at,
@@ -240,10 +233,8 @@ function _mon_ambil(PDO $pdo, int $pid, array $f): array
                    t.bundle_id                                                      AS bundle_set
             FROM skp_documents s
             LEFT JOIN transactions t   ON t.id  = s.transaction_id
-            LEFT JOIN master_clients tc ON tc.id = t.client_id
             LEFT JOIN offers o         ON o.id  = s.offer_id
-            LEFT JOIN master_clients oc ON oc.id = o.client_id
-            LEFT JOIN master_clients sc ON sc.id = s.client_id
+            LEFT JOIN master_clients k ON k.id  = COALESCE(s.client_id, t.client_id, o.client_id)
             LEFT JOIN contract_requests cr ON cr.id = (SELECT MAX(cr2.id) FROM contract_requests cr2
                                                         WHERE cr2.skp_id = s.id)
             WHERE ' . implode(' AND ', $where) . '
@@ -621,7 +612,7 @@ function _mon_urut(array $rows, array $f): array
     $urutTahap = array_flip(array_keys(mon_tahap_daftar()));
     $ambil = fn(array $r) => match ($f['sort']) {
         'dokumen' => (string) ($r['skp_no'] ?? ''),
-        'penyewa' => mb_strtolower((string) ($r['company_name'] ?? '')),
+        'penyewa' => mb_strtolower(klien_teks($r['brand_name'] ?? '', $r['company_name'] ?? '', '')),
         'tahap'   => $urutTahap[$r['tahap']] ?? 99,
         'pic'     => mb_strtolower((string) ($r['pic_name'] ?? '')),
         'nilai'   => (float) ($r['nilai'] ?? 0),
@@ -918,7 +909,7 @@ function monitoring_page(PDO $pdo): void
                 <div class="lebar">
                     <label for="f-q">Cari</label>
                     <input id="f-q" type="text" name="q" value="<?= h($f['q']) ?>"
-                           placeholder="Penyewa, brand, no. dokumen, unit, no. kontrak, no. invoice">
+                           placeholder="Client, perusahaan, no. dokumen, unit, kontrak, invoice">
                 </div>
                 <?php if ($picSaya !== null): ?>
                     <div>
@@ -1100,31 +1091,30 @@ function monitoring_page(PDO $pdo): void
         <?php endif; ?>
 
         <?php
-        $th = function (string $label, string $key, string $rata = 'left') use ($f, $qs) {
-            $aktif = $f['sort'] === $key;
-            $balik = ($aktif && $f['dir'] === 'asc') ? 'desc' : 'asc';
-            $panah = $aktif ? ($f['dir'] === 'asc' ? ' ▲' : ' ▼') : '';
-            echo '<th style="text-align:' . $rata . ';white-space:nowrap"><a href="'
-               . h($qs(['sort' => $key, 'dir' => $balik, 'page' => 1]))
-               . '" style="color:inherit;text-decoration:none;border-bottom:1px dotted #CBD5E1'
-               . ($aktif ? ';font-weight:800;border-bottom-color:#0F766E' : '') . '">' . h($label) . $panah . '</a></th>';
+        // $dua: judul kedua [label, kunci] untuk kolom yang memuat dua hal.
+        $th = function (string $label, string $key, string $rata = 'left', array $dua = []) use ($f, $qs) {
+            $isi = [];
+            foreach (array_filter([[$label, $key], $dua]) as [$l, $k]) {
+                $aktif = $f['sort'] === $k;
+                $balik = ($aktif && $f['dir'] === 'asc') ? 'desc' : 'asc';
+                $isi[] = '<a' . ($aktif ? ' class="aktif"' : '') . ' href="' . h($qs(['sort' => $k, 'dir' => $balik, 'page' => 1])) . '">'
+                       . h($l) . ($aktif ? ($f['dir'] === 'asc' ? ' ▲' : ' ▼') : '') . '</a>';
+            }
+            echo '<th style="text-align:' . $rata . '">' . implode(' / ', $isi) . '</th>';
         };
         ?>
-        <div class="table-wrap"><table style="font-size:13px">
+        <div class="table-wrap"><table class="dft padat">
             <thead><tr>
                 <th style="width:26px"></th>
-                <?php $th('Dokumen', 'dokumen'); $th('Penyewa', 'penyewa'); ?>
-                <?php $th('Unit & periode sewa', 'mulai'); $th('Nilai', 'nilai', 'right'); $th('PIC', 'pic'); ?>
+                <?php $th('Dokumen', 'dokumen'); $th('Client / Perusahaan', 'penyewa'); ?>
+                <?php $th('Unit & periode', 'mulai', 'left', ['PIC', 'pic']); $th('Nilai', 'nilai', 'right'); ?>
                 <?php $th('Tahap sekarang', 'tahap'); ?>
-                <th>Giliran</th>
-                <?php $th('Macet', 'macet', 'right'); ?>
-                <th>Kontrak</th><th>Tagihan &amp; pembayaran</th>
-                <?php $th('Dikejar', 'kejar', 'right'); ?>
+                <?php $th('Macet', 'macet', 'left', ['Dikejar', 'kejar']); ?>
+                <th>Kontrak &amp; tagihan</th>
             </tr></thead>
             <tbody>
             <?php if (!$baris): ?>
-                <tr><td colspan="12" style="text-align:center;padding:28px;color:var(--muted)">
-                    Tidak ada dokumen pada saringan ini.</td></tr>
+                <tr><td colspan="8" class="dft-kosong"><b>Tidak ada dokumen pada saringan ini</b></td></tr>
             <?php endif; ?>
             <?php foreach ($baris as $r):
                 [$tLbl, $tClr, $tBg] = $tahapD[$r['tahap']] ?? ['—', '#475569', '#E2E8F0'];
@@ -1150,68 +1140,50 @@ function monitoring_page(PDO $pdo): void
                         </div>
                     </td>
                     <td>
-                        <div style="font-weight:600"><?= h($r['company_name'] ?: '—') ?></div>
-                        <?php if (!empty($r['brand_name'])): ?>
-                            <div class="muted" style="font-size:11px"><?= h($r['brand_name']) ?></div>
-                        <?php endif; ?>
+                        <?= klien_html($r['brand_name'], $r['company_name'], $f['q']) ?>
                     </td>
-                    <td style="max-width:190px">
+                    <td style="max-width:170px">
                         <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-                             title="<?= h($kode) ?>"><?= h($kode ?: '—') ?></div>
-                        <div class="muted" style="font-size:11px;white-space:nowrap">
-                            <?= h($tgl($r['start_date'])) ?> – <?= h($tgl($r['end_date'])) ?>
-                            <?php if ($nLok >= 2): ?> · <?= $nLok ?> lokasi<?php endif; ?>
-                        </div>
+                             title="<?= h($kode) ?>"><?= unit_html($kode, $f['q']) ?></div>
+                        <span class="kecil"><?= h(periode_teks($r['start_date'], $r['end_date'])) ?><?php if ($nLok >= 2): ?> · <?= $nLok ?> lokasi<?php endif; ?></span>
+                        <span class="kecil">PIC <b><?= h($r['pic_name'] ?: '—') ?></b></span>
                     </td>
-                    <td style="text-align:right;white-space:nowrap">
+                    <td class="angka">
                         <?= h(money($r['nilai'])) ?>
                         <?php if ($f['period'] !== 'semua'): ?>
-                            <div class="muted" style="font-size:11px"
-                                 title="Porsi income bulan ini dari dokumen ini — dasar yang sama dengan Dashboard.">
-                                income <?= h(pembayaran_nama_bulan($f['period'])) ?>: <?= h(money($r['income'] ?? 0)) ?>
-                            </div>
+                            <span class="kecil" title="Porsi income bulan ini dari dokumen ini — dasar yang sama dengan Dashboard.">
+                                income <?= h(pembayaran_nama_bulan($f['period'])) ?>
+                                <span class="sebaris"><?= h(money($r['income'] ?? 0)) ?></span></span>
                         <?php endif; ?>
                     </td>
-                    <td><?= h($r['pic_name'] ?: '—') ?></td>
-                    <td style="max-width:230px"><?php $lencana($tLbl, $tClr, $tBg); ?>
-                        <?php if (!empty($r['aksi'])): ?>
-                            <div class="muted" style="font-size:11px;margin-top:3px;white-space:nowrap;
-                                        overflow:hidden;text-overflow:ellipsis" title="<?= h($r['aksi']) ?>"><?= h($r['aksi']) ?></div>
+                    <td class="ringkas" style="max-width:190px"><?php $lencana($tLbl, $tClr, $tBg); ?>
+                        <?php if ($r['giliran'] !== 'selesai'): $peran = $giliranD[$r['giliran']] ?? '—'; $siapa = trim((string) $r['giliran_nama']); ?>
+                            <div style="font-size:12px">Giliran <b><?= h($peran) ?></b><?= $siapa !== '' && $siapa !== $peran ? ' · ' . h($siapa) : '' ?></div>
                         <?php endif; ?>
+                        <?php if (!empty($r['aksi'])): ?><span class="kecil"><?= h($r['aksi']) ?></span><?php endif; ?>
                     </td>
-                    <td style="white-space:nowrap">
-                        <?php if ($r['giliran'] === 'selesai'): ?>
-                            <span class="muted">—</span>
-                        <?php else: ?>
-                            <?php $peran = $giliranD[$r['giliran']] ?? '—'; $siapa = trim((string) $r['giliran_nama']); ?>
-                            <div style="font-weight:600;font-size:12px"><?= h($peran) ?></div>
-                            <?php if ($siapa !== '' && $siapa !== $peran): ?>
-                                <div class="muted" style="font-size:11px;max-width:150px;overflow:hidden;
-                                            text-overflow:ellipsis" title="<?= h($siapa) ?>"><?= h($siapa) ?></div>
-                            <?php endif; ?>
-                        <?php endif; ?>
-                    </td>
-                    <td style="text-align:right;white-space:nowrap">
+                    <td class="sebaris">
                         <?php if ($r['tahap'] === 'tuntas'): ?><span class="muted">—</span>
                         <?php else: ?>
                             <span style="font-weight:700;color:<?= (int) $r['macet'] >= 14 ? '#B91C1C' : ((int) $r['macet'] >= 7 ? '#B45309' : 'inherit') ?>">
                                 <?= (int) $r['macet'] ?> hr</span>
                             <?php if ($tunda): ?>
-                                <div class="muted" style="font-size:11px">ditunda s/d <?= h($tgl($r['tunda'])) ?></div>
+                                <span class="kecil">ditunda s/d<br><?= h($tgl($r['tunda'])) ?></span>
                             <?php endif; ?>
                             <?php if (!empty($r['abai'])): ?>
                                 <div class="muted" style="font-size:11px">dikecualikan</div>
                             <?php endif; ?>
                         <?php endif; ?>
-                    </td>
-                    <td><?php $lencana($kLbl, $kClr, $kBg, $r['cr_no'] ? 'No. ' . $r['cr_no'] : ''); ?>
-                        <?php if (!empty($r['cr_no'])): ?>
-                            <div class="muted" style="font-size:11px"><?= h($r['cr_no']) ?></div>
+                        <?php if ((int) $r['kejar_n'] > 0): ?>
+                            <span class="kecil">Dikejar <?= (int) $r['kejar_n'] ?>×<br><?= h($tgl($r['kejar_akhir'])) ?></span>
                         <?php endif; ?>
                     </td>
-                    <td style="white-space:nowrap;max-width:210px">
+                    <td style="max-width:170px"><?php $lencana($kLbl, $kClr, $kBg, $r['cr_no'] ? 'No. ' . $r['cr_no'] : ''); ?>
+                        <?php if (!empty($r['cr_no'])): ?>
+                            <span class="kecil"><?= h($r['cr_no']) ?></span>
+                        <?php endif; ?>
                         <?php if ((int) $r['inv_n'] === 0): ?>
-                            <span class="muted">Invoice belum terbit</span>
+                            <span class="kecil">Invoice belum terbit</span>
                         <?php else: ?>
                             <div style="overflow:hidden;text-overflow:ellipsis"
                                  title="<?= h(($r['inv_no'] ?: 'tanpa nomor') . ' · terbit ' . $tgl($r['inv_tgl'])) ?>">
@@ -1229,15 +1201,9 @@ function monitoring_page(PDO $pdo): void
                             <?php endif; ?>
                         <?php endif; ?>
                     </td>
-                    <td style="text-align:right">
-                        <?php if ((int) $r['kejar_n'] > 0): ?>
-                            <span style="font-weight:700"><?= (int) $r['kejar_n'] ?>×</span>
-                            <div class="muted" style="font-size:11px"><?= h($tgl($r['kejar_akhir'])) ?></div>
-                        <?php else: ?><span class="muted">—</span><?php endif; ?>
-                    </td>
                 </tr>
                 <tr class="mon-rinci" style="display:none;background:var(--soft,#F8FAFC)">
-                    <td colspan="12" style="padding:14px 18px">
+                    <td colspan="8" style="padding:14px 18px">
                         <?php monitoring_rinci($r, $tahapD, $giliranD, $kontrakD, $tglJam, $tgl); ?>
                     </td>
                 </tr>

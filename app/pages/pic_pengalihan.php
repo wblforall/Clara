@@ -52,7 +52,7 @@ function _pa_transaksi_pic(PDO $pdo, int $pid, string $pic): array
 {
     $st = $pdo->prepare(
         "SELECT t.id, t.module, t.master_code, t.start_date, t.end_date, t.final_amount, t.status,
-                COALESCE(c.brand_name, c.company_name, t.content_note) AS client,
+                c.brand_name, COALESCE(c.company_name, t.content_note) AS perusahaan,
                 (SELECT COUNT(*) FROM transaction_pic_splits s WHERE s.transaction_id = t.id) AS dibagi,
                 (SELECT COUNT(*) FROM pic_pengalihan p WHERE p.transaction_id = t.id) AS pernah
            FROM transactions t
@@ -68,7 +68,7 @@ function _pa_transaksi_pic(PDO $pdo, int $pid, string $pic): array
 function _pa_riwayat(PDO $pdo, int $pid, int $limit = 60): array
 {
     $st = $pdo->prepare(
-        "SELECT p.*, COALESCE(c.brand_name, c.company_name, t.content_note) AS client,
+        "SELECT p.*, c.brand_name, COALESCE(c.company_name, t.content_note) AS perusahaan,
                 t.master_code, t.module
            FROM pic_pengalihan p
            LEFT JOIN transactions t ON t.id = p.transaction_id
@@ -205,11 +205,12 @@ function pic_pengalihan_page(PDO $pdo): void
                 <?php if (!$baris): ?>
                 <p class="muted" style="margin:0">Tidak ada transaksi aktif atas nama PIC ini.</p>
                 <?php else: ?>
-                <table class="table">
+                <?= dft_cari_layar('#paTabel tbody tr', 'Cari client, perusahaan, atau unit') ?>
+                <table class="dft" id="paTabel">
                     <thead><tr>
                         <th style="width:34px"><input type="checkbox" id="pa_semua"></th>
                         <th>No. TRX</th><th>Client</th><th>Unit</th><th>Periode</th>
-                        <th class="amt">Nilai</th><th>Status</th><th>Catatan</th>
+                        <th class="angka">Nilai</th><th>Status</th><th>Catatan</th>
                     </tr></thead>
                     <tbody>
                     <?php foreach ($baris as $b):
@@ -219,10 +220,10 @@ function pic_pengalihan_page(PDO $pdo): void
                         <tr<?= $dibagi ? ' style="opacity:.55"' : '' ?>>
                             <td><input type="checkbox" name="trx[]" value="<?= (int) $b['id'] ?>" <?= $dibagi ? 'disabled' : '' ?>></td>
                             <td>#<?= (int) $b['id'] ?></td>
-                            <td><?= h((string) ($b['client'] ?? '-')) ?></td>
+                            <td><?= klien_html($b['brand_name'], $b['perusahaan']) ?></td>
                             <td><?= h((string) $b['master_code']) ?> <span class="muted"><?= h((string) $b['module']) ?></span></td>
-                            <td><?= h((string) $b['start_date']) ?> s/d <?= h((string) $b['end_date']) ?></td>
-                            <td class="amt">Rp <?= number_format((float) $b['final_amount'], 0, ',', '.') ?></td>
+                            <td><?= h(periode_teks($b['start_date'], $b['end_date'])) ?></td>
+                            <td class="angka">Rp <?= number_format((float) $b['final_amount'], 0, ',', '.') ?></td>
                             <td><?= $aktif ? 'berjalan' : 'selesai' ?></td>
                             <td class="muted">
                                 <?= $dibagi ? 'Income dibagi ke beberapa PIC — alihkan lewat dokumennya.' : '' ?>
@@ -244,7 +245,7 @@ function pic_pengalihan_page(PDO $pdo): void
             if (!all) return;
             all.addEventListener('change', function () {
                 document.querySelectorAll('input[name="trx[]"]:not([disabled])')
-                    .forEach(function (c) { c.checked = all.checked; });
+                    .forEach(function (c) { if (!c.closest('tr').hidden) c.checked = all.checked; });
             });
         })();
         </script>
@@ -255,14 +256,15 @@ function pic_pengalihan_page(PDO $pdo): void
             <?php if (!$riwayat): ?>
             <p class="muted" style="margin:0">Belum ada pengalihan yang tercatat.</p>
             <?php else: ?>
-            <table class="table">
+            <?= dft_cari_layar('#paRiwayat tbody tr', 'Cari client, perusahaan, atau PIC') ?>
+            <table class="dft" id="paRiwayat">
                 <thead><tr><th>Tanggal</th><th>No. TRX</th><th>Client</th><th>Dari</th><th>Ke</th><th>Income sejak</th><th>Keterangan</th><th>Dicatat</th></tr></thead>
                 <tbody>
                 <?php foreach ($riwayat as $r): ?>
                     <tr>
                         <td><?= h((string) $r['tanggal']) ?></td>
                         <td>#<?= (int) $r['transaction_id'] ?></td>
-                        <td><?= h((string) ($r['client'] ?? '-')) ?></td>
+                        <td><?= klien_html($r['brand_name'], $r['perusahaan']) ?></td>
                         <td><?= h((string) $r['pic_lama']) ?></td>
                         <td><strong><?= h((string) $r['pic_baru']) ?></strong></td>
                         <td><?= h((string) $r['bulan_mulai']) ?></td>
