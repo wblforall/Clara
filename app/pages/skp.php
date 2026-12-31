@@ -420,7 +420,7 @@ function skp_list_page(PDO $pdo): void
     $nHal = max(1, (int) ceil($total / $per));
     $hal  = min($nHal, max(1, (int) getv('page', 1)));
     $stmt = $pdo->prepare(
-        'SELECT s.*,
+        'SELECT s.*, ' . draft_income_sql('s') . ',
                 -- Dokumen Gudang/Media berdiri sendiri: kode unit, periode &
                 -- client-nya tersimpan di dokumen itu sendiri, bukan di
                 -- transaksi/penawaran (yang memang belum terbit).
@@ -479,7 +479,7 @@ function skp_list_page(PDO $pdo): void
     // daftar yang mana tanpa harus memeriksa saringannya.
     $judulModul = ['cl' => 'SKP Exhibition', 'gudang' => 'SKS Gudang', 'media' => 'Form Utilities (Media)'];
     layout($judulModul[$module] ?? 'Semua Dokumen (SKP / SKS / Form Utilities)',
-        function () use ($rows, $status, $module, $antreanN, $giliran, $q, $tungguTtd, $jumlah, $total, $hal, $nHal, $per) {
+        function () use ($pdo, $pid, $rows, $status, $module, $antreanN, $giliran, $q, $tungguTtd, $jumlah, $total, $hal, $nHal, $per) {
         $modBadge = [
             'cl'     => ['Exhibition', '#0f766e', '#ccfbf1'],
             'media'  => ['Media', '#0369a1', '#e0f2fe'],
@@ -615,6 +615,7 @@ function skp_list_page(PDO $pdo): void
                                 <a class="btn light utama" href="?r=skp_form&id=<?= (int)$r['id'] ?>"><?= $r['status'] === 'draft' || $r['status'] === 'rejected' ? 'Edit' : 'Lihat' ?></a>
                                 <?php if (in_array($r['status'], ['approved', 'signed'], true)): ?><a class="btn light" href="?r=skp_print&id=<?= (int)$r['id'] ?>" target="_blank">PDF</a><?php endif; ?>
                                 <?php if (($r['sign_method'] ?? '') === 'wet' && !empty($r['signed_doc_path'])): ?><a class="btn light" href="<?= h(upload_url($r['signed_doc_path'])) ?>" target="_blank">Dokumen ber-TTD</a><?php endif; ?>
+                                <?php if (draft_tertahan('skp', $r) === null && _skp_pemilik($pdo, $pid, $r, ['pic_name' => $r['pic_efektif']])) { $adaDraft = true; echo skp_draft_tombol($r); } ?>
                             </div></td>
                         </tr>
                     <?php endforeach; ?>
@@ -630,6 +631,7 @@ function skp_list_page(PDO $pdo): void
                 Transaksinya terbit saat manager menyetujui, dan income-nya baru terhitung setelah client menandatangani.</p>
         </div>
         <?php
+        if (!empty($adaDraft)) echo draft_dialog($url(['page' => $hal]));
     });
 }
 
@@ -879,11 +881,11 @@ function skp_form(PDO $pdo): void
     // Dokumen dari transaksi (Gudang/Media) — cegah duplikat: bila transaksi ini
     // sudah punya dokumen, buka yang itu, jangan bikin yang kedua.
     if (!$id && $trxId && ($exId = skp_aktif_id($pdo, $pid, 0, $trxId))) {
-        redirect_to('skp_form', ['id' => $exId]);
+        _skp_ke_form(['id' => $exId]);
     }
 
     if ($id) {
-        $st = $pdo->prepare('SELECT * FROM skp_documents WHERE id = ? AND property_id = ?');
+        $st = $pdo->prepare('SELECT s.*, ' . draft_income_sql('s') . ' FROM skp_documents s WHERE s.id = ? AND s.property_id = ?');
         $st->execute([$id, $pid]);
         $skp = $st->fetch();
         if (!$skp) { flash('Dokumen tidak ditemukan.'); redirect_to('skp'); }
@@ -892,7 +894,7 @@ function skp_form(PDO $pdo): void
         // dokumen baru tetap dibaca dari penawaran asalnya.
         $offerId = (int) ($skp['offer_id'] ?: ($skp['offer_id_lama'] ?? 0));
     } elseif ($offerId && ($exId = skp_aktif_id($pdo, $pid, $offerId))) {
-        redirect_to('skp_form', ['id' => $exId]);
+        _skp_ke_form(['id' => $exId]);
     }
 
     // Gudang & Media: dokumen berdiri sendiri — tidak lewat Surat Penawaran dan
@@ -993,8 +995,12 @@ function skp_form(PDO $pdo): void
     // berlaku, atau ke formulir baru bila penggantinya belum ada.
     $terhapus = $skp && !empty($skp['deleted_at']);
     $skpGanti = $terhapus ? skp_aktif_id($pdo, $pid, $offerId, $trxId) : 0;
+    // Tanpa sumbernya dokumen ini ditolak saat disimpan, jadi isiannya dikunci
+    // dari awal daripada diketik lalu hilang.
     $editable = ($skp === null || in_array($skp['status'], ['draft', 'rejected'], true))
-        && $sayaPic && !$dibatalkan && !$terhapus;
+        && $sayaPic && !$dibatalkan && !$terhapus && !$sumberHilang;
+    // Draft yang belum jadi apa-apa boleh dibuang dari formulirnya (kedua tampilan).
+    $buangDraft = $skp && $sayaPic && !$terhapus && draft_tertahan('skp', $skp) === null;
 
     // ─── Pratinjau LIVE ──────────────────────────────────────────────────────
     //
@@ -1014,7 +1020,12 @@ function skp_form(PDO $pdo): void
     $pratinjauLive = getv('pratinjau') === '1'
         && ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST'
         && $editable;
-    if ($pratinjauLive) {
+    // Isian yang baru saja ditolak dibuka lagi dengan cara yang sama: dibaca
+    // dari kirimannya, bukan dari baris yang tersimpan.
+    $draftSesi  = $editable && getv('pratinjau') !== '1' ? _skp_ambil_draft_sesi((int) ($skp['id'] ?? 0), $modKind) : [];
+    $kirimanAsli = $_POST;
+    if ($draftSesi) $_POST = $draftSesi;
+    if ($pratinjauLive || $draftSesi) {
         $skp = array_merge($skp ?? [
             'id' => 0, 'skp_no' => null, 'doc_type' => $docType, 'status' => 'draft',
             'property_id' => $pid, 'offer_id' => $offerId ?: null, 'transaction_id' => $trxId ?: null,
@@ -1022,8 +1033,10 @@ function skp_form(PDO $pdo): void
             'sign_token' => null, 'signature_data' => null, 'signed_at' => null,
             'revisi_ke' => 0, 'approval_level' => 0,
         ], _skp_fields_dari_post($docType));
-        $src = _skp_src_dari_post($pdo, $src, $standalone);
+        $src = $draftSesi && $standalone ? _skp_sumber_dari_post($pdo, $pid, $modKind, $skp) : _skp_src_dari_post($pdo, $src, $standalone);
     }
+    $bagiDraft = $draftSesi ? array_map(fn($b) => ['pic_name' => $b['pic'], 'amount' => $b['amount']], _skp_bagi_dari_post()) : [];
+    $_POST = $kirimanAsli;
 
     $days     = _skp_days($src['start_date'], $src['end_date']);
     $total    = (float) ($src['final_amount'] ?: $src['total_calculated']);
@@ -1033,7 +1046,7 @@ function skp_form(PDO $pdo): void
     // dicari lagi dengan cara yang sama seperti saat dokumennya disimpan:
     // dihitung dari tarif x masa sewa, lalu dari jumlah item penawarannya.
     if ($total <= 0) {
-        try { $total = (float) AllocationService::totalCalculated($src); } catch (Throwable $e) { $total = 0.0; }
+        try { $total = clara_nilai_sewa($src); } catch (Throwable $e) { $total = 0.0; }
     }
     if ($total <= 0 && $offerId) {
         if (!function_exists('offer_items_detail')) require_once __DIR__ . '/offers.php';
@@ -1093,7 +1106,7 @@ function skp_form(PDO $pdo): void
     $defPublish = (float) ($skp['tarif_publish'] ?? $src['tarif_publish'] ?? 0);
     $amt      = _skp_amounts($total + $listrikAll, (float) $src['unit_rate'], $defDeposit, $listrikAll, $defDepPaid, $defPpn,
         $defSc ? $defScRp : 0.0, $scBulan, $defDiskon ? $defPublish : 0.0, $defDiskon,
-        clara_pengali_harga($src), !empty($skp['ppn_bulat_bawah']));
+        clara_pengali_harga($src, !$offerId), !empty($skp['ppn_bulat_bawah']));
     $area     = (float) ($src['area_sqm'] ?: $src['unit_area']);
     // Isi khusus modul: tabel harga Gudang / daftar centang Form Utilities Media.
     // Teksnya (intro, peraturan, catatan kaki, daftar item) datang dari Template
@@ -1187,6 +1200,7 @@ function skp_form(PDO $pdo): void
             'property_name' => (current_property()['name'] ?? ''),
             'pricing_type' => (string) ($src['pricing_type'] ?? ''),
             // Bentuk Rincian Pembayaran Sewa + bahan hitungnya. Lihat migrasi 114.
+            'aturan_rincian' => 2,
             'rincian_gaya'   => $gayaRinciDoc,
             'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
             'sewa_bulan_sembunyi' => (int) ($skp['sewa_bulan_sembunyi'] ?? 0),
@@ -1291,6 +1305,7 @@ function skp_form(PDO $pdo): void
         $bq->execute([(int) $skp['id']]);
         $bagi = $bq->fetchAll(PDO::FETCH_ASSOC) ?: [];
     }
+    if ($draftSesi) $bagi = $bagiDraft;
     // Paket: PIC penerima income tiap komponen. Dokumen paket melahirkan satu
     // transaksi per komponen, dan tiap komponen boleh jatuh ke sales berbeda —
     // paket tiga island kerap dikerjakan dua orang. [offer_item_id => nama PIC]
@@ -1308,7 +1323,7 @@ function skp_form(PDO $pdo): void
     // daftar Exhibition — padahal dokumen yang sedang direvisi justru sudah tidak
     // tampil di daftar itu. Revisi yang tidak bisa mengubah masa sewa dan harga
     // tidak ada gunanya: dua hal itulah yang biasanya diminta berubah.
-    $ubahPeriode = $editable && $skp && $trxId && !$offerId && !$standalone && !$sumberHilang
+    $ubahPeriode = $editable && !empty($skp['id']) && $trxId && !$offerId && !$standalone && !$sumberHilang
                    && empty($src['is_bundle']) && _skp_komponen_tunggal($pdo, $pid, $skp, $trxId);
     $satuanTarif = _skp_satuan_tarif((string) ($src['pricing_type'] ?? ''));
     // Komponen paket — dipakai menggantikan satu baris Lokasi/Luas yang menyesatkan.
@@ -1325,27 +1340,37 @@ function skp_form(PDO $pdo): void
     // Kotak Total hanya terisi bila nilai kontraknya memang pernah ditetapkan
     // manual (berbeda dari hitungan). Kalau sama, dibiarkan kosong supaya jelas
     // bahwa yang berlaku adalah hitungan sistem — bukan angka beku.
-    $hitungOtomatis = round((float) ($src['total_calculated'] ?? 0));
-    $nilaiBerlaku   = round((float) ($src['final_amount'] ?: $src['total_calculated']));
-    $tampilTotalManual = ($nilaiBerlaku > 0 && $nilaiBerlaku !== $hitungOtomatis) ? $nilaiBerlaku : 0;
+    $tampilTotalManual = $ubahPeriode ? round((float) clara_nego_trx($src)) : 0;
+    $lamaSewa = clara_lama_teks($src['start_date'] ?? null, $src['end_date'] ?? null) ?: $scBulan . ' bulan';
+    // Bulan terakhirnya tidak penuh: suratnya merinci tiap periode, bukan "total 3 bulan".
+    $sewaBerekor = str_contains($lamaSewa, 'bulan') && str_contains($lamaSewa, 'hari');
     // Unit, kuantitas dan jenis harga tidak disunting di sini — kolomnya milik
     // transaksi dan jarang berubah saat revisi. Tautannya disediakan supaya yang
     // perlu mengubahnya tidak mentok.
     $ubahTrxUrl = ($ubahPeriode && can('manage_transactions'))
         ? '?r=transaction_edit&id=' . $trxId . '&skp=' . (int) $skp['id'] : '';
 
+    $picKunci = $standalone && $editable ? _skp_pic_kunci($pdo, $pid, $skp) : null;
 
     $bahanForm = compact(
         'pdo', 'skp', 'src', 'terhapus', 'skpGanti', 'trxId', 'offerId', 'docType', 'docLabel',
-        'editable', 'days', 'total', 'amt', 'area', 'defDeposit', 'defDepPaid', 'defPpn', 'defSc',
+        'editable', 'buangDraft', 'days', 'total', 'amt', 'area', 'defDeposit', 'defDepPaid', 'defPpn', 'defSc',
         'defScRp', 'scBulan', 'picAktif', 'bagi', 'bagiItem', 'nilaiAcuan', 'atts', 'reuse', 'val',
         'pid', 'isRenew', 'detail', 'standalone', 'modKind', 'alur', 'alurTahap', 'alurKet',
         'alurJejak', 'alurBoleh', 'alurWakil', 'alurTunggu', 'alurAkhir', 'revTahap', 'revPending',
         'revRiwayat', 'revBolehAjukan', 'revBolehPutus', 'dibatalkan', 'sumberHilang', 'ubahPeriode',
         'satuanTarif', 'ubahTrxUrl', 'tampilTotalManual', 'batasUnggahMb', 'komponenPaket',
         'luasPaket', 'defDiskon', 'defPublish', 'listrikAll', 'lokasiPaket', 'gayaRinciDoc',
-        'bulananWajarDoc', 'dpPeriodeDoc'
+        'bulananWajarDoc', 'dpPeriodeDoc', 'picKunci', 'draftSesi', 'sayaPic', 'lamaSewa', 'sewaBerekor'
     );
+
+    // Tampilan baru adalah bawaannya. Tampilan lama tetap bisa dibuka lewat
+    // tautan di bawah formulir, dan dua-duanya menyimpan lewat skp_save() yang sama.
+    if (getv('tampilan') !== 'lama') {
+        require_once __DIR__ . '/skp_form_baru.php';
+        skp_form_tampil_baru($bahanForm);
+        return;
+    }
 
     layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($bahanForm) {
         extract($bahanForm);
@@ -1358,9 +1383,10 @@ function skp_form(PDO $pdo): void
             <?php /* Alamat pratinjau disiapkan di sini karena dipakai di baris
                      tombol di bawah; dokumen yang belum pernah disimpan pun punya
                      alamatnya sendiri (dari penawaran, transaksi, atau modulnya). */ ?>
-            <?php $prevQ = $skp ? 'id=' . (int) $skp['id']
+            <?php $prevQ = !empty($skp['id']) ? 'id=' . (int) $skp['id']
                     : ($offerId ? 'offer_id=' . (int) $offerId
                         : ($trxId ? 'transaction_id=' . (int) $trxId : 'module=' . h($modKind))); ?>
+            <a class="btn light" data-tampilan-form href="<?= h(tautan_tampilan('baru')) ?>">Pakai tampilan baru</a>
             <span class="badge" style="background:#e0f2fe;color:#0369a1"><?= h($docLabel) ?></span></div>
 
         <?php /* Transaksi/penawaran asalnya sudah tidak ada. Dokumennya tetap bisa
@@ -1487,8 +1513,9 @@ function skp_form(PDO $pdo): void
             <!-- action via hidden field (di-set onclick) — handler anti-double-submit
                  global men-disable tombol saat submit, jadi name/value tombol hilang. -->
             <input type="hidden" name="action" id="skp-action" value="save">
+            <input type="hidden" name="tampilan" value="lama">
 
-            <?php if ($standalone) skp_standalone_form($pdo, $pid, $modKind, $src, $editable); ?>
+            <?php if ($standalone) skp_standalone_form($pdo, $pid, $modKind, $src, $editable, $picKunci); ?>
 
             <h3 id="sec-identitas"<?= $standalone ? '' : ' style="margin-top:0"' ?>>Identitas Penyewa</h3>
             <div class="form-grid">
@@ -1842,11 +1869,11 @@ function skp_form(PDO $pdo): void
                     <label>Bentuk Rincian di Surat</label>
                     <select name="rincian_gaya" id="skp_rincian_gaya" <?= $editable ? '' : 'disabled' ?>>
                         <option value="ringkas" <?= $gayaRinci !== 'bulanan' ? 'selected' : '' ?>>Ringkas — satu daftar nilai total (bawaan)</option>
-                        <option value="bulanan" <?= $gayaRinci === 'bulanan' ? 'selected' : '' ?>>Per bulan — harga/bulan, total <?= (int) $bulanKontrak ?> bulan, listrik jadi bagian sendiri, + jadwal pembayaran</option>
+                        <option value="bulanan" <?= $gayaRinci === 'bulanan' ? 'selected' : '' ?>>Per bulan — <?= $sewaBerekor ? 'harga tiap periode' : 'harga/bulan, total ' . (int) $bulanKontrak . ' bulan' ?>, listrik jadi bagian sendiri, + jadwal pembayaran</option>
                     </select>
                     <div class="help">
                         <?php if ($bulananWajar): ?>
-                        Kontrak ini <strong><?= (int) $bulanKontrak ?> bulan</strong> — bentuk <em>Per bulan</em> yang biasa dipakai di surat kertas:
+                        Kontrak ini <strong><?= h($lamaSewa) ?></strong> — bentuk <em>Per bulan</em> yang biasa dipakai di surat kertas:
                         harga sebulan dulu, baru dikalikan lama kontrak, lalu ditutup jadwal pembayaran.
                         <?php else: ?>
                         Pameran harian cukup <em>Ringkas</em>. Bentuk <em>Per bulan</em> hanya masuk akal untuk kontrak yang berjalan beberapa bulan.
@@ -2177,9 +2204,7 @@ function skp_form(PDO $pdo): void
                          Tanpa ini, perpanjangan yang ditinggal di tengah jalan
                          menumpuk sebagai draft kosong di daftar dokumen — dan
                          transaksinya ikut menggantung tanpa nilai. */ ?>
-                <?php $bolehBuang = $skp && !$terhapus && ($skp['status'] ?? '') === 'draft'
-                        && empty($skp['skp_no']) && (int) ($skp['revisi_ke'] ?? 0) === 0; ?>
-                <?php if ($bolehBuang): ?>
+                <?php if ($buangDraft): ?>
                 <?php /* Tombol milik formulir INI, bukan <form> sendiri.
                          HTML tidak mengizinkan form di dalam form: browser membuang
                          tag form bagian dalam, dan tombolnya ikut terkirim ke
@@ -2891,13 +2916,13 @@ function _skp_form_skrip(array $bahanForm): void
         (function () {
             var box = document.getElementById('bagi-box');
             if (!box) return;
-            var ACUAN = parseInt(box.dataset.acuan, 10) || 0;
             var tabel = document.getElementById('bagi-tabel');
             var ringkas = document.getElementById('bagi-ringkas');
             function rp(x) { return 'Rp ' + Math.round(x || 0).toLocaleString('id-ID'); }
             function angka(el) { return parseInt((el.value || '').replace(/\D/g, ''), 10) || 0; }
 
             function hitung() {
+                var ACUAN = parseInt(box.dataset.acuan, 10) || 0;   // berubah kalau harga atau tanggalnya diubah
                 var total = 0, terisi = 0, pakai = [], luarLaporan = [];
                 tabel.querySelectorAll('tbody tr').forEach(function (tr) {
                     var pic = tr.querySelector('select'), nilai = tr.querySelector('.bagi-nilai'),
@@ -3332,12 +3357,6 @@ function _skp_simpan_periode(PDO $pdo, int $pid, int $trxId, ?array $skp, array 
     };
     if (!$sah($mulai) || !$sah($selesai)) { flash('Tanggal masa sewa tidak sah — masa sewa & harga tidak diubah.'); return ''; }
     if ($selesai < $mulai)                { flash('Tanggal selesai lebih awal dari tanggal mulai — masa sewa & harga tidak diubah.'); return ''; }
-    // Tarif BOLEH kosong asal nilainya disebut lewat Total Biaya Sewa. Yang
-    // tidak boleh adalah dua-duanya kosong: dokumen tanpa angka sama sekali.
-    if ($tarif <= 0 && $totalKetik <= 0) {
-        flash('Isi tarifnya, atau isi Total Biaya Sewa — salah satu harus ada. Masa sewa & harga tidak diubah.');
-        return '';
-    }
 
     $trx = $src;
     $trx['start_date'] = $mulai;
@@ -3357,17 +3376,26 @@ function _skp_simpan_periode(PDO $pdo, int $pid, int $trxId, ?array $skp, array 
     $trx['pricing_type'] = $ptSah;
 
     // Tidak ada yang berubah → jangan menulis apa pun, jangan isi riwayat audit.
-    $overrideLama = round((float) ($src['override_amount'] ?? 0));
+    // Pembandingnya angka nego yang tampil di formulir, bukan override_amount:
+    // kolom itu sering terisi walau tidak ada nego, sehingga menyimpan formulir
+    // tanpa mengubah apa pun dulu tetap menghitung ulang nilai kontraknya.
+    $negoLama = round((float) clara_nego_trx($src));
     if ((string) $src['start_date'] === $mulai
         && (string) $src['end_date'] === $selesai
         && round((float) ($src['unit_rate'] ?? 0)) === round($tarif)
         && (int) ($src['contract_months'] ?? 0) === (int) ($trx['contract_months'] ?? 0)
         && (string) ($src['pricing_type'] ?? '') === $ptSah
-        && round($totalKetik) === $overrideLama) return '';
+        && round($totalKetik) === $negoLama) return '';
 
+    // Tarif BOLEH kosong asal nilainya disebut lewat Total Biaya Sewa. Yang
+    // tidak boleh adalah dua-duanya kosong: dokumen tanpa angka sama sekali.
+    if ($tarif <= 0 && $totalKetik <= 0) {
+        flash('Isi harganya, atau isi Total Biaya Sewa — salah satu harus ada. Masa sewa & harga tidak diubah.');
+        return '';
+    }
 
     try {
-        $hitung = (float) AllocationService::totalCalculated($trx);
+        [$hitung, $override, $nilaiFinal] = clara_nilai_trx($trx, (float) $totalKetik);
     } catch (Throwable $e) {
         flash('Masa sewa / harga tidak bisa dihitung: ' . $e->getMessage() . ' — tidak ada yang diubah.');
         return '';
@@ -3383,8 +3411,7 @@ function _skp_simpan_periode(PDO $pdo, int $pid, int $trxId, ?array $skp, array 
     // Sekarang ada kotaknya, jadi yang dilepas hanya override yang memang tidak
     // diisi ulang — bukan angka yang baru saja sengaja diketik.
     $pakaiKetik  = $totalKetik > 0;
-    $nilaiFinal  = $pakaiKetik ? $totalKetik : $hitung;
-    $adaOverride = !$pakaiKetik && (float) ($src['override_amount'] ?? 0) > 0;
+    $adaOverride = !$pakaiKetik && $negoLama > 0;
     // period_key mengikuti pilihan pengakuan semula (awal atau akhir kontrak),
     // supaya bulan pengakuan tidak berpindah tanpa diminta.
     $pkLama = (string) ($src['period_key'] ?? '');
@@ -3398,12 +3425,12 @@ function _skp_simpan_periode(PDO $pdo, int $pid, int $trxId, ?array $skp, array 
                           final_amount = ?, updated_by = ?
                     WHERE id = ? AND property_id = ?')
         ->execute([$mulai, $selesai, $tarif, $trx['contract_months'] ?? null, $ptSah, $pkBaru,
-                   $hitung, $pakaiKetik ? $totalKetik : null, $nilaiFinal,
+                   $hitung, $override, $nilaiFinal,
                    clara_pelaku(), $trxId, $pid]);
 
     $trx['period_key']       = $pkBaru;
     $trx['total_calculated'] = $hitung;
-    $trx['override_amount']  = $pakaiKetik ? $totalKetik : null;
+    $trx['override_amount']  = $override;
     $trx['final_amount']     = $nilaiFinal;
 
     // Income. Dokumen ini belum diteken client (statusnya draft/rejected), jadi
@@ -3504,6 +3531,7 @@ function _skp_akui_sesuai_periode(?string $json, array $src): ?string
 
 function _skp_src_dari_post(PDO $pdo, array $src, bool $standalone): array
 {
+    $asal = $src;
     // Client & kontak yang SEDANG dipilih di formulir. Tanpa ini pratinjau
     // memakai client yang tersimpan — dan pada dokumen baru belum ada yang
     // tersimpan, sehingga "Nama Perusahaan/Pribadi" dan "Alamat" di contoh
@@ -3547,16 +3575,24 @@ function _skp_src_dari_post(PDO $pdo, array $src, bool $standalone): array
         $bln = (int) post('p_contract_months', 0);
         $src['contract_months'] = $bln > 0 ? min(60, $bln) : null;
     }
+    // Formulir yang tidak memuat kotak harga (dari Surat Penawaran, atau paket)
+    // tidak mengirim apa pun tentang nilainya, jadi nilainya tetap. Dulu dihitung
+    // ulang dari tarif, sehingga contoh surat dokumen berharga nego menyebut
+    // angka lain dari yang nanti terbit.
+    if (!$standalone && !isset($_POST['p_start_date'])) return $src;
     // Total: diketik = itu harganya; kosong = dihitung dari tarif x masa sewa,
     // sama seperti saat disimpan.
-    $ketik  = (float) parse_rupiah((string) post($standalone ? 's_total_amount' : 'p_total', '0'));
-    $hitung = 0.0;
-    try { $hitung = (float) AllocationService::totalCalculated($src); } catch (Throwable $e) { $hitung = 0.0; }
     // Nilai transaksi = nilai SEWA saja. Biaya listrik tidak ikut dijumlahkan
     // di sini: ia komponen tersendiri yang ditambahkan lagi oleh surat dan
     // tagihan, dan kalau ikut di sini ia akan terhitung sebagai income.
-    $src['total_calculated'] = $hitung;
-    $src['final_amount']     = $ketik > 0 ? $ketik : $hitung;
+    $ketik = (float) parse_rupiah((string) post($standalone ? 's_total_amount' : 'p_total', '0'));
+    try {
+        [$src['total_calculated'], $src['override_amount'], $src['final_amount']] = clara_nilai_trx($src, $ketik, $standalone ? null : $asal);
+    } catch (Throwable $e) {
+        $src['total_calculated'] = 0.0;
+        $src['override_amount']  = $ketik > 0 ? $ketik : null;
+        $src['final_amount']     = $ketik;
+    }
     return $src;
 }
 
@@ -3629,6 +3665,92 @@ function _skp_fields_dari_post(string $docType): array
     ];
 }
 
+/**
+ * Kolom milik dokumen Gudang dan Media yang berdiri sendiri, dibaca dari
+ * kiriman formulirnya. $asal: baris yang tersimpan, atau null untuk dokumen baru.
+ */
+function _skp_mandiri_dari_post(PDO $pdo, int $pid, string $modKind, ?array $asal): array
+{
+    return [
+        'module'       => $modKind,
+        'client_id'    => (int) post('s_client_id') ?: null,
+        'contact_id'   => (int) post('s_contact_id') ?: null,
+        'master_code'  => trim((string) post('s_master_code', '')) ?: null,
+        'start_date'   => trim((string) post('s_start_date', '')) ?: null,
+        'end_date'     => trim((string) post('s_end_date', '')) ?: null,
+        // Tarif yang DIPAKAI — kotak di atas tarif publish, kotak diskon
+        // tarif hasil nego. Lihat _skp_tarif_publish_post().
+        'unit_rate'    => (function () {
+            $pub = (float) parse_rupiah((string) post('s_unit_rate', '0'));
+            $dis = (float) parse_rupiah((string) post('tarif_diskon', '0'));
+            return (post('diskon_aktif') && $dis > 0 && $pub > 0 && $dis < $pub) ? $dis : $pub;
+        })(),
+        'total_amount' => parse_rupiah((string) post('s_total_amount', '0')),
+        'pic_name'     => (_skp_pic_kunci($pdo, $pid, $asal) ?? trim((string) post('s_pic_name', ''))) ?: null,
+        // Pengakuan & Recurring — Gudang/Media tidak lewat Surat Penawaran,
+        // jadi inilah satu-satunya tempat yang menentukannya. Isinya
+        // diteruskan apa adanya ke transaksi saat dokumen disetujui.
+        'billing_method'    => in_array(post('s_billing_method'), ['spread', 'anchor_cycle'], true)
+                               ? (string) post('s_billing_method') : null,
+        'cycle_recognition' => post('s_cycle_recognition') === 'cycle_end' ? 'cycle_end' : 'cycle_start',
+        'recurring_flag'    => post('s_recurring_flag') ? 1 : 0,
+        // Nominal per bulan. Tabelnya hanya muncul saat nilainya memang
+        // jatuh ke lebih dari satu bulan, jadi berpindah ke "diakui
+        // sekaligus" otomatis mengosongkan simpanan ini — bukan
+        // meninggalkan paku lama yang diam-diam masih dipakai.
+        'recognition_json'  => _skp_akui_dari_post(),
+        // Prorata bulan kalender — hanya berarti pada kontrak berharga
+        // bulanan (Gudang). Kotaknya memang hanya muncul di sana.
+        'prorata_kalender'  => post('s_prorata_kalender') ? 1 : 0,
+    ];
+}
+
+/** Sumber data dokumen mandiri menurut kiriman formulirnya, bukan yang tersimpan. */
+function _skp_sumber_dari_post(PDO $pdo, int $pid, string $modKind, ?array $asal): array
+{
+    return skp_standalone_src($pdo, $pid, $modKind, _skp_mandiri_dari_post($pdo, $pid, $modKind, $asal) + ['deposit_amount' => post('deposit_raw', 0)]);
+}
+
+/**
+ * PIC yang terkunci untuk akun sales di dokumen Gudang dan Media, atau null
+ * kalau boleh memilih. Dokumen yang sudah tersimpan tetap memakai PIC-nya, dan
+ * akun yang belum punya PIC memilih sendiri.
+ *
+ * Dipakai formulir DAN penyimpanan, supaya nama yang terlihat di layar selalu
+ * sama dengan yang tertulis.
+ */
+function _skp_pic_kunci(PDO $pdo, int $pid, ?array $skp): ?string
+{
+    $sc = current_sales_scope($pdo, $pid);
+    if (!$sc || $sc['pic'] === '') return null;
+    return trim((string) ($skp['pic_name'] ?? '')) ?: $sc['pic'];
+}
+
+/** Kembali ke formulir dokumen, dengan tampilan yang sedang dipakai orangnya. */
+function _skp_ke_form(array $p): void
+{
+    if (post('tampilan') === 'lama' || getv('tampilan') === 'lama') $p['tampilan'] = 'lama';
+    redirect_to('skp_form', $p);
+}
+
+/**
+ * Isian yang ditolak disimpan sebentar di sesi, supaya formulirnya tidak
+ * terbuka kosong. Berkas unggahan tidak bisa ikut disimpan.
+ */
+function _skp_simpan_draft_sesi(int $id, string $modul): void
+{
+    $_SESSION['skp_draft'] = ['id' => $id, 'modul' => $modul, 'post' => array_diff_key($_POST, ['_csrf' => 1, 'id' => 1]), 'waktu' => time()];
+}
+
+/** Sekali pakai, dan hanya untuk dokumen yang sama. Lebih dari 30 menit dianggap basi. */
+function _skp_ambil_draft_sesi(int $id, string $modul): array
+{
+    $d = $_SESSION['skp_draft'] ?? null;
+    if (!is_array($d) || (int) ($d['id'] ?? 0) !== $id || (string) ($d['modul'] ?? '') !== $modul) return [];
+    unset($_SESSION['skp_draft']);
+    return time() - (int) ($d['waktu'] ?? 0) > 1800 ? [] : (array) $d['post'];
+}
+
 function skp_save(PDO $pdo): void
 {
     require_permission('manage_skp');
@@ -3673,38 +3795,7 @@ function skp_save(PDO $pdo): void
 
     $sFields = [];
     if ($standalone) {
-        $sFields = [
-            'module'       => $modKind,
-            'client_id'    => (int) post('s_client_id') ?: null,
-            'contact_id'   => (int) post('s_contact_id') ?: null,
-            'master_code'  => trim((string) post('s_master_code', '')) ?: null,
-            'start_date'   => trim((string) post('s_start_date', '')) ?: null,
-            'end_date'     => trim((string) post('s_end_date', '')) ?: null,
-            // Tarif yang DIPAKAI — kotak di atas tarif publish, kotak diskon
-            // tarif hasil nego. Lihat _skp_tarif_publish_post().
-            'unit_rate'    => (function () {
-                $pub = (float) parse_rupiah((string) post('s_unit_rate', '0'));
-                $dis = (float) parse_rupiah((string) post('tarif_diskon', '0'));
-                return (post('diskon_aktif') && $dis > 0 && $pub > 0 && $dis < $pub) ? $dis : $pub;
-            })(),
-            'total_amount' => parse_rupiah((string) post('s_total_amount', '0')),
-            'pic_name'     => trim((string) post('s_pic_name', '')) ?: null,
-            // Pengakuan & Recurring — Gudang/Media tidak lewat Surat Penawaran,
-            // jadi inilah satu-satunya tempat yang menentukannya. Isinya
-            // diteruskan apa adanya ke transaksi saat dokumen disetujui.
-            'billing_method'    => in_array(post('s_billing_method'), ['spread', 'anchor_cycle'], true)
-                                   ? (string) post('s_billing_method') : null,
-            'cycle_recognition' => post('s_cycle_recognition') === 'cycle_end' ? 'cycle_end' : 'cycle_start',
-            'recurring_flag'    => post('s_recurring_flag') ? 1 : 0,
-            // Nominal per bulan. Tabelnya hanya muncul saat nilainya memang
-            // jatuh ke lebih dari satu bulan, jadi berpindah ke "diakui
-            // sekaligus" otomatis mengosongkan simpanan ini — bukan
-            // meninggalkan paku lama yang diam-diam masih dipakai.
-            'recognition_json'  => _skp_akui_dari_post(),
-            // Prorata bulan kalender — hanya berarti pada kontrak berharga
-            // bulanan (Gudang). Kotaknya memang hanya muncul di sana.
-            'prorata_kalender'  => post('s_prorata_kalender') ? 1 : 0,
-        ];
+        $sFields = _skp_mandiri_dari_post($pdo, $pid, $modKind, $asalRow);
         $src = skp_standalone_src($pdo, $pid, $modKind, array_merge($sFields, ['deposit_amount' => post('deposit_raw', 0)]));
         // Tanggalnya boleh saja baru diubah di pengiriman ini — bulan yang tidak
         // lagi dicakup dibuang sebelum apa pun menyimpannya.
@@ -3727,18 +3818,24 @@ function skp_save(PDO $pdo): void
     if (_skp_masa_terbalik($mulaiSimpan, $selesaiSimpan)) {
         flash('Dokumen tidak disimpan: Tanggal Selesai (' . $selesaiSimpan . ') mendahului '
             . 'Tanggal Mulai (' . $mulaiSimpan . '). Betulkan dulu masa sewanya.');
-        redirect_to('skp_form', array_filter(['id' => $id ?: null, 'module' => $modKind ?: null]));
+        _skp_simpan_draft_sesi($id, $modKind);
+        _skp_ke_form($id ? ['id' => $id] : ($modKind !== '' ? ['module' => $modKind] : ($offerId ? ['offer_id' => $offerId] : ['transaction_id' => $trxId])));
     }
     // Masa sewa & harga pada dokumen perpanjangan dimiliki oleh transaksinya.
     // Kalau PIC mengubahnya di formulir ini, perubahannya ditulis ke transaksi
     // DULU, lalu sumbernya dibaca ulang — supaya sisa penyimpanan di bawah
     // (nilai dokumen, pembagian income, rincian) memakai angka yang baru.
+    $kabarPeriode = '';
     if (!$standalone && !$offerId && $trxId && isset($_POST['p_start_date'])) {
         $pesanPeriode = _skp_simpan_periode($pdo, $pid, $trxId, $asalRow, $src);
         if ($pesanPeriode !== '') {
             $src = _skp_source($pdo, $trxId, $pid) ?: $src;
             flash($pesanPeriode);
         }
+        // Digabung ke pesan penutup. flash() hanya menyimpan satu pesan, jadi
+        // "harga tidak diubah" dulu tertimpa "Draft disimpan".
+        $kabarPeriode = trim((string) flash());
+        if ($kabarPeriode !== '') $kabarPeriode .= ' ';
     }
     $clientId = (int) ($src['client_id'] ?? 0);
 
@@ -3826,13 +3923,13 @@ function skp_save(PDO $pdo): void
         $cur->execute([$id, $pid]);
         $curRow = $cur->fetch() ?: [];
         $st = $curRow['status'] ?? '';
-        if (!in_array($st, ['draft', 'rejected'], true)) { flash('Sudah disubmit/disetujui — tidak bisa diubah.'); redirect_to('skp_form', ['id' => $id]); }
+        if (!in_array($st, ['draft', 'rejected'], true)) { flash('Sudah disubmit/disetujui — tidak bisa diubah.'); _skp_ke_form(['id' => $id]); }
         // Penjaga server: layar sudah menyembunyikan tombolnya, tapi izin
         // manage_skp juga dipegang pemeriksa — jadi hak memperbaiki dipastikan
         // di sini, bukan hanya di tampilan.
         if (!_skp_pemilik($pdo, $pid, $curRow, $src)) {
             flash('Hanya PIC dokumen ini yang bisa memperbaikinya. Sampaikan koreksi lewat catatan pengembalian.');
-            redirect_to('skp_form', ['id' => $id]);
+            _skp_ke_form(['id' => $id]);
         }
         // Proses upload dulu agar validasi lampiran wajib akurat.
         $gagalUnggah = _skp_handle_uploads($pdo, $id, $uname, $clientId);
@@ -3865,8 +3962,8 @@ function skp_save(PDO $pdo): void
         _skp_simpan_bagi($pdo, $pid, $id, $trxId ?: null, $bagi, $uname);
         _skp_simpan_item_pic($pdo, $pid, $id, $itemPic['peta'], $uname);
         audit($pdo, $doSubmit ? 'submit' : 'update', 'skp_documents', (string) $id, $fields);
-        flash($blockMsg ?: ($doSubmit ? 'Dokumen disubmit untuk approval.' : 'Draft disimpan.'));
-        redirect_to('skp_form', ['id' => $id]);
+        flash($kabarPeriode . ($blockMsg ?: ($doSubmit ? 'Dokumen disubmit untuk approval.' : 'Draft disimpan.')));
+        _skp_ke_form(['id' => $id]);
     }
 
     // Idempotensi (anti double-submit): bila penawaran ini sudah punya SKP,
@@ -3874,7 +3971,7 @@ function skp_save(PDO $pdo): void
     // skp_form() (render-path) + dilindungi UNIQUE index (migrasi 036).
     if ($dupId = skp_aktif_id($pdo, $pid, $offerId, $trxId)) {
         if ($dariTerbuang) flash('Draft yang tadi dibuka sudah dibuang, dan dokumen penggantinya sudah ada. Isian barusan tidak disimpan; ini dokumen yang berlaku.');
-        redirect_to('skp_form', ['id' => $dupId]);
+        _skp_ke_form(['id' => $dupId]);
     }
 
     // INSERT baru (offer-based atau legacy transaksi). Selalu draft dulu →
@@ -3898,7 +3995,7 @@ function skp_save(PDO $pdo): void
             $kunci->fetchAll();
             if ($dupId = skp_aktif_id($pdo, $pid, $offerId, $trxId)) {
                 $pdo->rollBack();
-                redirect_to('skp_form', ['id' => $dupId]);
+                _skp_ke_form(['id' => $dupId]);
             }
         }
         $dilepas = skp_lepas_terhapus($pdo, $pid, $offerId, $trxId);
@@ -3915,7 +4012,7 @@ function skp_save(PDO $pdo): void
         // 1213). Tangani anggun: arahkan ke SKP yang sudah ada, jangan biarkan
         // jadi fatal 500.
         if (in_array($e->errorInfo[1] ?? 0, [1062, 1020, 1205, 1213], true) && ($dupId = skp_aktif_id($pdo, $pid, $offerId, $trxId))) {
-            redirect_to('skp_form', ['id' => $dupId]);
+            _skp_ke_form(['id' => $dupId]);
         }
         throw $e;
     }
@@ -3942,7 +4039,7 @@ function skp_save(PDO $pdo): void
     } else {
         flash($awalan . 'Draft dibuat.');
     }
-    redirect_to('skp_form', ['id' => $newId]);
+    _skp_ke_form(['id' => $newId]);
 }
 
 /**
@@ -4280,7 +4377,7 @@ function skp_approve(PDO $pdo): void
         // dibekukan ke snapshot dan jadi isi dokumen selamanya.
         !empty($skp['diskon_aktif']) ? (float) $skp['tarif_publish'] : 0.0,
         !empty($skp['diskon_aktif']),
-        clara_pengali_harga($src),
+        clara_pengali_harga($src, empty($skp['offer_id'])),
         !empty($skp['ppn_bulat_bawah']));
     // Paket: lokasi & komponen utk ditampilkan di dokumen SKP.
     $bundleLoc = $bundleTampil ? ('Paket — ' . count($bundleRows) . ' lokasi') : '';
@@ -4323,6 +4420,9 @@ function skp_approve(PDO $pdo): void
         // ke client tidak boleh berubah bentuk hanya karena pilihannya diubah
         // belakangan. Dokumen lama tidak punya kunci ini → tetap bentuk lama.
         'rincian_gaya'   => (string) ($skp['rincian_gaya'] ?? ''),
+        // Rincian tiap periode dan sebutan Harga Paket. Surat yang terbit
+        // sebelum aturan ini ada tidak punya kuncinya, jadi tidak berubah.
+        'aturan_rincian' => 2,
         // Ikut DIBEKUKAN: surat yang sudah diserahkan ke client tidak boleh
         // berubah bentuk hanya karena centangnya diubah belakangan.
         'rincian_ringkas' => (int) ($skp['rincian_ringkas'] ?? 0),
@@ -4748,15 +4848,9 @@ function skp_reject(PDO $pdo): void
  * orangnya memang membatalkan, keduanya hanya menumpuk: draft tanpa isi di
  * daftar dokumen, dan transaksi tanpa nilai yang tidak tampil di mana-mana.
  *
- * Syaratnya ketat, dan semuanya harus terpenuhi — dokumen yang sudah berjalan
- * tidak boleh ikut terbuang:
- *   - status masih 'draft'
- *   - nomor dokumen BELUM terbit (dokumen bernomor sudah dipegang orang lain)
- *   - bukan hasil revisi (revisi memakai nomor yang sama, jejaknya harus utuh)
- *   - transaksinya belum menyumbang satu rupiah pun ke laporan
- *   - yang membuang adalah PIC/pembuatnya sendiri
- *
- * Dibuang dengan deleted_at, bukan DELETE — jejaknya tetap bisa ditelusuri.
+ * Syaratnya ketat, supaya dokumen yang sudah berjalan tidak ikut terbuang:
+ * lihat draft_tertahan() dan draft_hapus(). Yang membuang harus PIC atau
+ * pembuatnya sendiri. Dipanggil dari formulirnya maupun langsung dari tabel.
  */
 function skp_discard(PDO $pdo): void
 {
@@ -4770,49 +4864,22 @@ function skp_discard(PDO $pdo): void
     $skp = $st->fetch();
     if (!$skp) { flash('Dokumen tidak ditemukan.'); redirect_to('skp'); }
 
-    $trxId = (int) ($skp['transaction_id'] ?? 0);
-    $alasan = null;
-    if ((string) $skp['status'] !== 'draft')          $alasan = 'statusnya sudah ' . $skp['status'];
-    elseif (!empty($skp['skp_no']))                   $alasan = 'nomornya sudah terbit (' . $skp['skp_no'] . ')';
-    elseif ((int) ($skp['revisi_ke'] ?? 0) > 0)       $alasan = 'ini dokumen revisi — jejaknya harus utuh';
-    if ($alasan === null && $trxId) {
-        $a = $pdo->prepare('SELECT COALESCE(SUM(amount),0) FROM transaction_allocations WHERE transaction_id = ?');
-        $a->execute([$trxId]);
-        if ((float) $a->fetchColumn() > 0) $alasan = 'transaksinya sudah menyumbang ke laporan';
+    $trxId  = (int) ($skp['transaction_id'] ?? 0);
+    $daftar = (string) post('kembali');       // terisi bila ditekan dari tabel
+    if (!_skp_pemilik($pdo, $pid, $skp, ($trxId ? _skp_source($pdo, $trxId, $pid) : null) ?: [])) {
+        $alasan = 'hanya PIC dokumen ini yang bisa menghapusnya';
+    } else {
+        require_once __DIR__ . '/deletion_request.php';
+        $alasan = draft_hapus($pdo, $pid, 'skp', $id);
     }
     if ($alasan !== null) {
-        flash('Draft ini tidak bisa dibuang: ' . $alasan . '. Pakai Pengajuan Hapus Data.');
-        redirect_to('skp_form', ['id' => $id]);
+        flash('Draft tidak dihapus: ' . $alasan . '.');
+        if ($daftar === '') redirect_to('skp_form', ['id' => $id]);
+    } else {
+        flash('Draft dihapus' . ($trxId ? ' beserta transaksinya' : '') . '. Tidak ada nilai yang terhitung dari dokumen ini.'
+            . (!empty($skp['offer_id']) ? ' Penawarannya tetap ada, jadi SKP-nya bisa dibuat lagi dari sana.' : ''));
     }
-
-    $src = $trxId ? _skp_source($pdo, $trxId, $pid) : null;
-    if (!_skp_pemilik($pdo, $pid, $skp, $src ?: [])) {
-        flash('Hanya PIC dokumen ini yang bisa membuangnya.');
-        redirect_to('skp_form', ['id' => $id]);
-    }
-
-    $pdo->beginTransaction();
-    try {
-        $pdo->prepare("UPDATE skp_documents SET deleted_at = NOW() WHERE id = ? AND property_id = ?")
-            ->execute([$id, $pid]);
-        if ($trxId) {
-            // Transaksinya lahir bersama draft ini dan belum dipakai siapa pun;
-            // dibiarkan hidup, ia jadi baris tanpa nilai yang tidak tampil di
-            // daftar modul maupun di laporan — tidak bisa diperiksa siapa pun.
-            $pdo->prepare("UPDATE transactions SET deleted_at = NOW()
-                            WHERE id = ? AND property_id = ? AND deleted_at IS NULL")
-                ->execute([$trxId, $pid]);
-        }
-        audit($pdo, 'buang_draft', 'skp_documents', (string) $id, ['transaction_id' => $trxId ?: null]);
-        $pdo->commit();
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        error_log('buang draft gagal (id=' . $id . '): ' . $e->getMessage());
-        flash('Gagal membuang draft — tidak ada yang berubah.');
-        redirect_to('skp_form', ['id' => $id]);
-    }
-    flash('Draft dibuang' . ($trxId ? ' beserta transaksinya' : '') . '. Tidak ada nilai yang terhitung dari dokumen ini.');
-    redirect_to('skp', ['module' => skp_doc_module((string) ($skp['doc_type'] ?? 'skp'))]);
+    daftar_kembali($daftar, 'skp', ['module' => skp_doc_module((string) ($skp['doc_type'] ?? 'skp'))]);
 }
 
 function skp_revision_request(PDO $pdo): void

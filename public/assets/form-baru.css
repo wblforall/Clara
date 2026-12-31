@@ -119,7 +119,8 @@ body.fb-body{background:#F3F6F8;-webkit-text-size-adjust:100%;text-size-adjust:1
 /* Selama masih terisi otomatis, tautan Ubah menggantikan ikonnya. */
 .fb-f.auto .ada-ubah>u{display:none}.fb-f.auto .ada-ubah>input{padding-right:7px!important}.ada-suf>.fb-ubah{padding-left:0}
 .fb-f.auto .fb-in{background:var(--fb-auto);border-color:var(--fb-auto-g)}.fb-f.auto .fb-ubah{display:block}
-.fb-f.terk .fb-in{background:var(--fb-kunci);border-color:var(--fb-kunci-g)}.fb-f.terk .fb-in>input,.fb-f.terk .fb-in>select{color:var(--fb-teks2)}
+.fb.baca .fb-in,.fb-f.terk .fb-in{background:var(--fb-kunci);border-color:var(--fb-kunci-g)}.fb.baca .fb-in>*,.fb-f.terk .fb-in>input,.fb-f.terk .fb-in>select{color:var(--fb-teks2)}
+.fb.baca .fb-in>textarea{resize:none}
 .fb-in:focus-within{border-color:var(--fb-utama)!important;box-shadow:0 0 0 4px rgba(13,148,136,.22)}
 .fb-f.err .fb-in,.fb-tb .err .fb-in{border-color:var(--fb-merah);background:#FFF6F5}
 .fb .fb-pe{color:var(--fb-merah2);display:flex;gap:7px;align-items:flex-start;font-size:14.5px;font-weight:500;line-height:1.35;margin-top:7px}
@@ -132,7 +133,7 @@ body.fb-body{background:#F3F6F8;-webkit-text-size-adjust:100%;text-size-adjust:1
 .fb-pil button{background:#fff;border:1.5px solid var(--fb-kotak);border-radius:9px;min-height:50px;display:flex;align-items:center;gap:12px;padding:8px 16px;font-weight:600;font-size:15.5px;line-height:1.3;color:var(--fb-teks);text-align:left;transition:background .2s,border-color .2s}
 .fb-pil i{width:22px;height:22px;border-radius:50%;border:2px solid #7A8A9B;flex:none;background:#fff;transition:border-width .15s,border-color .15s}
 .fb-pil [aria-checked=true]{border-color:var(--fb-utama);background:var(--fb-auto)}.fb-pil [aria-checked=true] i{border:7px solid var(--fb-utama)}
-.fb-pil :disabled{cursor:not-allowed;color:var(--fb-teks2)}
+.fb-pil :disabled{cursor:not-allowed;color:var(--fb-teks2)}.fb-pil small{display:block;font-weight:400;font-size:13.5px;color:var(--fb-redup);margin-top:1px}
 .fb-cp{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.fb-cp>span{font-weight:600;margin-right:7px}
 .fb-cp button{border:1.5px solid var(--fb-kotak);border-radius:9px;background:#fff;color:var(--fb-teks);min-height:41px;padding:0 16px;font-weight:500;font-size:15.5px;transition:background .2s,color .2s,border-color .2s}
 .fb-cp [aria-pressed=true]{background:var(--fb-utama);border-color:var(--fb-utama);color:#fff;font-weight:600}.fb-cp :disabled{cursor:not-allowed}
@@ -188,9 +189,9 @@ body.fb-body{background:#F3F6F8;-webkit-text-size-adjust:100%;text-size-adjust:1
 .fb-psn{display:flex;gap:10px;align-items:flex-start;border-radius:9px;padding:11px 14px;line-height:1.4;background:#E3EAF0;color:#24344A}
 .fb-psn svg{margin-top:1px}.fb-psn>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .fb-psn.baik{background:#E5F6EC;color:#0B5F3E}.fb-psn.kurang,.fb-psn.tunggu{background:#FEF3C7;color:#6B3E04}.fb-psn.salah{background:#FDE8E6;color:#8E1414}
-.fb-psn small{display:block;font-size:13.5px;margin-top:2px}
+.fb-psn a{color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px}.fb-psn small{display:block;font-size:13.5px;margin-top:2px}
 button.fb-psn{width:100%;border:0;text-align:left;font-size:15.5px;font-weight:400;margin-top:11px}button.fb-psn u{text-underline-offset:3px;font-weight:600}
-.fb-grid+.fb-psn,.fb-b3+.fb-psn,.fb-tb+.fb-psn{margin-top:13px}
+.fb-grid+.fb-psn,.fb-b3+.fb-psn,.fb-tb+.fb-psn{margin-top:13px}.fb-g>.fb-psn+.fb-psn,.fb-g>div+.fb-psn:not([hidden])+.fb-psn{margin-top:9px}
 #fb-bentrok{margin-top:13px;display:flex;flex-direction:column;gap:11px}
 
 /* ── Tabel isian ─────────────────────────────────────────────────────── */
@@ -219,7 +220,7 @@ button.fb-psn{width:100%;border:0;text-align:left;font-size:15.5px;font-weight:4
 /* ── Tombol ──────────────────────────────────────────────────────────── */
 .fb-b1,.fb-b2,.fb-b4,.fb-b6{font-weight:600;font-size:15.5px;line-height:1.1;min-height:46px;border-radius:9px;padding:0 22px;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:0;white-space:nowrap;text-decoration:none;transition:background .2s,opacity .2s}
 .fb-b1{background:var(--fb-utama);color:#fff}.fb-b1:hover{background:#085D54}.fb-b2{background:#fff;color:var(--fb-utama);border:1.5px solid var(--fb-utama)}.fb-b2:hover{background:var(--fb-auto)}
-.fb-b4{background:none;color:var(--fb-teks2);padding:0 9px}.fb-b4:hover{text-decoration:underline}.fb-b6{background:var(--fb-merah2);color:#fff}
+.fb-b4{background:none;color:var(--fb-teks2);padding:0 9px}.fb-b4:hover{text-decoration:underline}.fb-b4.mrh{color:var(--fb-merah2)}.fb-b6{background:var(--fb-merah2);color:#fff}
 .fb button:disabled.fb-b1,.fb button:disabled.fb-b2{opacity:.55;cursor:default}
 .fb-b3{height:41px;border-radius:9px;padding:0 16px 0 12px;background:#fff;border:1.5px solid var(--fb-utama);color:var(--fb-utama);font-weight:600;font-size:15.5px;display:inline-flex;gap:7px;align-items:center;margin-top:4px}.fb-b3:hover{background:var(--fb-auto)}
 .kcl{min-height:40px;font-size:14.5px;padding:0 14px}
@@ -246,7 +247,7 @@ button.fb-psn{width:100%;border:0;text-align:left;font-size:15.5px;font-weight:4
 .fb-ring .n{display:flex!important;justify-content:space-between;align-items:baseline;gap:9px}.fb-ring .n dt{font-size:14.5px}.fb-ring .n dd{font-variant-numeric:tabular-nums;white-space:nowrap}
 .fb-tot{background:var(--fb-gelap);color:#fff;border-radius:9px;padding:13px 16px;margin-top:9px}.fb-tot span{display:block;font-size:13.5px;color:#C5DEDB}.fb-tot b{font-size:23.5px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
 .fb .fb-ctt{font-size:13.5px;line-height:1.4;color:var(--fb-redup);margin-top:9px}
-.fb-ring .fb-b1{width:100%;margin-top:11px}
+.fb-ring .fb-b1,.fb-ring .fb-b2{width:100%;margin-top:11px}
 .fb-lihat{border:0;background:none;width:100%;min-height:41px;display:flex;gap:8px;align-items:center;justify-content:center;color:var(--fb-utama);font-weight:600;font-size:15.5px;margin-top:6px}.fb-lihat:hover{text-decoration:underline;text-underline-offset:3px}
 .fb-tutup{display:none;border:0;background:none;color:var(--fb-utama);font-weight:600;font-size:15.5px;padding:7px 0 7px 13px}
 .fb .fb-kelama{text-align:center;margin-top:-14px}.fb-kelama a{color:var(--fb-redup);font-size:14.5px;text-underline-offset:3px;padding:9px;display:inline-block}
@@ -320,6 +321,22 @@ button.fb-psn{width:100%;border:0;text-align:left;font-size:15.5px;font-weight:4
 .fb .fb-lay .fu-hint{flex:1;min-width:220px;font-size:13.5px;line-height:1.4;color:var(--fb-redup);margin:0}.fb-lay .fu-hint:empty{display:none}
 .fb .fb-lay>tbody>tr.fu-titik{background:#FAFCFC}
 
+/* ── Rincian gudang di surat: satu gudang satu kotak ─────────────────── */
+.fb table.fb-kr:not(.mobile-cards){min-width:0;background:none;font-size:inherit}
+.fb-kr,.fb-kr>tbody{display:block;width:100%}
+.fb .fb-kr>tbody>tr{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:11px 13px;align-items:end;border:1.5px solid var(--fb-garis);border-radius:9px;padding:12px 14px 14px;margin-bottom:11px;background:#fff}
+.fb .fb-kr>tbody>tr>td{display:block;padding:0;border:0;background:none;color:inherit;font-size:inherit;min-width:0}
+.fb-kr td[data-j]:before{content:attr(data-j);display:block;font-weight:600;font-size:14px;line-height:1.25;margin-bottom:5px}
+.fb-kr .fb-in{height:44px;border-radius:8px}.fb-kr .fb-in>input{font-size:15.5px;padding:0 11px!important}
+.fb-kr .fb-in>.pre{padding-left:11px}.fb-kr .fb-in>.pre~input{padding-left:7px!important}.fb-kr .fb-in>.suf{padding-right:11px}
+.fb-kr .fb-in.area{height:auto}.fb-kr .fb-in.area>textarea{font-size:15.5px;padding:9px 11px}
+.fb-kr .kr-lok{grid-column:1/15}.fb-kr .kr-luas{grid-column:15/22}.fb-kr .hps{grid-column:22/-1;grid-row:1;text-align:right}
+.fb-kr .kr-rp{grid-column:span 8}.fb-kr .kr-ket{grid-column:1/-1}
+
+/* ── Panel persetujuan, di bawah formulirnya ─────────────────────────── */
+.fb-proses{max-width:1420px;margin:26px auto 0;scroll-margin-top:calc(var(--fb-atas) + 16px)}
+.fb-proses:not(:has(*)){display:none}
+
 /* ── Daftar saran (client, contact person, dan unit) ─────────────────── */
 body.fb-kal .fb-sr{border:1.5px solid var(--fb-kotak)!important;border-radius:9px!important;box-shadow:0 13px 31px rgba(15,22,35,.2)!important;background:#fff}
 body.fb-kal .fb-sr>div{font-size:15.5px!important;line-height:1.35;padding:10px 14px!important;border-bottom:1px solid #E9EEF2!important;color:var(--fb-teks)}
@@ -345,9 +362,9 @@ body.fb-kal .flatpickr-day{font-size:15.5px;height:40px;line-height:40px;max-wid
   .fb-ring{padding:13px 18px 10px}.fb-ring h3{font-size:16px;margin-bottom:4px}
   .fb-ring dl>button{padding:6px 0}.fb-ring dl>button:not(.n){display:grid;grid-template-columns:72px minmax(0,1fr);gap:0 9px;align-items:baseline}
   .fb-ring dd{font-size:14.5px}
-  .fb-tot{padding:7px 14px 8px;margin-top:5px}.fb-tot b{font-size:21px}
+  .fb-tot{padding:7px 14px 8px;margin-top:8px}.fb-tot b{font-size:21px}
   .fb .fb-ctt{margin-top:6px;line-height:1.3}
-  .fb-ring .fb-b1{margin-top:8px;min-height:43px}.fb-lihat{min-height:36px;margin-top:2px}
+  .fb-ring .fb-b1,.fb-ring .fb-b2{margin-top:8px;min-height:43px}.fb-lihat{min-height:36px;margin-top:2px}
 }
 
 /* ── Lebar sedang ────────────────────────────────────────────────────── */
@@ -360,6 +377,7 @@ body.fb-kal .flatpickr-day{font-size:15.5px;height:40px;line-height:40px;max-wid
   .fb-bilah{position:fixed;left:var(--sb-w,0px);right:0;bottom:0;z-index:50;background:#fff;border-top:1px solid var(--fb-garis);padding:9px 24px calc(9px + env(safe-area-inset-bottom,0px));display:flex;gap:12px;align-items:center;justify-content:space-between}
   .fb-bt{padding:4px 0;text-align:left;line-height:1.25;color:var(--fb-teks);min-width:0}.fb-bt small{font-size:13.5px;color:var(--fb-redup);display:flex;align-items:center;gap:4px}.fb-bt b{font-size:19px;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
   .fb-bilah .fb-b1{min-height:46px;flex:none}
+  .fb-proses{max-width:860px;margin:-78px auto 0;padding-bottom:96px}
 }
 @media(max-width:768px){.fb-ring,.fb-bilah{left:0}.fb .fb-in>input,.fb .fb-in>select,.fb .fb-in>textarea{font-size:16px}}
 
@@ -404,6 +422,8 @@ body.fb-kal .flatpickr-day{font-size:15.5px;height:40px;line-height:40px;max-wid
   .fb-tb tfoot tr{display:grid;grid-template-columns:1fr;gap:3px;padding-top:4px}.fb table.fb-tb tfoot tr td,.fb table.fb-tb tfoot tr td[colspan]:not([colspan="1"]){border:0;padding:0;display:flex;justify-content:space-between;gap:10px}.fb-tb tfoot td[data-j]:before{margin:0;font-weight:400}
   .fb-lay>tbody{grid-template-columns:repeat(2,minmax(0,1fr))}.fb .fb-lay>tbody>tr{padding:3px 11px}
   .fb .fb-lay>tbody>tr.on{padding:5px 12px 13px;gap:11px 10px}.fb-lay .fb-in{height:48px}
+  .fb .fb-kr>tbody>tr{padding:12px 13px 13px}.fb-kr .fb-in{height:48px}.fb-kr .kr-lok,.fb-kr .kr-rp,.fb-kr .hps{grid-column:1/-1;grid-row:auto}.fb-kr .kr-luas{grid-column:1/13}.fb-kr .hps{text-align:left}
+  .fb-proses{padding-left:12px;padding-right:12px}
   .fb .fb-lay tr.on>.lb-harga,.fb .fb-lay tr.on>.lb-biaya{grid-column:span 24}.fb .fb-lay tr.on>.lb-titik,.fb .fb-lay tr.on>.lb-hari,.fb .fb-lay tr.on>.lb-satuan{grid-column:span 8}
 }
 @media(max-width:359px){.fb-nav .pd{font-size:13px}.fb-pil,.fb-lay>tbody{grid-template-columns:1fr}}

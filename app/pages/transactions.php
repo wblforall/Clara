@@ -145,6 +145,7 @@ function transactions_page(PDO $pdo): void
                     ' . $skpSub('id') . ' AS skp_id,
                     ' . $skpSub('skp_no') . ' AS skp_no,
                     ' . $skpSub('status') . ' AS skp_status,
+                    ' . $skpSub('revisi_ke') . ' AS skp_revisi,
                     ' . $skpSub('signed_at') . ' AS skp_signed_at,
                     ' . $skpSub('created_by') . ' AS skp_pembuat,
                     ' . $skpSub('approved_by') . ' AS skp_penyetuju,
@@ -367,7 +368,18 @@ function transactions_page(PDO $pdo): void
                             <?php endif; ?>
                             <?php if (current_role() === 'superadmin'): ?>
                             <button type="button" class="btn bahaya" data-hapus="<?= (int) $row['id'] ?>">Hapus</button>
-                            <?php endif; ?>
+                            <?php /* Perpanjangan yang dokumennya masih draft boleh dibuang PIC-nya
+                                     sendiri dari sini. Daftar sales memang hanya berisi miliknya. */
+                            elseif (in_array(current_role(), ['sales', 'admin'], true) && can('manage_skp') && (int) ($row['alok_n'] ?? 0) === 0
+                                && draft_tertahan('skp', ['status' => $row['skp_status'], 'skp_no' => $row['skp_no'], 'revisi_ke' => $row['skp_revisi'], 'signed_at' => $row['skp_signed_at']]) === null):
+                                $adaDraft = true;
+                                echo draft_tombol('skp_discard', (int) $row['skp_id'], [
+                                    ['Dokumen', $docBtn . ' draft #' . (int) $row['skp_id']],
+                                    ['Client', klien_teks($row['brand_name'], $row['company_name'])],
+                                    ['Periode sewa', periode_teks($row['start_date'], $row['end_date'])],
+                                    ['Ikut terhapus', 'Transaksinya, belum masuk income'],
+                                ]);
+                            endif; ?>
                         </div></td>
                     </tr>
                 <?php endforeach; ?>
@@ -376,6 +388,7 @@ function transactions_page(PDO $pdo): void
         </div>
         <?= dft_halaman($page, $totalPages, $totalRows, $perPage, fn(int $n) => $paginationBase . '&page=' . $n) ?>
 
+        <?php if (!empty($adaDraft)) echo draft_dialog($paginationBase . '&page=' . $page); ?>
         <?php if (current_role() === 'superadmin'): ?>
         <dialog class="dft-dialog" id="dlgHapus" aria-labelledby="dlgHapusJudul">
             <form method="post" action="?r=transaction_delete">
@@ -958,6 +971,60 @@ function trx_grup_perpanjangan(PDO $pdo, array $row, int $pid): array
     return count($grup) >= 2 && count($kode) === count($grup) ? $grup : [$row];
 }
 
+/**
+ * Kotak harga formulir Transaksi, dipakai formulir baru dan Edit.
+ *
+ * Satuannya dipilih dulu seperti di Surat Penawaran, kotak harganya menyebut satuan
+ * itu, dan total beserta rincian tiap periodenya terhitung sendiri di bawahnya.
+ * Kolom yang terkirim tetap pricing_type, unit_rate, dan override_amount.
+ */
+function _trx_kotak_harga(string $modul, string $cara, float $harga, ?array $lama = null): void
+{
+    $nego = $lama ? (float) clara_nego_trx($lama) : 0.0;
+    $simpan = $lama ? ['a' => (string) $lama['start_date'], 'b' => (string) $lama['end_date'], 'cara' => (string) $lama['pricing_type'],
+        'harga' => (float) $lama['unit_rate'], 'luas' => (float) $lama['area_sqm'], 'slot' => (float) $lama['slots'],
+        'bulan' => (int) $lama['contract_months'], 'nego' => $nego, 'total' => (float) $lama['final_amount']] : null;
+    $rb = fn(float $n): string => $n > 0 ? number_format($n, 0, ',', '.') : '';
+    ?>
+    <div class="wide hrg" id="hrg" data-modul="<?= h($modul) ?>"<?= !empty($lama['prorata_kalender']) ? ' data-prorata="1"' : '' ?><?= $simpan ? ' data-simpan="' . h((string) json_encode($simpan)) . '"' : '' ?>>
+        <div class="hrg-isi">
+            <div>
+                <label for="pricing_type">Cara hitung harga</label>
+                <select name="pricing_type" id="pricing_type">
+                    <?php foreach (clara_cara_harga() as $k => $v): ?>
+                        <option value="<?= h($k) ?>" <?= $k === $cara ? 'selected' : '' ?>><?= h($v) ?></option>
+                    <?php endforeach; ?>
+                </select>
+            </div>
+            <div>
+                <label for="harga_fmt" id="lb-harga">Harga sewa</label>
+                <?php /* Bukan type=number: angkanya ikut berubah kalau halamannya digulir. */ ?>
+                <div class="hrg-rp"><span>Rp</span><input type="text" inputmode="numeric" id="harga_fmt" class="override-fmt" placeholder="0" value="<?= $rb($harga) ?>"></div>
+                <input type="hidden" name="unit_rate" id="unit_rate" class="override-val" value="<?= $harga > 0 ? h((string) $harga) : '' ?>">
+            </div>
+            <div>
+                <label for="nego_fmt">Harga hasil nego <span class="muted" style="font-weight:400">(opsional)</span></label>
+                <div class="hrg-rp"><span>Rp</span><input type="text" inputmode="numeric" id="nego_fmt" class="override-fmt" placeholder="Tidak ada nego" value="<?= $rb($nego) ?>"></div>
+                <input type="hidden" name="override_amount" class="override-val" value="<?= $nego > 0 ? h((string) $nego) : '' ?>">
+                <div class="help">Untuk seluruh masa sewa. Isi hanya kalau berbeda dari total di bawah.</div>
+            </div>
+        </div>
+        <div class="hrg-total" id="kalkulasi-result" aria-live="polite">
+            <div class="hrg-jml"><span>Total sewa</span><strong id="kalkulasi-nilai">–</strong></div>
+            <p id="kalkulasi-hari"></p>
+            <table id="hrg-rinci" data-no-mc hidden></table>
+        </div>
+    </div>
+    <?php
+}
+
+/** Skrip kotak harga. Dimuat sebelum skrip formulirnya, yang memanggil claraSetRate(). */
+function _trx_skrip_harga(): string
+{
+    $f = 'assets/harga-transaksi.js';
+    return '<script src="' . $f . '?v=' . (@filemtime(dirname(__DIR__, 2) . '/public/' . $f) ?: 1) . '"></script>';
+}
+
 function transaction_form(PDO $pdo): void
 {
     $module = getv('module', 'media');
@@ -1075,7 +1142,7 @@ function transaction_form(PDO $pdo): void
         <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:10px;padding:12px 16px;margin-bottom:14px;font-size:13px;color:#065f46">
             <strong>🔄 Perpanjangan kontrak</strong> — semua terisi dari kontrak sebelumnya, tanggal sudah dimajukan ke periode berikutnya. <strong>Periksa tanggalnya</strong>, lalu simpan.<?php
             if (!empty($prefill['nilai_lama'])): ?>
-            <br><span style="color:#6d28d9">Siklus lalu <strong>Rp <?= number_format((float) $prefill['nilai_lama'], 0, ',', '.') ?></strong> — harga nego tidak diwariskan; isi <strong>Override Aktual</strong> hanya bila harga baru hasil nego.</span><?php endif; ?>
+            <br><span style="color:#6d28d9">Nilai periode lalu <strong>Rp <?= number_format((float) $prefill['nilai_lama'], 0, ',', '.') ?></strong>. Harga nego tidak ikut terbawa; isi lagi kalau periode baru ini juga hasil nego.</span><?php endif; ?>
             <br><span style="color:#92400e">Belum masuk income sampai SKP-nya disetujui dan diteken client.</span>
             <?php if ($toSkp): ?><br>Setelah disimpan Anda langsung diarahkan ke <strong>form SKP</strong> untuk periode baru ini.<?php endif; ?>
         </div>
@@ -1108,7 +1175,7 @@ function transaction_form(PDO $pdo): void
                         <option value="">- Pilih Client dulu -</option>
                     </select>
                 </div>
-                <div><label>Luas m2</label><input type="number" step="0.01" name="area_sqm" id="area_sqm" value="<?= h(angka_input($prefill['area_sqm'] ?? 0)) ?>"></div>
+                <div><label>Luas (m²)</label><input type="number" step="0.01" name="area_sqm" id="area_sqm" value="<?= h(angka_input($prefill['area_sqm'] ?? 0)) ?>"></div>
                 <div><label>Tanggal Mulai</label><input type="date" name="start_date" required value="<?= h($prefill['start_date'] ?? '') ?>"></div>
                 <div><label>Tanggal Selesai</label><input type="date" name="end_date" value="<?= h($prefill['end_date'] ?? '') ?>" <?= $module === 'cl' ? 'required' : '' ?>></div>
                 <?php if ($module === 'media'): ?>
@@ -1118,27 +1185,7 @@ function transaction_form(PDO $pdo): void
                     <div class="help">1 media = 12 slot video. Isi jumlah slot yang dibeli.</div>
                 </div>
                 <?php endif; ?>
-                <div>
-                    <label>Pricing Type</label>
-                    <select name="pricing_type" id="pricing_type">
-                        <?php
-                        $defaultPricing = $prefill['pricing_type'] ?? ($module === 'gudang' ? 'monthly' : 'daily_point');
-                        foreach (['daily_point', 'daily_slot', 'daily_area', 'monthly', 'monthly_area', 'fixed'] as $opt): ?>
-                            <option value="<?= h($opt) ?>" <?= $defaultPricing === $opt ? 'selected' : '' ?>><?= h($opt) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div><label>Rate <span class="muted" style="font-weight:400">(Rp)</span></label>
-                    <?php /* Bukan type=number: kotak angka ikut berubah kalau di-scroll,
-                             dan nilai uang sempat berubah diam-diam karenanya. */ ?>
-                    <div style="display:flex;align-items:stretch">
-                        <span style="display:flex;align-items:center;padding:0 10px;background:#f1f5f9;border:1px solid var(--border,#e2e8f0);border-right:none;border-radius:8px 0 0 8px;font-size:13px;font-weight:700;color:#475569">Rp</span>
-                        <input type="text" inputmode="numeric" class="override-fmt" data-init="<?= (float) ($prefill['unit_rate'] ?? 0) > 0 ? h($prefill['unit_rate']) : '' ?>"
-                               style="border-top-left-radius:0;border-bottom-left-radius:0;flex:1;min-width:0;text-align:right">
-                        <input type="hidden" name="unit_rate" id="unit_rate" class="override-val" value="<?= h($prefill['unit_rate'] ?? '0') ?>">
-                    </div>
-                </div>
-                <div><label>Override Aktual</label><input type="text" inputmode="numeric" class="override-fmt" placeholder="Opsional"><input type="hidden" name="override_amount" class="override-val"></div>
+                <?php _trx_kotak_harga($module, (string) ($prefill['pricing_type'] ?? ($module === 'gudang' ? 'monthly' : 'daily_point')), (float) ($prefill['unit_rate'] ?? 0)); ?>
                 <div>
                     <label>PIC Dealing <?php if ($linkedPic): ?><span style="font-size:11px;font-weight:400;color:var(--primary)">● auto</span><?php endif; ?></label>
                     <?php $picSelected = ($prefill['pic_name'] ?? '') !== '' ? $prefill['pic_name'] : $linkedPic; ?>
@@ -1169,7 +1216,7 @@ function transaction_form(PDO $pdo): void
                     <div class="help" id="recognition_help">Transaksi lintas bulan — pilih bulan mana yang dicatat sebagai periode utama.</div>
                 </div>
                 <div id="peringatan_pricing" class="wide" style="display:none;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 14px;font-size:12.5px;color:#92400e">
-                    <strong>Perhatikan Pricing Type.</strong> Kontrak ini lintas bulan tapi pricing-nya harian, jadi nilainya dibagi menurut <strong>jumlah hari tiap bulan kalender</strong> &mdash; bukan satu nilai utuh per siklus bulanan. Untuk kontrak bulanan, pilih <strong>monthly</strong> lalu isi <strong>Rate</strong> dengan harga per bulan.
+                    <strong>Periksa cara hitung harganya.</strong> Sewanya melewati pergantian bulan tetapi dihargai per hari, jadi income-nya dibagi menurut <strong>jumlah hari tiap bulan</strong>. Untuk kontrak bulanan, pilih <strong>Per bulan</strong> lalu isi harga sebulannya.
                 </div>
                 <div id="cycle_recognition_wrap" style="display:none">
                     <label>Pengakuan per Siklus</label>
@@ -1189,53 +1236,12 @@ function transaction_form(PDO $pdo): void
                 <div class="wide"><label>Materi / Keterangan</label><textarea name="content_note"><?= h($prefill['content_note'] ?? '') ?></textarea></div>
                 <div><label>No. Invoice Accurate <span class="muted" style="font-weight:400">(opsional)</span></label><input type="text" name="invoice_no" placeholder="cth. INV-2026/04/001"></div>
             </div>
-            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px;animation:_fadeUp .35s cubic-bezier(.22,.68,0,1.2) both;animation-delay:.65s">
-                <button type="button" class="btn light" onclick="kalkulasiTotal()" style="background:#0ea5e9;color:#fff">Kalkulasi Total</button>
-                <div id="kalkulasi-result" style="display:none;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:10px 18px;font-size:15px">
-                    <span style="color:#166534">Kalkulasi: <strong id="kalkulasi-nilai">-</strong> &nbsp;|&nbsp; <span id="kalkulasi-hari">-</span></span><span id="kalkulasi-override"></span>
-                </div>
-            </div>
             <div id="kalkulasi-spread" style="display:none;margin-top:8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 18px;font-size:13px;line-height:1.8"></div>
             <div id="overlap-warn" style="display:none;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 14px;margin-top:12px;font-size:13px;color:#92400e"></div>
             <p style="margin-top:14px;animation:_fadeUp .35s cubic-bezier(.22,.68,0,1.2) both;animation-delay:.72s"><button type="submit">Simpan & Hitung Alokasi</button> <a class="btn secondary" href="?r=transactions&module=<?= h($module) ?>">Kembali</a></p>
         </form>
-        <div style="margin-top:24px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:18px 22px;font-size:13px;color:#374151">
-            <p style="font-weight:700;margin:0 0 10px;font-size:14px;color:#1e293b">Panduan Input Transaksi Recurring (Spread per Bulan)</p>
-            <p style="margin:0 0 8px;color:#64748b">Gunakan mode ini untuk kontrak yang revenue-nya dibagi rata ke setiap bulan yang dicakup, bukan diakui sekaligus di satu bulan.</p>
-            <ol style="margin:0 0 12px;padding-left:18px;line-height:2">
-                <li>Isi <strong>Tanggal Mulai</strong> dan <strong>Tanggal Selesai</strong> — pastikan beda bulan agar opsi muncul.</li>
-                <li>Di dropdown <strong>Nilai Diakui di Bulan</strong>, pilih <strong>Spread per Bulan (Recurring)</strong>.</li>
-                <li>Isi <strong>Pricing Type</strong> dan <strong>Rate</strong> sesuai kontrak, lalu klik <strong>Kalkulasi Total</strong>.</li>
-                <li>Panel estimasi akan tampil — menunjukkan nilai per bulan hasil pembagian rata.</li>
-                <li>Jika nilai final berbeda dari kalkulasi (misal: ada diskon atau negosiasi), isi <strong>Override Aktual</strong> lalu klik Kalkulasi lagi untuk memperbarui estimasi.</li>
-                <li>Klik <strong>Simpan</strong> — sistem akan membuat alokasi bulanan secara otomatis.</li>
-            </ol>
-            <p style="margin:0;color:#64748b"><strong>Catatan:</strong> Jika nilai tidak habis dibagi rata, selisih pembulatan dialokasikan ke bulan terakhir. Hasil alokasi final bisa dicek di halaman <em>Detail Alokasi</em> setelah disimpan.</p>
-        </div>
+        <?= _trx_skrip_harga() ?>
         <script>
-            // Override Aktual: format ribuan (titik) saat diketik + sinkron ke field
-            // tersembunyi. Ditaruh paling awal agar tetap jalan walau ada error JS lain.
-            (function () {
-                document.querySelectorAll('.override-fmt').forEach(function (inp) {
-                    var hidden = inp.parentNode.querySelector('.override-val');
-                    var init = inp.dataset.init || '';
-                    if (init) inp.value = parseFloat(init).toLocaleString('id-ID');
-                    inp.addEventListener('input', function () {
-                        var raw = this.value.replace(/\D/g, '');
-                        this.value = raw ? parseInt(raw, 10).toLocaleString('id-ID') : '';
-                        if (hidden) hidden.value = raw;
-                    });
-                });
-                // Jaring pengaman saat submit: field tersembunyi = nilai terlihat (digit saja).
-                document.querySelectorAll('form').forEach(function (f) {
-                    f.addEventListener('submit', function () {
-                        f.querySelectorAll('.override-fmt').forEach(function (inp) {
-                            var hidden = inp.parentNode.querySelector('.override-val');
-                            if (hidden) hidden.value = (inp.value || '').replace(/\D/g, '');
-                        });
-                    });
-                });
-            })();
             // esc() didefinisikan global di assets/spread-table.js (M2).
             const masters =<?= json_encode($masters, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
             const byCode = Object.fromEntries(masters.map(m => [m.code, m]));
@@ -1375,8 +1381,7 @@ function transaction_form(PDO $pdo): void
             function fillMaster() {
                 const m = byCode[document.getElementById('master_code').value];
                 if (!m) return;
-                claraSetRate(m.rate);
-                document.getElementById('pricing_type').value = m.pricing_type || 'daily_point';
+                if (claraSetRate(m.rate, m.pricing_type || 'daily_point')) document.getElementById('pricing_type').value = m.pricing_type || 'daily_point';
                 document.getElementById('area_sqm').value = m.area_sqm || 0;
                 <?php if ($module === 'media'): ?>
                 const area = parseSizeM2(m.size);
@@ -1402,7 +1407,7 @@ function transaction_form(PDO $pdo): void
             (function(){
                 var p = <?= json_encode($prefill) ?>;
                 if (p.pricing_type) document.getElementById('pricing_type').value = p.pricing_type;
-                if (p.unit_rate !== '') claraSetRate(p.unit_rate);
+                claraSetRate(p.unit_rate, document.getElementById('pricing_type').value);
                 if (p.area_sqm !== '')  document.getElementById('area_sqm').value  = p.area_sqm;
                 // Populate & pilih contact person dari client lama
                 if (p.client_id) filterContacts(p.contact_id);
@@ -1511,86 +1516,6 @@ function transaction_form(PDO $pdo): void
             });
             // ─────────────────────────────────────────────────────────────────
 
-            // Rate disimpan di field tersembunyi (angka murni) sementara kotak yang
-            // terlihat menampilkan format ribuan — keduanya harus selalu seiring.
-            function claraSetRate(v) {
-                var h = document.getElementById('unit_rate');
-                if (!h) return;
-                h.value = v || 0;
-                var f = h.parentNode.querySelector('.override-fmt');
-                if (f) f.value = v ? parseFloat(v).toLocaleString('id-ID') : '';
-            }
-            function kalkulasiTotal() {
-                const startVal = document.querySelector('[name=start_date]').value;
-                const endVal   = document.querySelector('[name=end_date]').value;
-                const rate     = parseFloat(document.getElementById('unit_rate').value) || 0;
-                const area     = parseFloat(document.getElementById('area_sqm').value) || 0;
-                const pricing  = document.getElementById('pricing_type').value;
-                const slotsEl  = document.getElementById('slots_input');
-                const slots    = slotsEl && slotsEl.closest('#slots_wrap') && slotsEl.closest('#slots_wrap').style.display !== 'none'
-                    ? (parseFloat(slotsEl.value) || 1) : 1;
-
-                let days = 0;
-                if (startVal && endVal) {
-                    days = Math.round((new Date(endVal) - new Date(startVal)) / 86400000) + 1;
-                }
-
-                let total = 0;
-                switch (pricing) {
-                    case 'daily_point': total = rate * days; break;
-                    case 'daily_slot':  total = rate * slots * days; break;
-                    case 'daily_area':  total = rate * Math.max(1, area) * days; break;
-                    case 'monthly_area': total = rate * Math.max(1, area); break;   // sebulan, sama seperti 'monthly' di pratinjau ini
-                    case 'monthly':     total = rate; break;
-                    case 'fixed':       total = rate; break;
-                }
-
-                document.getElementById('kalkulasi-result').style.display = 'block';
-                document.getElementById('kalkulasi-nilai').textContent = 'Rp ' + Math.round(total).toLocaleString('id-ID');
-                document.getElementById('kalkulasi-hari').textContent = days + ' hari';
-                const overrideRaw = document.querySelector('input[name=override_amount]');
-                var _orVal = overrideRaw && overrideRaw.value ? (parseFloat(overrideRaw.value) || 0) : 0;
-                var _orEl  = document.getElementById('kalkulasi-override');
-                if (_orEl) {
-                    _orEl.innerHTML = _orVal > 0
-                        ? ' &nbsp;|&nbsp; <strong style="color:#b45309">Override Aktual: Rp ' + Math.round(_orVal).toLocaleString('id-ID') + '</strong> <span style="color:#64748b">(nilai final yang dipakai — bukan kalkulasi)</span>'
-                        : '';
-                }
-
-                const recogEl   = document.getElementById('recognition_month');
-                const spreadDiv = document.getElementById('kalkulasi-spread');
-                if (spreadDiv && recogEl && recogEl.value === 'spread' && startVal && endVal) {
-                    var finalAmount = _orVal > 0 ? _orVal : total;
-                    spreadBaseStart   = startVal;
-                    spreadBaseEnd     = endVal;
-                    spreadBasePricing = pricing;
-                    spreadBaseCycle   = (document.getElementById('cycle_recognition') || {value:'cycle_start'}).value;
-                    // Monthly: total = rate × jumlah siklus jika tidak ada override
-                    if (pricing === 'monthly' && _orVal <= 0) {
-                        var _cycles = spreadMonths(startVal, endVal, pricing, spreadBaseCycle);
-                        finalAmount = rate * _cycles.length;
-                    }
-                    spreadBaseTotal   = finalAmount;
-                    renderSpreadTable();
-                } else if (spreadDiv) {
-                    spreadDiv.style.display = 'none';
-                }
-            }
-
-            document.getElementById('pricing_type').addEventListener('change', kalkulasiTotal);
-            var cycleEl = document.getElementById('cycle_recognition');
-            if (cycleEl) cycleEl.addEventListener('change', kalkulasiTotal);
-            var orInp = document.querySelector('input[name=override_amount]');
-            if (orInp && orInp.previousElementSibling) {
-                orInp.previousElementSibling.addEventListener('input', function () {
-                    var rVal = this.value.replace(/\D/g, '');
-                    orInp.value = rVal;
-                    var rEl = document.getElementById('recognition_month');
-                    if (rEl && rEl.value === 'spread') {
-                        kalkulasiTotal();
-                    }
-                });
-            }
 
         </script>
         <?php
@@ -1670,11 +1595,7 @@ function transaction_save(PDO $pdo): void
         'remarks'        => post('remarks'),
         'invoice_no'     => trim((string) post('invoice_no')) ?: null,
     ];
-    $calculated = AllocationService::totalCalculated($trx);
-    $override = post('override_amount') !== '' ? (float) post('override_amount') : null;
-    $trx['total_calculated'] = $calculated;
-    $trx['override_amount']  = $override;
-    $trx['final_amount']     = $override ?: $calculated;
+    [$trx['total_calculated'], $trx['override_amount'], $trx['final_amount']] = clara_nilai_trx($trx, (float) post('override_amount'));
     $recognitionMonth = post('recognition_month', 'start');
     if ($recognitionMonth === 'spread') {
         $trx['billing_method'] = 'spread';
@@ -1962,7 +1883,7 @@ function transaction_edit(PDO $pdo): void
                 </div>
                 <div><label>Tanggal Mulai</label><input type="date" name="start_date" id="start_date" required value="<?= h($trx['start_date']) ?>"></div>
                 <div><label>Tanggal Selesai</label><input type="date" name="end_date" id="end_date" value="<?= h($trx['end_date']) ?>" <?= $trx['module'] === 'cl' ? 'required' : '' ?>></div>
-                <div><label>Luas m2</label><input type="number" step="0.01" name="area_sqm" id="area_sqm" value="<?= h(angka_input($trx['area_sqm'])) ?>"></div>
+                <div><label>Luas (m²)</label><input type="number" step="0.01" name="area_sqm" id="area_sqm" value="<?= h(angka_input($trx['area_sqm'])) ?>"></div>
                 <?php if ($trx['module'] === 'media'):
                     $currentMaster = array_filter($masters, fn($m) => $m['code'] === $trx['master_code']);
                     $currentMaster = reset($currentMaster);
@@ -1975,29 +1896,17 @@ function transaction_edit(PDO $pdo): void
                     <div class="help">1 media = 12 slot video. Isi jumlah slot yang dibeli.</div>
                 </div>
                 <?php endif; ?>
-                <div>
-                    <label>Pricing Type</label>
-                    <select name="pricing_type" id="pricing_type">
-                        <?php foreach (['daily_point', 'daily_slot', 'daily_area', 'monthly', 'monthly_area', 'fixed'] as $opt): ?>
-                            <option value="<?= h($opt) ?>" <?= $opt === $trx['pricing_type'] ? 'selected' : '' ?>><?= h($opt) ?></option>
-                        <?php endforeach; ?>
-                    </select>
-                </div>
-                <div><label>Rate <span class="muted" style="font-weight:400">(Rp)</span></label>
-                    <?php /* Bukan type=number: kotak angka ikut berubah kalau di-scroll,
-                             dan nilai uang sempat berubah diam-diam karenanya. */ ?>
-                    <div style="display:flex;align-items:stretch">
-                        <span style="display:flex;align-items:center;padding:0 10px;background:#f1f5f9;border:1px solid var(--border,#e2e8f0);border-right:none;border-radius:8px 0 0 8px;font-size:13px;font-weight:700;color:#475569">Rp</span>
-                        <input type="text" inputmode="numeric" class="override-fmt" data-init="<?= (float) $trx['unit_rate'] > 0 ? h((string) $trx['unit_rate']) : '' ?>"
-                               style="border-top-left-radius:0;border-bottom-left-radius:0;flex:1;min-width:0;text-align:right">
-                        <input type="hidden" name="unit_rate" id="unit_rate" class="override-val" value="<?= h((string) $trx['unit_rate']) ?>">
-                    </div>
-                </div>
-                <div><label>Override Aktual</label><input type="text" inputmode="numeric" class="override-fmt" placeholder="Opsional" data-init="<?= h((string) ($trx['override_amount'] ?? '')) ?>"><input type="hidden" name="override_amount" class="override-val" value="<?= h((string) ($trx['override_amount'] ?? '')) ?>"></div>
+                <?php _trx_kotak_harga((string) $trx['module'], (string) $trx['pricing_type'], (float) $trx['unit_rate'], $trx); ?>
                 <div>
                     <label>PIC Dealing</label>
                     <select name="pic_name" required>
                         <option value="">- Pilih PIC -</option>
+                        <?php /* PIC yang sudah keluar atau pindah properti tetap tampil di
+                                 transaksinya sendiri. Kalau tidak, membetulkan catatan saja
+                                 memaksa orang memilih PIC lain dan income-nya ikut berpindah. */
+                        if ((string) $trx['pic_name'] !== '' && !in_array($trx['pic_name'], array_column($pics, 'name'), true)): ?>
+                            <option value="<?= h($trx['pic_name']) ?>" selected><?= h($trx['pic_name']) ?> (tidak aktif)</option>
+                        <?php endif; ?>
                         <?php foreach ($pics as $pic): ?>
                             <option <?= $pic['name'] === $trx['pic_name'] ? 'selected' : '' ?>><?= h($pic['name']) ?></option>
                         <?php endforeach; ?>
@@ -2053,7 +1962,7 @@ function transaction_edit(PDO $pdo): void
                     <div class="help" id="recognition_help">Transaksi lintas bulan — pilih bulan mana yang dicatat sebagai periode utama.</div>
                 </div>
                 <div id="peringatan_pricing" class="wide" style="display:none;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 14px;font-size:12.5px;color:#92400e">
-                    <strong>Perhatikan Pricing Type.</strong> Kontrak ini lintas bulan tapi pricing-nya harian, jadi nilainya dibagi menurut <strong>jumlah hari tiap bulan kalender</strong> &mdash; bukan satu nilai utuh per siklus bulanan. Untuk kontrak bulanan, pilih <strong>monthly</strong> lalu isi <strong>Rate</strong> dengan harga per bulan.
+                    <strong>Periksa cara hitung harganya.</strong> Sewanya melewati pergantian bulan tetapi dihargai per hari, jadi income-nya dibagi menurut <strong>jumlah hari tiap bulan</strong>. Untuk kontrak bulanan, pilih <strong>Per bulan</strong> lalu isi harga sebulannya.
                 </div>
                 <?php $adaSiklusAwal = $recognitionMonth === 'spread'
                     && in_array($trx['pricing_type'] ?? '', ['monthly', 'monthly_area'], true); ?>
@@ -2080,12 +1989,6 @@ function transaction_edit(PDO $pdo): void
                 <div><label>No. Invoice Accurate <span class="muted" style="font-weight:400">(opsional)</span></label><input type="text" name="invoice_no" value="<?= h($trx['invoice_no'] ?? '') ?>" placeholder="cth. INV-2026/04/001"></div>
             </div>
             <p class="help">Simpan akan menghapus dan menghitung ulang seluruh alokasi bulanan transaksi ini.</p>
-            <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:16px">
-                <button type="button" class="btn light" onclick="kalkulasiTotal()" style="background:#0ea5e9;color:#fff">Kalkulasi Total</button>
-                <div id="kalkulasi-result" style="display:none;background:#f0fdf4;border:1px solid #86efac;border-radius:8px;padding:10px 18px;font-size:15px">
-                    <span style="color:#166534">Kalkulasi: <strong id="kalkulasi-nilai">-</strong> &nbsp;|&nbsp; <span id="kalkulasi-hari">-</span></span><span id="kalkulasi-override"></span>
-                </div>
-            </div>
             <div id="kalkulasi-spread" style="display:none;margin-top:8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:10px 18px;font-size:13px;line-height:1.8"></div>
             <div id="overlap-warn" style="display:none;background:#fffbeb;border:1px solid #fcd34d;border-radius:8px;padding:10px 14px;margin-top:12px;font-size:13px;color:#92400e"></div>
             <p style="margin-top:14px"><button type="submit"><?= $lockSkp ? 'Simpan (PIC, Catatan & Pengakuan Bulan)' : 'Simpan & Hitung Ulang Alokasi' ?></button> <a class="btn secondary" href="?r=allocation_detail&id=<?= h((string) $id) ?>">Kembali</a></p>
@@ -2114,43 +2017,8 @@ function transaction_edit(PDO $pdo): void
         })();
         </script>
         <?php endif; ?>
-        <div style="margin-top:24px;background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:18px 22px;font-size:13px;color:#374151">
-            <p style="font-weight:700;margin:0 0 10px;font-size:14px;color:#1e293b">Panduan Input Transaksi Recurring (Spread per Bulan)</p>
-            <p style="margin:0 0 8px;color:#64748b">Gunakan mode ini untuk kontrak yang revenue-nya dibagi rata ke setiap bulan yang dicakup, bukan diakui sekaligus di satu bulan.</p>
-            <ol style="margin:0 0 12px;padding-left:18px;line-height:2">
-                <li>Isi <strong>Tanggal Mulai</strong> dan <strong>Tanggal Selesai</strong> — pastikan beda bulan agar opsi muncul.</li>
-                <li>Di dropdown <strong>Nilai Diakui di Bulan</strong>, pilih <strong>Spread per Bulan (Recurring)</strong>.</li>
-                <li>Isi <strong>Pricing Type</strong> dan <strong>Rate</strong> sesuai kontrak, lalu klik <strong>Kalkulasi Total</strong>.</li>
-                <li>Panel estimasi akan tampil — menunjukkan nilai per bulan hasil pembagian rata.</li>
-                <li>Jika nilai final berbeda dari kalkulasi (misal: ada diskon atau negosiasi), isi <strong>Override Aktual</strong> lalu klik Kalkulasi lagi untuk memperbarui estimasi.</li>
-                <li>Klik <strong>Simpan</strong> — sistem akan membuat alokasi bulanan secara otomatis.</li>
-            </ol>
-            <p style="margin:0;color:#64748b"><strong>Catatan:</strong> Jika nilai tidak habis dibagi rata, selisih pembulatan dialokasikan ke bulan terakhir. Hasil alokasi final bisa dicek di halaman <em>Detail Alokasi</em> setelah disimpan.</p>
-        </div>
+        <?= _trx_skrip_harga() ?>
         <script>
-            // Override Aktual: format ribuan (titik) saat diketik + sinkron ke field
-            // tersembunyi. Ditaruh paling awal agar tetap jalan walau ada error JS lain.
-            (function () {
-                document.querySelectorAll('.override-fmt').forEach(function (inp) {
-                    var hidden = inp.parentNode.querySelector('.override-val');
-                    var init = inp.dataset.init || '';
-                    if (init) inp.value = parseFloat(init).toLocaleString('id-ID');
-                    inp.addEventListener('input', function () {
-                        var raw = this.value.replace(/\D/g, '');
-                        this.value = raw ? parseInt(raw, 10).toLocaleString('id-ID') : '';
-                        if (hidden) hidden.value = raw;
-                    });
-                });
-                // Jaring pengaman saat submit: field tersembunyi = nilai terlihat (digit saja).
-                document.querySelectorAll('form').forEach(function (f) {
-                    f.addEventListener('submit', function () {
-                        f.querySelectorAll('.override-fmt').forEach(function (inp) {
-                            var hidden = inp.parentNode.querySelector('.override-val');
-                            if (hidden) hidden.value = (inp.value || '').replace(/\D/g, '');
-                        });
-                    });
-                });
-            })();
             // esc() didefinisikan global di assets/spread-table.js (M2).
             const masters =<?= json_encode($masters, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
             const byCode = Object.fromEntries(masters.map(m => [m.code, m]));
@@ -2287,8 +2155,7 @@ function transaction_edit(PDO $pdo): void
             function fillMaster() {
                 const m = byCode[document.getElementById('master_code').value];
                 if (!m) return;
-                claraSetRate(m.rate);
-                document.getElementById('pricing_type').value = m.pricing_type || 'daily_point';
+                if (claraSetRate(m.rate, m.pricing_type || 'daily_point')) document.getElementById('pricing_type').value = m.pricing_type || 'daily_point';
                 document.getElementById('area_sqm').value = m.area_sqm || 0;
                 <?php if ($trx['module'] === 'media'): ?>
                 const area = parseSizeM2(m.size);
@@ -2404,100 +2271,29 @@ function transaction_edit(PDO $pdo): void
             });
             // ─────────────────────────────────────────────────────────────────
 
-            // Rate disimpan di field tersembunyi (angka murni) sementara kotak yang
-            // terlihat menampilkan format ribuan — keduanya harus selalu seiring.
-            function claraSetRate(v) {
-                var h = document.getElementById('unit_rate');
-                if (!h) return;
-                h.value = v || 0;
-                var f = h.parentNode.querySelector('.override-fmt');
-                if (f) f.value = v ? parseFloat(v).toLocaleString('id-ID') : '';
-            }
-            function kalkulasiTotal() {
-                const startVal = document.getElementById('start_date').value;
-                const endVal   = document.getElementById('end_date').value;
-                const rate     = parseFloat(document.getElementById('unit_rate').value) || 0;
-                const area     = parseFloat(document.getElementById('area_sqm').value) || 0;
-                const pricing  = document.getElementById('pricing_type').value;
-                const slotsEl  = document.getElementById('slots_input');
-                const slots    = slotsEl && slotsEl.closest('#slots_wrap') && slotsEl.closest('#slots_wrap').style.display !== 'none'
-                    ? (parseFloat(slotsEl.value) || 1) : 1;
-                let days = 0;
-                if (startVal && endVal) {
-                    days = Math.round((new Date(endVal) - new Date(startVal)) / 86400000) + 1;
-                }
-                let total = 0;
-                switch (pricing) {
-                    case 'daily_point': total = rate * days; break;
-                    case 'daily_slot':  total = rate * slots * days; break;
-                    case 'daily_area':  total = rate * Math.max(1, area) * days; break;
-                    case 'monthly_area': total = rate * Math.max(1, area); break;   // sebulan, sama seperti 'monthly' di pratinjau ini
-                    case 'monthly':     total = rate; break;
-                    case 'fixed':       total = rate; break;
-                }
-                document.getElementById('kalkulasi-result').style.display = 'block';
-                document.getElementById('kalkulasi-nilai').textContent = 'Rp ' + Math.round(total).toLocaleString('id-ID');
-                document.getElementById('kalkulasi-hari').textContent = days + ' hari';
-                const overrideRaw = document.querySelector('input[name=override_amount]');
-                var _orVal = overrideRaw && overrideRaw.value ? (parseFloat(overrideRaw.value) || 0) : 0;
-                var _orEl  = document.getElementById('kalkulasi-override');
-                if (_orEl) {
-                    _orEl.innerHTML = _orVal > 0
-                        ? ' &nbsp;|&nbsp; <strong style="color:#b45309">Override Aktual: Rp ' + Math.round(_orVal).toLocaleString('id-ID') + '</strong> <span style="color:#64748b">(nilai final yang dipakai — bukan kalkulasi)</span>'
-                        : '';
-                }
-
-                const recogEl   = document.getElementById('recognition_month');
-                const spreadDiv = document.getElementById('kalkulasi-spread');
-                if (spreadDiv && recogEl && recogEl.value === 'spread' && startVal && endVal) {
-                    var finalAmount = _orVal > 0 ? _orVal : total;
-                    spreadBaseStart   = startVal;
-                    spreadBaseEnd     = endVal;
-                    spreadBasePricing = pricing;
-                    spreadBaseCycle   = (document.getElementById('cycle_recognition') || {value:'cycle_start'}).value;
-                    // Monthly: total = rate × jumlah siklus jika tidak ada override
-                    if (pricing === 'monthly' && _orVal <= 0) {
-                        var _cycles = spreadMonths(startVal, endVal, pricing, spreadBaseCycle);
-                        finalAmount = rate * _cycles.length;
-                    }
-                    spreadBaseTotal   = finalAmount;
-                    renderSpreadTable();
-                } else if (spreadDiv) {
-                    spreadDiv.style.display = 'none';
-                }
-            }
-
-            document.getElementById('pricing_type').addEventListener('change', kalkulasiTotal);
-            var cycleEl = document.getElementById('cycle_recognition');
-            if (cycleEl) cycleEl.addEventListener('change', kalkulasiTotal);
-            var orInp = document.querySelector('input[name=override_amount]');
-            if (orInp && orInp.previousElementSibling) {
-                orInp.previousElementSibling.addEventListener('input', function () {
-                    var rVal = this.value.replace(/\D/g, '');
-                    orInp.value = rVal;
-                    var rEl = document.getElementById('recognition_month');
-                    if (rEl && rEl.value === 'spread') {
-                        kalkulasiTotal();
-                    }
-                });
-            }
 
 
-            // Auto-tampilkan tabel nominal per bulan saat form edit dibuka.
-            //
-            // DITUNDA sampai seluruh halaman termuat. assets/spread-table.js
-            // disisipkan di kaki halaman, jadi saat baris ini dijalankan
-            // renderSpreadTable() belum ada — dan ReferenceError-nya mematikan
-            // kalkulasiTotal() di tengah jalan. Akibatnya tabel per bulan tidak
-            // pernah muncul di form Edit, dan nominal khusus yang sudah
-            // tersimpan tidak ikut terkirim waktu disimpan.
-            <?php if (($trx['billing_method'] ?? '') === 'spread'): ?>
-            if (document.readyState === 'complete') kalkulasiTotal();
-            else window.addEventListener('load', kalkulasiTotal);
-            <?php endif; ?>
         </script>
         <?php
     });
+}
+
+/**
+ * Income transaksi ini memang belum boleh ada: tanda tangan client diwajibkan, belum
+ * masuk, dan alokasinya belum pernah dibangun. Yang membangunnya _skp_bangun_alokasi()
+ * saat dokumennya diteken. Tanpa pemeriksaan ini, membetulkan catatan di Edit sudah
+ * cukup untuk memasukkan nilainya ke laporan sebelum client menandatangani apa pun.
+ */
+function _trx_income_menunggu_ttd(PDO $pdo, array $trx): bool
+{
+    if (!ttd_wajib_untuk($pdo, (string) ($trx['created_at'] ?? ''))) return false;
+    $q = $pdo->prepare(
+        "SELECT EXISTS(SELECT 1 FROM transaction_allocations WHERE transaction_id = ?)
+             OR EXISTS(SELECT 1 FROM skp_documents WHERE deleted_at IS NULL AND (transaction_id = ? OR id = ?)
+                         AND (status = 'signed' OR signed_at IS NOT NULL))"
+    );
+    $q->execute([(int) $trx['id'], (int) $trx['id'], (int) ($trx['skp_id'] ?? 0)]);
+    return !$q->fetchColumn();
 }
 
 function transaction_update(PDO $pdo): void
@@ -2529,6 +2325,11 @@ function transaction_update(PDO $pdo): void
         $end    = (string) $existing['end_date'];
         $months = (int) $existing['contract_months'];
     }
+    // Lama kontrak dalam bulan tidak ada di formulirnya. Selama tanggalnya sama ia
+    // tetap berlaku; tanggal yang diganti dihitung dari tanggalnya sendiri.
+    if (!isset($_POST['contract_months']) && $start === (string) $existing['start_date'] && $end === (string) $existing['end_date']) {
+        $months = (int) $existing['contract_months'];
+    }
     if (!transaction_date_ok($start)) {
         flash('Perubahan tidak disimpan: tanggal mulai wajib diisi dengan tanggal yang benar.');
         redirect_to('transaction_edit', ['id' => $id]);
@@ -2552,7 +2353,12 @@ function transaction_update(PDO $pdo): void
     // dikecualikan (menyimpan tanpa mengubah apa pun tidak boleh ditolak).
     // Transaksi terkunci tidak mungkin berubah jadi kembar: unit, client, dan
     // tanggalnya tidak ikut terkirim dan memang tidak boleh berubah.
-    $kembar = $lockSkp ? [] : transaksi_kembar(
+    // Begitu juga kalau ketiganya tidak diganti: atrium yang dijual beberapa PIC
+    // memang punya beberapa baris untuk satu acara, dan catatannya tetap harus
+    // bisa dibetulkan.
+    $tempatSama = (string) post('master_code') === (string) $existing['master_code'] && $clientId === (int) $existing['client_id']
+        && $start === (string) $existing['start_date'] && $end === (string) $existing['end_date'];
+    $kembar = $lockSkp || $tempatSama ? [] : transaksi_kembar(
         $pdo, current_property_id(), (string) $existing['module'], (string) post('master_code'),
         $clientId ?: null, $start, $end, $id
     );
@@ -2573,6 +2379,7 @@ function transaction_update(PDO $pdo): void
         'pricing_type'    => post('pricing_type'),
         'unit_rate'       => (float) post('unit_rate', 0),
         'contract_months' => $months ?: null,
+        'prorata_kalender'   => (int) ($existing['prorata_kalender'] ?? 0),
         'billing_method'     => 'anchor_cycle',
         'recurring_flag'     => post('recurring_flag') ? 1 : 0,
         'cycle_recognition'  => post('cycle_recognition', 'cycle_start'),
@@ -2611,11 +2418,11 @@ function transaction_update(PDO $pdo): void
         }
         $clientId = (int) $existing['client_id'];
     } else {
-        $calculated = AllocationService::totalCalculated($trx);
-        $override = post('override_amount') !== '' ? (float) post('override_amount') : null;
-        $trx['total_calculated'] = $calculated;
-        $trx['override_amount']  = $override;
-        $trx['final_amount']     = $override ?: $calculated;
+        [$trx['total_calculated'], $trx['override_amount'], $trx['final_amount']] = clara_nilai_trx($trx, (float) post('override_amount'), $existing);
+        if ($trx['final_amount'] <= 0 && (float) $existing['final_amount'] > 0) {
+            flash('Perubahan tidak disimpan: harganya kosong, jadi nilai transaksinya akan menjadi nol.');
+            redirect_to('transaction_edit', ['id' => $id]);
+        }
     }
 
     // Bulan pengakuan dibaca dari formulir, terkunci maupun tidak.
@@ -2691,7 +2498,8 @@ function transaction_update(PDO $pdo): void
     // PIC dokumen — Alfa jadi nol, Shinta dapat semuanya. Porsinya diskalakan
     // dulu supaya pembagiannya selamat melewati perhitungan ini.
     AllocationService::skalakanPembagian($pdo, $id, (float) ($trx['final_amount'] ?: $trx['total_calculated']));
-    AllocationService::saveAllocations($pdo, $id, $trx, $monthOverrides);
+    $tungguTtd = _trx_income_menunggu_ttd($pdo, $existing);
+    if (!$tungguTtd) AllocationService::saveAllocations($pdo, $id, $trx, $monthOverrides);
 
     // Penjaga terakhir untuk kontrak berdokumen tanda tangan: jumlah seluruh
     // bulan WAJIB sama dengan nilai yang terkunci. Diperiksa dari baris yang
@@ -2721,7 +2529,8 @@ function transaction_update(PDO $pdo): void
     flash($lockSkp
         ? ('Transaksi diperbarui. Nilai kontrak tetap ' . money($existing['final_amount']) . ' sesuai '
            . ($lockSkp['doc_type'] === 'sks' ? 'SKS' : 'SKP') . ' No. ' . $lockSkp['skp_no'] . '; pembagian per bulan dihitung ulang.')
-        : 'Transaksi diperbarui dan alokasi dihitung ulang.');
+        : ($tungguTtd ? 'Transaksi diperbarui. Nilainya masuk laporan setelah dokumennya ditandatangani client.'
+                      : 'Transaksi diperbarui dan alokasi dihitung ulang.'));
     redirect_to('allocation_detail', ['id' => $id]);
 }
 

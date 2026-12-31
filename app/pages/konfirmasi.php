@@ -44,7 +44,7 @@ function konfirmasi_riwayat(PDO $pdo): array
 {
     $n = [];
     foreach ([
-        "SELECT alasan AS teks, jenis FROM deletion_requests WHERE status <> 'ditolak'",
+        "SELECT alasan AS teks, jenis FROM deletion_requests WHERE status <> 'ditolak' AND jenis <> 'draft'",
         "SELECT note AS teks, '' AS jenis FROM skp_approvals WHERE action = 'tolak' AND COALESCE(note,'') <> ''",
         "SELECT alasan AS teks, '' AS jenis FROM skp_revision_requests",
     ] as $sql) {

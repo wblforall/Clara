@@ -89,7 +89,9 @@ function m2_offers_page(PDO $pdo): void
     foreach ($cs->fetchAll() as $r) foreach ($tabStatus as $t => $sts) if (in_array($r['status'], $sts, true)) $counts[$t] += (int) $r['c'];
 
     $in = implode(',', array_fill(0, count($tabStatus[$tab]), '?'));
-    $st = $pdo->prepare("SELECT o.*, c.company_name, c.brand_name FROM offers o LEFT JOIN master_clients c ON c.id = o.client_id
+    $st = $pdo->prepare("SELECT o.*, c.company_name, c.brand_name,
+                                (SELECT s.id FROM skp_documents s WHERE s.offer_id = o.id AND s.deleted_at IS NULL LIMIT 1) AS skp_id
+                           FROM offers o LEFT JOIN master_clients c ON c.id = o.client_id
                           WHERE o.property_id = ? AND o.deleted_at IS NULL AND o.status IN ($in)" . ($module ? ' AND o.module = ?' : '') . $sc . ' ORDER BY o.id DESC LIMIT 80');
     $st->execute(array_merge([$pid], $tabStatus[$tab], $module ? [$module] : [], $sp));
     $rows = $st->fetchAll();
@@ -129,12 +131,14 @@ function m2_offers_page(PDO $pdo): void
                     <a href="?r=offer_view&id=<?= (int) $o['id'] ?>">Buka</a>
                     <a href="?r=offer_print&id=<?= (int) $o['id'] ?>" target="_blank" rel="noopener">PDF</a>
                     <a href="#" onclick="claraSharePdf('?r=offer_print&id=<?= (int) $o['id'] ?>','<?= h($o['offer_no']) ?>',this);return false">Bagikan</a>
+                    <?php if (draft_tertahan('offer', $o) === null) { $adaDraft = true; echo offer_draft_tombol($o); } ?>
                 </div>
                 <?php endif; ?>
             </article>
             <?php endforeach; ?>
         </main>
         <?php
+        if (!empty($adaDraft)) echo draft_dialog('r=m2_offers&tab=' . $tab . $mq);
     }, ['m2' => true]);
 }
 
@@ -172,10 +176,11 @@ function m2_skp_page(PDO $pdo): void
     }
 
     $st = $pdo->prepare(
-        'SELECT s.*, COALESCE(s.master_code, t.master_code, o.master_code) master_code,
+        'SELECT s.*, ' . draft_income_sql('s') . ', COALESCE(s.master_code, t.master_code, o.master_code) master_code,
                 (SELECT COUNT(*) FROM offer_items oi1 WHERE oi1.offer_id = s.offer_id) paket_n,
                 COALESCE(s.start_date, t.start_date, o.start_date) start_date, COALESCE(s.end_date, t.end_date, o.end_date) end_date,
                 COALESCE(s.module, t.module, o.module) module,
+                COALESCE(NULLIF(s.pic_name,\'\'), NULLIF(t.pic_name,\'\'), NULLIF(o.pic_name,\'\')) pic_efektif,
                 k.brand_name, k.company_name
            FROM skp_documents s
            LEFT JOIN transactions t ON t.id = s.transaction_id
@@ -192,7 +197,7 @@ function m2_skp_page(PDO $pdo): void
         $rows[$i]['_ket'] = ApprovalLine::keterangan($r, $alur[$dt]);
     }
 
-    layout('SKP / SKS', function () use ($rows, $status, $giliran, $module, $antrean, $q) {
+    layout('SKP / SKS', function () use ($pdo, $pid, $rows, $status, $giliran, $module, $antrean, $q) {
         $uq = $q !== '' ? '&q=' . urlencode($q) : '';
         $mq = ($module ? '&module=' . $module : '') . $uq;
         $chip = [];
@@ -232,11 +237,13 @@ function m2_skp_page(PDO $pdo): void
                     <a href="?r=skp_print&id=<?= (int) $s['id'] ?>" target="_blank" rel="noopener">PDF</a>
                     <a href="#" onclick="claraSharePdf('?r=skp_print&id=<?= (int) $s['id'] ?>','<?= h($s['skp_no']) ?>',this);return false">Bagikan</a>
                     <?php endif; ?>
+                    <?php if (draft_tertahan('skp', $s) === null && (require_once __DIR__ . '/skp.php') && _skp_pemilik($pdo, $pid, $s, ['pic_name' => $s['pic_efektif']])) { $adaDraft = true; echo skp_draft_tombol($s); } ?>
                 </div>
             </article>
             <?php endforeach; ?>
         </main>
         <?php
+        if (!empty($adaDraft)) echo draft_dialog($dasar . ($module ? '&module=' . $module : ''));
     }, ['m2' => true]);
 }
 
@@ -363,6 +370,8 @@ function m2_klien_page(PDO $pdo): void
 function m2_alokasi_page(PDO $pdo): void
 {
     $id  = (int) getv('id');
+    // Tautan dari HP yang dibuka di laptop: kerangka HP tidak dimuat di sana.
+    if (!mobile2_aktif()) redirect_to('allocation_detail', ['id' => $id]);
     $pid = current_property_id();
     [$sc, $sp] = current_sales_scope_sql($pdo, $pid, 't.pic_name', 't.created_by');
     $st = $pdo->prepare("SELECT t.*, c.company_name, c.brand_name, cc.name cp_name, cc.phone cp_phone, " . pembayaran_select_sql('t') . "

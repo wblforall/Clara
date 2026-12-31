@@ -1040,12 +1040,12 @@ function permission_for_route(string $route): string
         'pic_performance', 'pic_pipeline' => 'view_pic_report',
         'offer_close', 'offer_sign_upload' => 'manage_offers',
         'renewals' => 'view_renewals',
-        'skp', 'skp_pick', 'skp_form', 'skp_save', 'skp_print', 'skp_sign_upload',
+        'skp', 'skp_pick', 'skp_form', 'skp_save', 'skp_discard', 'skp_print', 'skp_sign_upload',
         'contract_requests', 'contract_request_form', 'contract_request_save', 'contract_request_print' => 'manage_skp',
         'skp_approve', 'skp_reject', 'skp_cancel_deal', 'skp_revision_decide' => 'approve_skp',
         'skp_revision_request' => 'manage_skp',
         'my_paraf', 'my_paraf_save', 'my_paraf_reset' => 'approve_skp',
-        'offers', 'offer_view', 'offer_form', 'offer_save', 'offer_status', 'offer_print', 'offer_template_rule' => 'manage_offers',
+        'offers', 'offer_view', 'offer_form', 'offer_save', 'offer_status', 'offer_print', 'offer_template_rule', 'offer_discard' => 'manage_offers',
         'offer_templates' => 'view_master',
         // Template surat penawaran punya izinnya SENDIRI, bukan manage_master.
         // Yang perlu mengubah isi surat belum tentu boleh menyentuh unit, PIC,
@@ -1096,6 +1096,15 @@ function module_from_request(string $route): string
         'login', 'logout'            => 'auth',
         default                      => $route,
     };
+}
+
+/** Alamat formulir yang sedang dibuka, dengan tampilan lama atau baru. */
+function tautan_tampilan(string $tampilan): string
+{
+    $q = $_GET;
+    unset($q['tampilan']);
+    if ($tampilan === 'lama') $q['tampilan'] = 'lama';
+    return '?' . http_build_query($q);
 }
 
 function flash(?string $message = null): ?string
@@ -1624,6 +1633,13 @@ function clara_lokasi_lantai(string $nama, ?string $lantai, string $pola = ' (Lt
     return $sudahAda ? $nama : $nama . sprintf($pola, $lantai);
 }
 
+/** Cara hitung harga di formulir: Surat Penawaran, SKP, dan Transaksi memakai nama yang sama. */
+function clara_cara_harga(): array
+{
+    return ['daily_area' => 'Per m² / hari', 'monthly_area' => 'Per m² / bulan', 'daily_slot' => 'Per slot / hari',
+            'daily_point' => 'Per titik / hari', 'monthly' => 'Per bulan', 'fixed' => 'Satu nilai untuk seluruh sewa'];
+}
+
 /** Pilihan dasar harga untuk dropdown — bawaannya per m² per hari. */
 function clara_pilihan_harga(): array
 {
@@ -1698,6 +1714,198 @@ function clara_sewa_sebulan(string $pricingType, float $tarif, float $luas, floa
     return ($faktor > 0 && $sewa > 0) ? round($sewa / $faktor) : 0.0;
 }
 
+/** Tambah n bulan tanpa meloncat: 31 Januari + 1 bulan = 28/29 Februari. */
+function clara_tambah_bulan(DateTimeImmutable $t, int $n): DateTimeImmutable
+{
+    $awal = $t->modify('first day of this month')->modify(($n >= 0 ? '+' : '') . $n . ' month');
+    return $awal->setDate((int) $awal->format('Y'), (int) $awal->format('n'), min((int) $t->format('j'), (int) $awal->format('t')));
+}
+
+/**
+ * Masa sewa sebagai bulan penuh ditambah sisa harinya: 14 Jan s/d 31 Mar 2027 = [2, 18].
+ * Bulannya dari tanggal ke tanggal (14 ke 13), bukan bulan kalender.
+ */
+function clara_lama_bulan(DateTimeImmutable $a, DateTimeImmutable $b): array
+{
+    if ($b < $a) return [0, 0];
+    $penuh = 0;
+    while ($penuh < 240 && clara_tambah_bulan($a, $penuh + 1)->modify('-1 day') <= $b) $penuh++;
+    return [$penuh, max(0, (int) clara_tambah_bulan($a, $penuh)->diff($b)->format('%r%a') + 1)];
+}
+
+/** "2 bulan 18 hari", "3 bulan", atau "18 hari". */
+function clara_lama_teks(?string $mulai, ?string $akhir): string
+{
+    $a = DateTimeImmutable::createFromFormat('!Y-m-d', substr((string) $mulai, 0, 10));
+    $b = DateTimeImmutable::createFromFormat('!Y-m-d', substr((string) $akhir, 0, 10));
+    if (!$a || !$b || $b < $a) return '';
+    [$bulan, $hari] = clara_lama_bulan($a, $b);
+    return trim(($bulan ? $bulan . ' bulan ' : '') . ($hari ? $hari . ' hari' : ''));
+}
+
+/**
+ * Nilai sewa dari harga yang diketik di formulir Transaksi dan SKP.
+ *
+ * Exhibition yang dihargai per bulan memprorata sisa harinya dengan sebulan 30
+ * hari, seperti yang selama ini dihitung tim: Rp 18.250.000 sebulan, 14 Jan s/d
+ * 31 Mar 2027 = 2 bulan + 18/30 bulan = Rp 47.450.000. AllocationService
+ * membaginya dengan jumlah hari siklusnya (31), jadi selama ini totalnya harus
+ * diketik sendiri. Gudang dan media tetap menurut AllocationService.
+ */
+function clara_nilai_sewa(array $trx): float
+{
+    require_once __DIR__ . '/AllocationService.php';
+    $nilai = AllocationService::totalCalculated($trx);
+    $cara  = (string) ($trx['pricing_type'] ?? '');
+    if (($trx['module'] ?? '') !== 'cl' || !in_array($cara, ['monthly', 'monthly_area'], true)
+        || !empty($trx['prorata_kalender']) || !empty($trx['contract_months'])) return $nilai;
+    [$penuh, $ekor] = clara_lama_bulan(new DateTimeImmutable((string) $trx['start_date']), new DateTimeImmutable((string) $trx['end_date']));
+    $sebulan = (float) $trx['unit_rate'] * max(1.0, (float) ($trx[$cara === 'monthly_area' ? 'area_sqm' : 'quantity'] ?? 1));
+    return round($sebulan * ($penuh + min($ekor, 30) / 30));
+}
+
+/**
+ * Harga nego yang perlu ditampilkan di formulir (Transaksi dan SKP), atau null.
+ *
+ * Kolom override_amount hampir selalu terisi, karena transaksi dari SKP menyimpan
+ * totalnya di sana. Itu baru disebut nego kalau angkanya memang yang dipakai dan
+ * berbeda dari hitungan harganya sendiri.
+ */
+function clara_nego_trx(array $trx): ?float
+{
+    $nego = (float) ($trx['override_amount'] ?? 0);
+    if ($nego <= 0 || abs($nego - (float) $trx['final_amount']) >= 1) return null;
+    try { return abs($nego - clara_nilai_sewa($trx)) < 1 ? null : $nego; } catch (Throwable $e) { return $nego; }
+}
+
+/**
+ * Nilai transaksi dari isian formulir: [total_calculated, override_amount, final_amount].
+ * Kembarannya di layar: assets/harga-transaksi.js dan assets/form-baru-skp.js.
+ *
+ * $lama = baris yang sedang diubah. Selama tanggal, luas, satuan, harga, dan slotnya
+ * sama, nilai yang tersimpan tidak dihitung ulang. Dulu membuka Edit untuk membetulkan
+ * catatan saja bisa mengubah nilai kontrak: angka lamanya tidak selalu hasil harga kali
+ * masa sewa, dan formulirnya tidak pernah memberi tahu.
+ */
+function clara_nilai_trx(array $trx, float $nego, ?array $lama = null): array
+{
+    $nilai = clara_nilai_sewa($trx);
+    if ($lama && clara_harga_sama($trx, $lama) && abs($nego - (float) clara_nego_trx($lama)) < 1) {
+        return [(float) $lama['total_calculated'], $lama['override_amount'], (float) $lama['final_amount']];
+    }
+    if ($nego > 0) return [$nilai, $nego, $nego];
+    // Sisa hari exhibition dibagi 30, sedangkan AllocationService membaginya dengan hari
+    // siklus. Kalau hasilnya beda, totalnya ditulis juga sebagai override supaya bagian
+    // yang menghitung lewat AllocationService memakai angka yang sama.
+    return [$nilai, abs($nilai - AllocationService::totalCalculated($trx)) >= 1 ? $nilai : null, $nilai];
+}
+
+/** Isian yang menentukan nilai transaksi tidak berubah. */
+function clara_harga_sama(array $a, array $b): bool
+{
+    foreach (['start_date', 'end_date', 'pricing_type'] as $k) if ((string) $a[$k] !== (string) $b[$k]) return false;
+    foreach (['unit_rate', 'area_sqm', 'slots', 'contract_months'] as $k) if (abs((float) ($a[$k] ?? 0) - (float) ($b[$k] ?? 0)) >= 0.005) return false;
+    return true;
+}
+
+/**
+ * Sewa yang bulan terakhirnya TIDAK PENUH, dirinci tiap periode.
+ *
+ * 14 Jan s/d 31 Mar 2027 seharga Rp 47.450.000 adalah dua bulan penuh Rp
+ * 18.250.000 lalu 18 hari Rp 10.950.000. Dulu suratnya membagi totalnya rata
+ * dengan 3 dan menyebut "Harga Sewa / Bulan Rp 15.816.667", angka yang tidak
+ * pernah disepakati siapa pun.
+ *
+ * Harga sebulannya, berurutan: tarif yang diketik bila memang menghasilkan
+ * totalnya; kalau tarifnya kosong, diturunkan dari totalnya dengan sisa hari
+ * dibagi 30 (kebiasaan tim menghitung prorate), lalu dibagi jumlah hari siklus.
+ * Turunan hanya dipakai kalau hasilnya bulat ribuan. Selain itu 'baris' kosong
+ * dan suratnya cukup menyebut totalnya, tanpa mengarang harga sebulan.
+ *
+ * null = tidak ada sisa hari, atau sewanya kurang dari sebulan.
+ *
+ * @return array{bulan:float,penuh:int,ekor:int,baris:array<int,array{dari:string,sampai:string,hari:int,nilai:float}>}|null
+ */
+function clara_sewa_per_periode(string $pricingType, float $tarif, float $luas, float $sewa, string $mulai, string $akhir): ?array
+{
+    $a = DateTimeImmutable::createFromFormat('!Y-m-d', substr($mulai, 0, 10));
+    $b = DateTimeImmutable::createFromFormat('!Y-m-d', substr($akhir, 0, 10));
+    if (!$a || !$b || $b < $a || $sewa <= 0) return null;
+    $lama  = fn(DateTimeImmutable $x, DateTimeImmutable $y): int => (int) $x->diff($y)->format('%a') + 1;
+    [$penuh, $ekor] = clara_lama_bulan($a, $b);
+    if ($penuh < 1 || $penuh >= 240 || $ekor < 1) return null;
+    $siklus = $lama(clara_tambah_bulan($a, $penuh), clara_tambah_bulan($a, $penuh + 1)->modify('-1 day'));
+    $hasil  = ['bulan' => 0.0, 'penuh' => $penuh, 'ekor' => $ekor, 'baris' => []];
+
+    $rentang = [];
+    for ($k = 0; $k <= $penuh; $k++) {
+        $x = clara_tambah_bulan($a, $k);
+        $y = $k === $penuh ? $b : clara_tambah_bulan($a, $k + 1)->modify('-1 day');
+        $rentang[] = ['dari' => $x->format('Y-m-d'), 'sampai' => $y->format('Y-m-d'), 'hari' => $lama($x, $y), 'nilai' => 0.0];
+    }
+
+    // Dihargai per hari: tiap periode senilai harinya sendiri.
+    if ($tarif > 0 && in_array($pricingType, ['daily_area', 'daily_slot', 'daily_point'], true)) {
+        $perHari = $sewa / $lama($a, $b);
+        $kali    = $perHari / $tarif;
+        if ($pricingType === 'daily_area' ? abs($kali - $luas) < 0.005 : ($kali > 0.999 && abs($kali - round($kali)) < 0.0005)) {
+            $terpakai = 0.0;
+            foreach ($rentang as $i => $r) {
+                $rentang[$i]['nilai'] = $i === $penuh ? $sewa - $terpakai : round($perHari * $r['hari']);
+                $terpakai += $rentang[$i]['nilai'];
+            }
+            $hasil['baris'] = $rentang;
+            return $hasil;
+        }
+    }
+
+    $sebulan = 0.0;
+    $tarifBulan = $pricingType === 'monthly_area' ? $tarif * $luas : ($pricingType === 'monthly' ? $tarif : 0.0);
+    if ($tarifBulan > 0) {
+        $sisa = $sewa - $penuh * $tarifBulan;
+        foreach ([30, $siklus] as $bagi) if (abs($sisa - $tarifBulan * $ekor / $bagi) <= max(1.0, $tarifBulan * 0.0005)) { $sebulan = round($tarifBulan); break; }
+    }
+    // Tarif yang diketik masuk akal tapi tidak menghasilkan totalnya berarti
+    // totalnya hasil nego: jangan diganti dengan harga sebulan versi sendiri.
+    $kira = $tarifBulan > 0 ? $sewa / ($tarifBulan * ($penuh + $ekor / 30)) : 0.0;
+    if ($sebulan <= 0 && !($kira > 0.5 && $kira < 2)) {
+        foreach ([30, $siklus] as $bagi) {
+            $x = $sewa / ($penuh + $ekor / $bagi);
+            if ($x >= 1000 && abs($x - round($x / 1000) * 1000) < 1) { $sebulan = round($x / 1000) * 1000; break; }
+        }
+    }
+    if ($sebulan <= 0 || $sewa - $penuh * $sebulan <= 0) return $hasil;
+    foreach ($rentang as $i => $r) $rentang[$i]['nilai'] = $i === $penuh ? $sewa - $penuh * $sebulan : $sebulan;
+    $hasil['bulan'] = $sebulan;
+    $hasil['baris'] = $rentang;
+    return $hasil;
+}
+
+/** Jumlah bulan bila masa sewanya PAS bulan penuh (14 Jan – 13 Apr = 3), selain itu 0. */
+function clara_bulan_pas(string $mulai, string $akhir): int
+{
+    $a = DateTimeImmutable::createFromFormat('!Y-m-d', substr($mulai, 0, 10));
+    $b = DateTimeImmutable::createFromFormat('!Y-m-d', substr($akhir, 0, 10));
+    if (!$a || !$b || $b < $a) return 0;
+    $n = ((int) $b->format('Y') - (int) $a->format('Y')) * 12 + (int) $b->format('n') - (int) $a->format('n');
+    foreach ([$n, $n + 1] as $k) if ($k > 0 && clara_tambah_bulan($a, $k)->modify('-1 day') == $b) return $k;
+    return 0;
+}
+
+/** "14 Januari – 13 Februari 2027", "14 – 31 Maret 2027", "14 Desember 2026 – 13 Januari 2027". */
+function clara_rentang_panjang(string $dari, string $sampai): string
+{
+    $bln = [1 => 'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni', 'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    $a = strtotime($dari); $b = strtotime($sampai);
+    if ($a === false || $b === false) return '';
+    $akhir = date('j', $b) . ' ' . $bln[(int) date('n', $b)] . ' ' . date('Y', $b);
+    if (date('Y-m-d', $a) === date('Y-m-d', $b)) return $akhir;
+    $awal = date('j', $a);
+    if (date('Y-m', $a) !== date('Y-m', $b)) $awal .= ' ' . $bln[(int) date('n', $a)];
+    if (date('Y', $a) !== date('Y', $b)) $awal .= ' ' . date('Y', $a);
+    return $awal . ' – ' . $akhir;
+}
+
 /**
  * Jumlah hari yang dipakai sebagai dasar prorata — 0 bila masa sewanya pas
  * sejumlah bulan penuh, karena yang begitu tidak diprorata sama sekali.
@@ -1757,8 +1965,15 @@ function clara_bulan_prorata(string $mulai, string $akhir): float
  * Pernah mencetak "Harga Sewa sebelum diskon Rp 66.600.000" pada kontrak 3
  * bulan yang tarif publishnya Rp 3.700.000/bulan — mestinya Rp 11.100.000.
  */
-function clara_pengali_harga(array $o): float
+function clara_pengali_harga(array $o, bool $transaksi = false): float
 {
+    // Transaksi tanpa jumlah bulan menghitung sisa harinya juga (2 bulan 18 hari = 2,6),
+    // sedangkan Surat Penawaran membulatkannya ke atas. Pengalinya harus ikut nilainya,
+    // kalau tidak baris harga sebelum diskon menyebut 3 bulan untuk sewa 2 bulan 18 hari.
+    if ($transaksi && empty($o['contract_months']) && in_array($o['pricing_type'] ?? '', ['monthly', 'monthly_area'], true)
+        && !empty($o['start_date']) && !empty($o['end_date']) && $o['end_date'] >= $o['start_date']) {
+        return clara_nilai_sewa(['unit_rate' => 1000000] + $o) / 1000000;
+    }
     $hari = 0;
     $s = $o['start_date'] ?? null;
     $e = $o['end_date'] ?? null;

@@ -1743,7 +1743,7 @@ function skp_standalone_data(PDO $pdo, int $pid, string $module, array $src): ar
     return compact('clients', 'kontak', 'pics', 'units', 'lblClient', 'lblKontak', 'lblUnit');
 }
 
-function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, bool $editable): void
+function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, bool $editable, ?string $picKunci = null): void
 {
     $dis = $editable ? '' : 'disabled';
     $bahan = skp_standalone_data($pdo, $pid, $module, $src);
@@ -1786,9 +1786,11 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
         </div>
         <div>
             <label>Sales / PIC</label>
+            <?php /* Akun sales terkunci ke PIC-nya sendiri, sama seperti tampilan baru. */
+            if ($picKunci !== null) $src['pic_name'] = $picKunci; ?>
             <select name="s_pic_name" <?= $dis ?>>
-                <option value="">— pilih —</option>
-                <?php foreach ($pics as $pn): ?><option value="<?= h($pn) ?>" <?= $src['pic_name'] === $pn ? 'selected' : '' ?>><?= h($pn) ?></option><?php endforeach; ?>
+                <?php if ($picKunci === null): ?><option value="">— pilih —</option><?php endif; ?>
+                <?php foreach ($picKunci !== null ? [$picKunci] : $pics as $pn): ?><option value="<?= h($pn) ?>" <?= $src['pic_name'] === $pn ? 'selected' : '' ?>><?= h($pn) ?></option><?php endforeach; ?>
             </select>
         </div>
         <?php /* Tanggal mulai & selesai sengaja bersebelahan supaya periodenya
@@ -1831,9 +1833,11 @@ function skp_sks_skrip(): void
     ?>
         <script>
         (function () {
-            var tb = document.querySelector('#sks-rows tbody');
+            var tb = document.querySelector('#sks-rows tbody'), urut = tb.rows.length;
             document.getElementById('sks-add').addEventListener('click', function () {
-                var i = tb.rows.length;
+                // Terus naik. Memakai jumlah baris bisa mengulang nomor yang masih
+                // dipakai setelah ada baris dihapus, dan isinya saling menimpa.
+                var i = urut++;
                 var tr = tb.rows[0].cloneNode(true);
                 tr.querySelectorAll('input, textarea').forEach(function (el) {
                     el.name = el.name.replace(/row\[\d+\]/, 'row[' + i + ']');
@@ -2319,6 +2323,13 @@ function skp_standalone_skrip(string $module, array $src, array $bahan): void
         function isiAuto(el, v) {
             if (!el) return;
             var isi = el.value.trim();
+            // Isian yang tersimpan kosong dibiarkan kosong selama hitungannya
+            // masih sama dengan saat dokumennya dibuka.
+            if (isi === '' && el.dataset.tetap !== undefined) {
+                if (el.dataset.tetap === '') el.dataset.tetap = v;
+                if (el.dataset.tetap === v) return;
+                delete el.dataset.tetap;
+            }
             // Angka tersimpan yang masih sama dengan hitungan otomatis dianggap
             // hasil otomatis, jadi tetap ikut berubah.
             if (el.dataset.auto === undefined && isi !== '' && isi === v) el.dataset.auto = el.value;

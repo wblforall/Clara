@@ -1267,7 +1267,7 @@ function _offer_tolak(int $id, array $pesan, array $bentrok = []): never
 function _offer_milik_saya(PDO $pdo, array $offer): bool
 {
     $sc = current_sales_scope($pdo, (int) $offer['property_id']);
-    return !$sc || $offer['pic_name'] === $sc['pic'] || $offer['created_by'] === $sc['uname'];
+    return !$sc || ($sc['pic'] !== '' && $offer['pic_name'] === $sc['pic']) || $offer['created_by'] === $sc['uname'];
 }
 
 /**
@@ -1294,15 +1294,6 @@ function _offer_pic_kunci(PDO $pdo, int $pid, ?array $tersimpan, int $renewFrom 
         return trim((string) ($st->fetchColumn() ?: '')) ?: $sc['pic'];
     }
     return $sc['pic'];
-}
-
-/** Alamat formulir yang sedang dibuka, dengan tampilan lama atau baru. */
-function offer_form_tautan(string $tampilan): string
-{
-    $q = $_GET;
-    unset($q['tampilan']);
-    if ($tampilan === 'lama') $q['tampilan'] = 'lama';
-    return '?' . http_build_query($q);
 }
 
 /** Kalimat bentrok yang bisa ditindaklanjuti — menyebut status & periode lawannya. */
@@ -1333,9 +1324,7 @@ function offers_list_page(PDO $pdo): void
     $module = getv('module', '');
     if (!in_array($module, ['cl', 'media', 'gudang'], true)) $module = '';
     // Pembatasan per-sales: role 'sales' hanya lihat miliknya sendiri.
-    $scope = current_sales_scope($pdo, $pid);
-    $scopeSql = $scope ? ' AND (o.pic_name = ? OR o.created_by = ?)' : '';
-    $scopeP = $scope ? [$scope['pic'], $scope['uname']] : [];
+    [$scopeSql, $scopeP] = current_sales_scope_sql($pdo, $pid, 'o.pic_name', 'o.created_by');
 
     $q      = trim((string) getv('q', ''));
     $cariP  = [];
@@ -1443,7 +1432,7 @@ function offers_list_page(PDO $pdo): void
                         </td></tr>
                     <?php endif; ?>
                     <?php foreach ($rows as $r): $b = $badge[$r['status']] ?? $badge['draft']; $href = '?r=offer_view&id=' . (int)$r['id']; ?>
-                        <tr data-href="<?= $href ?>" onclick="if(!event.target.closest('a'))location.href=this.dataset.href">
+                        <tr data-href="<?= $href ?>" onclick="if(!event.target.closest('a,button'))location.href=this.dataset.href">
                             <?php /* Penawaran berkomponen >=2 adalah paket, walau kolom
                                      module-nya masih 'cl' (penanda lama tidak tersimpan).
                                      Jumlah lokasinya disebut supaya terbaca sekali lihat. */
@@ -1474,7 +1463,8 @@ function offers_list_page(PDO $pdo): void
                                         <span class="awas biru">Siap dibuatkan SKP</span>
                                     <?php endif; ?>
                                 <?php endif; ?></td>
-                            <td><div class="dft-aksi satu"><a class="btn light utama" href="<?= $href ?>">Buka</a><?php if ($r['offer_no']): ?><a class="btn light" href="?r=offer_print&id=<?= (int)$r['id'] ?>" target="_blank">PDF</a><?php endif; ?></div></td>
+                            <td><div class="dft-aksi satu"><a class="btn light utama" href="<?= $href ?>">Buka</a><?php if ($r['offer_no']): ?><a class="btn light" href="?r=offer_print&id=<?= (int)$r['id'] ?>" target="_blank">PDF</a><?php endif; ?><?php
+                                if (draft_tertahan('offer', $r) === null) { $adaDraft = true; echo offer_draft_tombol($r); } ?></div></td>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -1483,7 +1473,30 @@ function offers_list_page(PDO $pdo): void
             <?= dft_halaman($hal, $nHal, (int) $counts[$tab], $per, fn(int $n) => $url(['page' => $n])) ?>
         </div>
         <?php
+        if (!empty($adaDraft)) echo draft_dialog($url(['page' => $hal]));
     });
+}
+
+/** Hapus Surat Penawaran yang masih draft, langsung dari daftarnya. */
+function offer_discard(PDO $pdo): void
+{
+    require_permission('manage_offers');
+    verify_csrf();
+    $pid = current_property_id();
+    $id  = (int) post('id');
+    $st  = $pdo->prepare('SELECT property_id, offer_no, pic_name, created_by FROM offers WHERE id = ? AND property_id = ?');
+    $st->execute([$id, $pid]);
+    $o = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$o)                                 $alasan = 'penawarannya tidak ditemukan';
+    elseif (!_offer_milik_saya($pdo, $o))    $alasan = 'hanya PIC-nya yang bisa menghapusnya';
+    else {
+        require_once __DIR__ . '/deletion_request.php';
+        $alasan = draft_hapus($pdo, $pid, 'offer', $id);
+    }
+    flash($alasan === null
+        ? 'Draft ' . ($o['offer_no'] ?: 'penawaran #' . $id) . ' dihapus. Tautan tanda tangannya ikut tidak berlaku.'
+        : 'Draft tidak dihapus: ' . $alasan . '.');
+    daftar_kembali((string) post('kembali'), 'offers');
 }
 
 // ─── Preview (detail read-only + tombol aksi) ────────────────────────────────
@@ -2078,7 +2091,7 @@ function offer_form(PDO $pdo): void
         <div class="toolbar" style="gap:8px">
             <a class="btn light" href="<?= $existing ? '?r=offer_view&id=' . (int)$offer['id'] : '?r=offers' ?>">← <?= $existing ? 'Kembali ke Preview' : 'Daftar Penawaran' ?></a>
             <?php if ($existing && $offer['offer_no']): ?><a class="btn light" href="?r=offer_print&id=<?= (int)$offer['id'] ?>" target="_blank">🖨 PDF</a><?php endif; ?>
-            <a class="btn light" data-tampilan-form href="<?= h(offer_form_tautan('baru')) ?>">Pakai tampilan baru</a>
+            <a class="btn light" data-tampilan-form href="<?= h(tautan_tampilan('baru')) ?>">Pakai tampilan baru</a>
         </div>
 
         <?php if ($isRenew): ?>
@@ -3346,7 +3359,7 @@ function offer_verify_page(PDO $pdo): void
          FROM offers o
          LEFT JOIN master_clients c ON c.id = o.client_id
          LEFT JOIN master_pic p ON p.name = o.pic_name AND p.property_id = o.property_id
-         WHERE o.sign_token = ? LIMIT 1"
+         WHERE o.sign_token = ? AND o.deleted_at IS NULL LIMIT 1"
     );
     $st->execute([$token]);
     $o = $token !== '' ? $st->fetch() : false;
@@ -3409,7 +3422,7 @@ function _offer_by_token(PDO $pdo, string $token): ?array
          LEFT JOIN master_client_contacts ct ON ct.id = o.contact_id
          LEFT JOIN master_cl_units u ON u.code = o.master_code AND u.property_id = o.property_id
          LEFT JOIN master_pic p ON p.name = o.pic_name AND p.property_id = o.property_id
-         WHERE o.sign_token = ? LIMIT 1"
+         WHERE o.sign_token = ? AND o.deleted_at IS NULL LIMIT 1"
     );
     $st->execute([$token]);
     $o = $st->fetch();

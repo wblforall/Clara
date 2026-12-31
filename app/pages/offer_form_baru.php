@@ -68,7 +68,7 @@ function offer_form_tampil_baru(array $k): void
             'adaTemplate' => (bool) $tplList, 'perpanjang' => $isRenew,
         ];
         ?>
-        <form class="fb no-mobile-cards" method="post" action="?r=offer_save" id="offer-form" autocomplete="off" data-mode="<?= $isBundle ? 'paket' : 'satu' ?>">
+        <form class="fb no-mobile-cards<?= $editable ? '' : ' baca' ?>" method="post" action="?r=offer_save" id="offer-form" autocomplete="off" data-mode="<?= $isBundle ? 'paket' : 'satu' ?>">
             <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
             <input type="hidden" name="id" value="<?= (int) ($existing ? $offer['id'] : 0) ?>">
             <input type="hidden" name="module" value="<?= h($module) ?>">
@@ -213,8 +213,7 @@ function offer_form_tampil_baru(array $k): void
                 <?php // ── 3. Harga ──────────────────────────────────────────────── ?>
                 <?= fb_bagian_buka(3, 'Harga') ?>
                 <?php
-                $caraHarga = ['daily_area' => 'Per m² / hari', 'monthly_area' => 'Per m² / bulan', 'daily_slot' => 'Per slot / hari',
-                              'daily_point' => 'Per titik / hari', 'monthly' => 'Per bulan', 'fixed' => 'Satu nilai untuk seluruh sewa'];
+                $caraHarga = clara_cara_harga();
                 $ptKini = (string) ($offer['pricing_type'] ?? '') ?: 'daily_area';
                 echo fb_g('Berapa harganya?',
                     fb_f('Cara hitung harga', '<select name="pricing_type" id="pricing_type"' . $diketik . $mati . '>' . $opsi($caraHarga, $ptKini) . '</select>',
@@ -345,7 +344,7 @@ function offer_form_tampil_baru(array $k): void
                     </div>
                 </section>
                 </section>
-                <p class="fb-kelama" data-tampilan-form><a href="<?= h(offer_form_tautan('lama')) ?>">Pakai tampilan lama</a></p>
+                <p class="fb-kelama" data-tampilan-form><a href="<?= h(tautan_tampilan('lama')) ?>">Pakai tampilan lama</a></p>
             </div>
 
             <?php // ── Ringkasan: selalu terlihat di laptop, dibuka dari bawah di HP ── ?>

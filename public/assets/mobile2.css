@@ -262,6 +262,7 @@ body.m2-body-on { background: var(--m2-bg); font-family: Inter, system-ui, -appl
 .m2-o .acts { display: flex; gap: 8px; margin-top: 11px; }
 .m2-o .acts a { flex: 1; height: 42px; border-radius: 12px; border: 1px solid var(--m2-line); display: grid; place-items: center; font-size: 13px; font-weight: 700; text-decoration: none; color: var(--m2-ink); background: #fff; }
 .m2-o .acts a.p { background: var(--m2-teal); border-color: var(--m2-teal); color: #fff; }
+.m2-o .acts button { flex: 1; height: 42px; min-height: 0; padding: 0; border-radius: 12px; border: 1px solid #F5C2C2; background: #fff; color: var(--m2-red); font-size: 13px; font-weight: 700; box-shadow: none; }
 .m2-mod { font-size: 10.5px; font-weight: 800; padding: 2px 8px; border-radius: 7px; }
 .m2-pipe { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 .m2-pipe div { background: var(--m2-bg); border: 1px solid var(--m2-line); border-radius: 14px; padding: 8px 10px; }

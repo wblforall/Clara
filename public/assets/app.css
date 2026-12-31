@@ -254,6 +254,26 @@ label { display: block; font-weight: 600; font-size: 13px; margin-bottom: 6px; c
 .form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .form-grid .wide { grid-column: span 3; }
 
+/* Kotak harga di formulir Transaksi (_trx_kotak_harga). */
+.hrg { border: 1px solid var(--line); border-radius: var(--r-lg); background: #F8FAFC; padding: 16px; }
+.hrg-isi { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.hrg-rp { display: flex; }
+.hrg-rp span { display: flex; align-items: center; padding: 0 11px; border: 1px solid var(--line); border-right: 0;
+    border-radius: var(--r) 0 0 var(--r); background: #EEF2F6; color: var(--ink2); font-size: 13px; font-weight: 700; }
+.hrg-rp input { flex: 1; min-width: 0; border-top-left-radius: 0; border-bottom-left-radius: 0; font-weight: 600; }
+.hrg-rp input::placeholder { font-weight: 400; }
+.hrg-rp input:focus { transform: none; }
+.hrg-total { margin-top: 14px; padding-top: 14px; border-top: 1px dashed #CBD5E1; }
+.hrg-jml { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-weight: 600; color: var(--ink2); }
+.hrg-jml strong { font-size: 20px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.hrg.ada .hrg-jml strong { color: var(--primary-dark); }
+.hrg-total p { margin: 3px 0 0; font-size: 12.5px; color: #64748B; }
+.hrg-total table { width: 100%; min-width: 0; margin-top: 8px; border-collapse: collapse; font-size: 13px; background: none; }
+.hrg-total tr, .hrg-total tr:hover { background: none; }
+.hrg-total td { padding: 6px 0; border-top: 1px solid var(--line); background: none; color: var(--ink2); }
+.hrg-total td:last-child { text-align: right; white-space: nowrap; font-weight: 600; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .hrg { padding: 14px; } .hrg-isi { grid-template-columns: 1fr; gap: 12px; } }
+
 /* ===== TABLES ===== */
 .table-wrap {
     overflow-x: auto;

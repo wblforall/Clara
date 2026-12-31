@@ -58,6 +58,14 @@
         var y = t.getFullYear(), m = t.getMonth() + n, akhir = new Date(y, m + 1, 0).getDate();
         return iso(t.getDate() > akhir ? new Date(y, m, akhir) : new Date(y, m, t.getDate() - 1));
     }
+    /** Bulan penuh dari tanggal ke tanggal dan sisa harinya: 14 Jan s/d 31 Mar = [2, 18] (clara_lama_bulan). */
+    function lamaBulan(a, b) {
+        var t = tgl(a), h = hariInkl(a, b), n = 0;
+        // Hari dari tanggal mulai sampai sehari sebelum tanggal yang sama n bulan lagi. 31 Jan + 1 bulan = 28 Feb.
+        function ke(n) { var akhir = new Date(t.getFullYear(), t.getMonth() + n + 1, 0); akhir.setDate(Math.min(t.getDate(), akhir.getDate())); return Math.round((akhir - t) / 864e5); }
+        while (h && n < 240 && ke(n + 1) <= h) n++;
+        return [n, h && n ? h - ke(n) : h];
+    }
     /** Sewanya pas sekian bulan, misalnya 1 Feb s/d 30 Apr. */
     function pasBulan(a, b) { return hariInkl(a, b) > 0 && selesaiDari(a, bulanSewa(a, b)) === b; }
     /** "3 bulan, 89 hari", atau "40 hari, dihitung 2 bulan" kalau tidak pas. */
@@ -490,11 +498,14 @@
         });
     };
 
+    // Dokumen yang hanya bisa dibaca: contoh isian tidak boleh terbaca seolah isinya.
+    if (form.classList.contains('baca')) $$('input,textarea', form).forEach(function (x) { if (x.placeholder) x.placeholder = '-'; });
+
     segarSaklar();
     w.FB = {
         form: form, $: $, $$: $$, id: id, esc: esc, rp: rp, angka: angka, desimal: desimal, teksAngka: teksAngka, tgl: tgl, iso: iso, tglTeks: tglTeks,
         bulat: bulat, ribuan: ribuan, utuh: utuh, luasTeks: luasTeks, tebal: tebal, ubah: ubah,
-        hariInkl: hariInkl, bulanSewa: bulanSewa, selesaiDari: selesaiDari, pasBulan: pasBulan, lamaTeks: lamaTeks, bulanTeks: bulanTeks,
+        hariInkl: hariInkl, bulanSewa: bulanSewa, selesaiDari: selesaiDari, lamaBulan: lamaBulan, pasBulan: pasBulan, lamaTeks: lamaTeks, bulanTeks: bulanTeks,
         siklus: siklus, bulanKalender: bulanKalender, bagiRata: bagiRata, perBulan: perBulan, incomeTeks: incomeTeks,
         rentang: rentang, daftar: daftar, BLN: BLN, BLN3: BLN3, ikon: ikon, psn: psn, setPsn: setPsn, hp: hp, terlihat: terlihat, tanya: tanya,
         segarSaklar: segarSaklar, lipat: lipat, tanda: tanda, galat: galat, bawah: bawah, pembungkus: pembungkus, lompat: lompat, cariDulu: function (j) { pencari = j; }, fokus: fokus, keBagian: keBagian,

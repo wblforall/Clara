@@ -197,3 +197,107 @@ function satuan_singkat(?string $pricingType): string
         'fixed'        => 'nilai kontrak',
     ][(string) $pricingType] ?? (string) $pricingType;
 }
+
+/**
+ * Alasan sebuah draft TIDAK bisa dihapus langsung, atau null bila boleh.
+ * $jenis: 'offer' (Surat Penawaran) atau 'skp' (SKP / SKS / Form Utilities).
+ * Dipakai tombolnya di daftar dan draft_hapus(), supaya keduanya sepakat.
+ */
+function draft_tertahan(string $jenis, array $r): ?string
+{
+    if (($r['status'] ?? '') !== 'draft') return 'statusnya sudah bukan draft';
+    if (!empty($r['signed_at']))          return 'sudah ditandatangani client';
+    if ($jenis === 'offer')               return empty($r['skp_id']) ? null : 'sudah dibuatkan SKP';
+    if (!empty($r['skp_no']))             return 'nomornya sudah terbit (' . $r['skp_no'] . ')';
+    if ((int) ($r['revisi_ke'] ?? 0) > 0) return 'ini dokumen revisi, jejaknya harus utuh';
+    if (!empty($r['sudah_income']))       return 'transaksinya sudah menyumbang ke laporan';
+    return null;
+}
+
+/** Kolom untuk draft_tertahan(): draft lama yang transaksinya terlanjur tercatat di laporan. $s = alias skp_documents. */
+function draft_income_sql(string $s = 's'): string
+{
+    return "($s.status = 'draft' AND EXISTS (SELECT 1 FROM transaction_allocations da WHERE da.transaction_id = $s.transaction_id AND da.amount <> 0)) sudah_income";
+}
+
+/**
+ * Tombol Hapus untuk satu baris draft. $isi: pasangan [label, nilai] yang
+ * tampil di dialognya, supaya jelas draft mana yang akan dihapus.
+ */
+function draft_tombol(string $rute, int $id, array $isi): string
+{
+    $isi = array_values(array_filter($isi, fn($x) => trim((string) $x[1]) !== ''));
+    return '<button type="button" class="btn bahaya" data-draft="' . $id . '" data-rute="' . h($rute) . '" data-isi="'
+         . h(json_encode($isi, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)) . '">Hapus</button>';
+}
+
+/** Tombol Hapus untuk satu penawaran draft di daftar (laptop dan HP). */
+function offer_draft_tombol(array $r): string
+{
+    return draft_tombol('offer_discard', (int) $r['id'], [
+        ['Surat Penawaran', $r['offer_no'] ?: 'Draft #' . (int) $r['id']],
+        ['Client', klien_teks($r['brand_name'], $r['company_name'])],
+        ['Periode sewa', periode_teks($r['start_date'], $r['end_date'])],
+        ['Nilai', money((float) ($r['override_amount'] ?: $r['total_calculated']))],
+    ]);
+}
+
+/** Tombol Hapus untuk satu dokumen draft di daftar (laptop dan HP). */
+function skp_draft_tombol(array $r): string
+{
+    $jenis = ['sks' => 'SKS Gudang', 'fu' => 'Form Utilities'][(string) ($r['doc_type'] ?? '')] ?? 'SKP';
+    return draft_tombol('skp_discard', (int) $r['id'], [
+        [$jenis, 'Draft #' . (int) $r['id']],
+        ['Client', klien_teks($r['brand_name'], $r['company_name'])],
+        ['Periode sewa', periode_teks($r['start_date'], $r['end_date'])],
+        ['Ikut terhapus', !empty($r['transaction_id']) ? 'Transaksinya, belum masuk income' : ''],
+    ]);
+}
+
+/** Dialog untuk semua draft_tombol() di halaman. $kembali: alamat daftar yang sedang dibuka. */
+function draft_dialog(string $kembali): string
+{
+    return '<dialog class="dft-dialog" id="dlgDraft" aria-labelledby="dlgDraftJudul"><form method="post">'
+         . '<input type="hidden" name="_csrf" value="' . csrf_token() . '"><input type="hidden" name="id">'
+         . '<input type="hidden" name="kembali" value="' . h(ltrim($kembali, '?')) . '">'
+         . '<h3 id="dlgDraftJudul">Hapus draft ini?</h3><ul></ul>'
+         . '<p class="muted">Kalau salah hapus, Super Admin bisa memulihkannya dari Pengajuan Hapus Data, tab Riwayat.</p>'
+         . '<footer><button type="button" class="btn light" data-tutup>Batal</button><button type="submit" class="btn warn">Hapus draft</button></footer></form></dialog>'
+         . <<<'JS'
+<script>
+(function () {
+    var d = document.getElementById('dlgDraft'), f = d.querySelector('form'), ul = d.querySelector('ul'), kirim = f.querySelector('[type=submit]');
+    document.addEventListener('click', function (e) {
+        var b = e.target.closest('[data-draft]');
+        if (!b) return;
+        e.preventDefault();
+        f.action = '?r=' + b.dataset.rute;
+        f.elements.id.value = b.dataset.draft;
+        ul.textContent = '';
+        JSON.parse(b.dataset.isi).forEach(function (x) {
+            var li = document.createElement('li'), k = document.createElement('span'), v = document.createElement('b');
+            k.textContent = x[0]; v.textContent = x[1]; li.append(k, v); ul.append(li);
+        });
+        kirim.disabled = false;
+        d.showModal();
+    });
+    f.addEventListener('submit', function () { setTimeout(function () { kirim.disabled = true; }); });
+    d.querySelector('[data-tutup]').addEventListener('click', function () { d.close(); });
+})();
+</script>
+JS;
+}
+
+/**
+ * Kembali ke daftar tempat tombolnya ditekan, lengkap dengan saringan dan
+ * nomor halamannya. $asal datang dari formulir, jadi hanya daftar yang dikenal
+ * yang diterima; selain itu dipakai $bawaan.
+ */
+function daftar_kembali(string $asal, string $bawaan, array $params = []): never
+{
+    parse_str($asal, $q);
+    $r = $q['r'] ?? '';
+    if (!in_array($r, ['offers', 'm2_offers', 'skp', 'm2_skp', 'transactions'], true)) redirect_to($bawaan, $params);
+    redirect_to($r, array_filter(array_intersect_key($q, array_flip(
+        ['tab', 'status', 'module', 'q', 'page', 'giliran', 'search', 'pic', 'date_from', 'date_to', 'belum'])), 'is_string'));
+}

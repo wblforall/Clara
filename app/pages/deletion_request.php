@@ -387,7 +387,7 @@ function _dr_jenis(?string $docType): string
 /** Penanda kecil jenis alasan, untuk ditempel di depan teks alasannya. */
 function _dr_tanda_jenis(?string $jenis): string
 {
-    $label = _dr_jenis_alasan()[(string) $jenis] ?? 'Lainnya';
+    $label = $jenis === 'draft' ? 'Draft' : (_dr_jenis_alasan()[(string) $jenis] ?? 'Lainnya');
     $warna = ((string) $jenis) === 'dobel' ? ['#9a3412', '#ffedd5'] : ['#334155', '#f1f5f9'];
     return '<span style="background:' . $warna[1] . ';color:' . $warna[0]
          . ';padding:1px 6px;border-radius:8px;font-size:10px;font-weight:700;margin-right:4px">'
@@ -511,9 +511,9 @@ function deletion_request_page(PDO $pdo): void
                 SUM(status = 'dipulihkan')                                          AS dok_pulih,
                 SUM(status = 'batal')                                               AS dok_tolak,
                 SUM(status = 'disetujui')                                           AS dok_sisa,
-                SUM(requested_user_id = ?)                                          AS dok_saya,
+                SUM(requested_user_id = ? AND jenis <> 'draft')                     AS dok_saya,
                 COALESCE(SUM(CASE WHEN status = 'dihapus' THEN rupiah_dilepas END), 0) AS nilai_hilang,
-                COALESCE(SUM(CASE WHEN status = 'dihapus' THEN nilai END), 0)       AS kontrak_hilang
+                COALESCE(SUM(CASE WHEN status = 'dihapus' AND jenis <> 'draft' THEN nilai END), 0) AS kontrak_hilang
            FROM deletion_requests WHERE property_id = ?"
     );
     $rs->execute([$uid, $pid]);
@@ -554,7 +554,7 @@ function deletion_request_page(PDO $pdo): void
         $incomeKini = _dr_income_berjalan($pdo, $pid, $rows);
         foreach ($rows as $r) $rantai[(int) $r['id']] = _dr_rantai($pdo, $pid, (int) ($r['skp_id'] ?? 0));
     } elseif ($tab === 'saya') {
-        $rows = $ambil('property_id = ? AND requested_user_id = ?', [$pid, $uid]);
+        $rows = $ambil("property_id = ? AND requested_user_id = ? AND jenis <> 'draft'", [$pid, $uid]);
     } elseif ($tab === 'riwayat') {
         // Dicari dan dipotong di basis data, jadi seluruh riwayat terjangkau.
         $w = "property_id = ? AND status IN ('dihapus','batal','dipulihkan')";
@@ -580,7 +580,8 @@ function deletion_request_page(PDO $pdo): void
         $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     } elseif ($tab === 'rekap') {
         // Per PENGAJU (requested_by, selalu terisi), bukan per pic_name yang
-        // boleh kosong. Sengaja terlihat semua orang.
+        // boleh kosong. Sengaja terlihat semua orang. Draft yang dibuang tidak
+        // dihitung: itu bukan kesalahan input.
         $rk = $pdo->prepare(
             "SELECT COALESCE(NULLIF(TRIM(requested_by),''),'(tidak tercatat)') AS pengaju,
                     COUNT(*)                                                   AS total,
@@ -592,7 +593,7 @@ function deletion_request_page(PDO $pdo): void
                     SUM(status = 'batal')                                      AS ditolak,
                     COALESCE(SUM(CASE WHEN status = 'dihapus' THEN nilai END), 0) AS nilai_dihapus
                FROM deletion_requests
-              WHERE property_id = ?
+              WHERE property_id = ? AND jenis <> 'draft'
               GROUP BY pengaju
               ORDER BY total DESC, nilai_dihapus DESC"
         );
@@ -1029,7 +1030,7 @@ function deletion_request_page(PDO $pdo): void
                             <td class="dr-jejak">
                                 <?= _dr_tanda_jenis($d['jenis'] ?? '') ?><?= h($d['alasan']) ?>
                                 <ul>
-                                    <li>Diajukan <b><?= h($d['requested_by']) ?></b> &middot; <?= h($tgl($d['requested_at'])) ?></li>
+                                    <?php if (($d['jenis'] ?? '') !== 'draft'): ?><li>Diajukan <b><?= h($d['requested_by']) ?></b> &middot; <?= h($tgl($d['requested_at'])) ?></li><?php endif; ?>
                                     <?php if ($d['decided_by']): ?>
                                     <li><?= $d['status'] === 'batal' ? 'Ditolak' : 'Disetujui' ?> <b><?= h($d['decided_by']) ?></b> &middot; <?= h($tgl($d['decided_at'])) ?><?= $d['decision_note'] ? ' &middot; ' . h($d['decision_note']) : '' ?></li>
                                     <?php endif; ?>
@@ -1425,7 +1426,7 @@ function deletion_request_save(PDO $pdo): void
  *
  * Mengembalikan [jumlah transaksi, jumlah baris alokasi, rupiah yang dilepas].
  */
-function _dr_hapus_satu(PDO $pdo, int $pid, array $d, string $uname): array
+function _dr_hapus_satu(PDO $pdo, int $pid, array $d, string $uname, bool $ikutPenawaran = true): array
 {
     $skpId   = (int) ($d['skp_id'] ?? 0);
     $offerId = (int) ($d['offer_id'] ?? 0);
@@ -1490,7 +1491,7 @@ function _dr_hapus_satu(PDO $pdo, int $pid, array $d, string $uname): array
         // menghidupkan penawaran yang dihapus oleh pengajuan lain.
         $oq = $pdo->prepare('SELECT offer_id FROM skp_documents WHERE id = ? AND property_id = ?');
         $oq->execute([$skpId, $pid]);
-        if (($asal = (int) $oq->fetchColumn()) > 0) {
+        if ($ikutPenawaran && ($asal = (int) $oq->fetchColumn()) > 0) {
             $uo = $pdo->prepare('UPDATE offers SET deleted_at = NOW(), deleted_by = ?
                                   WHERE id = ? AND property_id = ? AND deleted_at IS NULL');
             $uo->execute([$uname, $asal, $pid]);
@@ -1502,6 +1503,96 @@ function _dr_hapus_satu(PDO $pdo, int $pid, array $d, string $uname): array
     }
 
     return [count($trxIds), $nAlok, $rpAlok];
+}
+
+/**
+ * Hapus satu draft langsung, tanpa menunggu persetujuan. Mengembalikan alasan
+ * penolakannya, atau null bila berhasil. Kepemilikan diperiksa pemanggilnya.
+ *
+ * Yang boleh hanya draft yang belum jadi apa-apa: lihat draft_tertahan(), dan
+ * transaksinya belum menyumbang income maupun menerima pembayaran. Jalurnya
+ * sama dengan Pengajuan Hapus yang disetujui, jadi tercatat di Riwayat dan bisa
+ * dipulihkan. Penawaran asal sebuah SKP sengaja tidak ikut: client sudah
+ * menyepakatinya, dan SKP penggantinya dibuat lagi dari sana.
+ */
+function draft_hapus(PDO $pdo, int $pid, string $jenis, int $id): ?string
+{
+    $skp    = $jenis === 'skp';
+    $pelaku = current_role() === 'superadmin' && !clara_pelaku_terdaftar()
+        ? 'Super Admin' : trim((string) ($_SESSION['user']['name'] ?? ''));
+    $pdo->beginTransaction();
+    try {
+        // Dikunci dulu: dokumennya bisa saja baru disubmit dari layar lain.
+        $st = $pdo->prepare('SELECT id FROM ' . ($skp ? 'skp_documents' : 'offers') . '
+                              WHERE id = ? AND property_id = ? AND deleted_at IS NULL FOR UPDATE');
+        $st->execute([$id, $pid]);
+        if (!$st->fetchColumn()) { $pdo->rollBack(); return 'draftnya sudah tidak ada'; }
+
+        $st = $pdo->prepare($skp
+            ? 'SELECT s.id, s.status, s.skp_no, s.revisi_ke, s.signed_at, s.doc_type, s.transaction_id, s.offer_id,
+                      COALESCE(s.module, t.module, o.module) module, COALESCE(s.master_code, t.master_code, o.master_code) master_code,
+                      COALESCE(s.start_date, t.start_date, o.start_date) start_date, COALESCE(s.end_date, t.end_date, o.end_date) end_date,
+                      COALESCE(NULLIF(s.pic_name, \'\'), NULLIF(t.pic_name, \'\'), NULLIF(o.pic_name, \'\'), s.created_by) pic_name,
+                      ' . clara_nilai_dokumen_sql() . ' nilai, k.company_name
+                 FROM skp_documents s
+                 LEFT JOIN transactions t ON t.id = s.transaction_id
+                 LEFT JOIN offers o ON o.id = s.offer_id
+                 LEFT JOIN master_clients k ON k.id = COALESCE(s.client_id, t.client_id, o.client_id)
+                WHERE s.id = ?'
+            : "SELECT o.id, o.status, o.offer_no, o.signed_at, 'penawaran' doc_type, NULL transaction_id, o.module, o.start_date, o.end_date,
+                      (SELECT s.id FROM skp_documents s WHERE s.offer_id = o.id AND s.deleted_at IS NULL LIMIT 1) skp_id,
+                      COALESCE((SELECT GROUP_CONCAT(i.master_code ORDER BY i.sort_order, i.id SEPARATOR ', ') FROM offer_items i WHERE i.offer_id = o.id), o.master_code) master_code,
+                      COALESCE(NULLIF(o.pic_name, ''), o.created_by) pic_name,
+                      COALESCE(NULLIF(o.override_amount, 0), o.total_calculated, 0) nilai, k.company_name
+                 FROM offers o LEFT JOIN master_clients k ON k.id = o.client_id WHERE o.id = ?");
+        $st->execute([$id]);
+        $r = $st->fetch(PDO::FETCH_ASSOC);
+        $alasan = draft_tertahan($jenis, $r);
+        if ($alasan === null && $skp) {
+            $a = $pdo->prepare('SELECT COALESCE(SUM((SELECT SUM(a.amount) FROM transaction_allocations a WHERE a.transaction_id = t.id)), 0) income,
+                                       COALESCE(SUM((SELECT SUM(b.amount) FROM transaction_payments b WHERE b.transaction_id = t.id AND b.deleted_at IS NULL)), 0) dibayar
+                                  FROM transactions t WHERE t.property_id = ? AND t.deleted_at IS NULL AND (t.skp_id = ? OR t.id = ?)');
+            $a->execute([$pid, $id, (int) $r['transaction_id']]);
+            $a = $a->fetch(PDO::FETCH_ASSOC);
+            if ((float) $a['income'] > 0)      $alasan = 'transaksinya sudah menyumbang ke laporan';
+            elseif ((float) $a['dibayar'] > 0) $alasan = 'client sudah membayar';
+        }
+        if ($alasan !== null) { $pdo->rollBack(); return $alasan; }
+
+        // Pengajuan hapus yang masih menunggu untuk draft ini ikut selesai.
+        $w = $pdo->prepare("SELECT * FROM deletion_requests WHERE property_id = ? AND status = 'menunggu' AND "
+            . ($skp ? 'skp_id = ?' : 'skp_id IS NULL AND offer_id = ?') . ' ORDER BY id LIMIT 1 FOR UPDATE');
+        $w->execute([$pid, $id]);
+        $aju = $w->fetch(PDO::FETCH_ASSOC);
+        if (!$aju) {
+            $pdo->prepare("INSERT INTO deletion_requests
+                (property_id, skp_id, offer_id, transaction_id, doc_no, doc_type, module, client_name, master_code,
+                 periode, nilai, pic_name, alasan, jenis, status, requested_by, requested_user_id)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,'draft','menunggu',?,?)")
+                ->execute([
+                    $pid, $skp ? $id : null, $skp ? null : $id, (int) $r['transaction_id'] ?: null,
+                    $skp ? _dr_jenis($r['doc_type']) . ' draft #' . $id : ($r['offer_no'] ?: null), $r['doc_type'], $r['module'],
+                    $r['company_name'] ?: null, mb_substr((string) $r['master_code'], 0, 60),
+                    $r['start_date'] ? date('d/m/Y', strtotime($r['start_date'])) . ' s/d ' . date('d/m/Y', strtotime((string) $r['end_date'])) : null,
+                    (float) $r['nilai'], $r['pic_name'] ?: null, 'Dihapus sebelum diajukan', $pelaku,
+                    (int) ($_SESSION['user']['id'] ?? 0),
+                ]);
+            $aju = ['id' => (int) $pdo->lastInsertId(), 'skp_id' => $skp ? $id : null, 'offer_id' => $skp ? null : $id,
+                    'transaction_id' => $r['transaction_id'], 'alasan' => 'Dihapus sebelum diajukan'];
+        }
+        [$nTrx, $nAlok, $rp] = _dr_hapus_satu($pdo, $pid, $aju, $pelaku, false);
+        $pdo->prepare("UPDATE deletion_requests SET status = 'dihapus', executed_by = ?, executed_at = NOW(),
+                              alokasi_dilepas = ?, rupiah_dilepas = ? WHERE id = ?")
+            ->execute([$pelaku, $nAlok, $rp, (int) $aju['id']]);
+        audit($pdo, 'buang_draft', $skp ? 'skp_documents' : 'offers', (string) $id,
+            ['pengajuan' => (int) $aju['id'], 'transaksi' => $nTrx]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('hapus draft gagal (' . $jenis . ' ' . $id . '): ' . $e->getMessage());
+        return 'ada gangguan di sistem, dan tidak ada yang berubah';
+    }
+    return null;
 }
 
 /**
@@ -1766,6 +1857,10 @@ function deletion_request_restore(PDO $pdo): void
     audit($pdo, 'restore', 'deletion_requests', (string) $id,
         ['skp_id' => $skpId, 'transaksi' => count($trxs), 'alokasi_pulih' => $nAlok]);
 
+    if (($d['jenis'] ?? '') === 'draft' && $skpId > 0) {
+        flash('Draft dipulihkan dan kembali tampil di daftar dokumennya.');
+        redirect_to('deletion_request', ['tab' => 'riwayat']);
+    }
     if ($skpId <= 0 && $offerId > 0) {
         flash('Surat Penawaran dipulihkan dan kembali tampil di daftar Penawaran.');
         redirect_to('deletion_request', ['tab' => 'riwayat']);

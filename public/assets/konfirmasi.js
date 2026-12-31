@@ -238,10 +238,10 @@
             tambah('unit', 'Lokasi & ukuran', teks('masterSearch') + ', ' + (parseFloat(nilai('area_sqm')) || 0).toLocaleString('id-ID') + ' m²', '', '', document.getElementById('masterSearch'));
             periode(ta, tb, el('start_date'));
             var r = uang(nilai('unit_rate')), hasil = (document.getElementById('kalkulasi-nilai') || {}).textContent || '';
-            tambah('satuan', 'Dasar harga', pilih('pricing_type') + ': ' + rp(r), r || ov ? '' : 'salah', r || ov ? '' : 'Tarif dan nilai aktualnya sama-sama kosong.', el('pricing_type'));
-            if (ov > 0) total(ov, form.querySelector('.override-fmt[placeholder="Opsional"]'), ' (override aktual)');
-            else if (uang(hasil) > 0) total(uang(hasil), el('pricing_type'));
-            else if (!kunci) tambah('harga', 'Total nilai sewa', 'Belum dihitung', 'cek', 'Tekan Kalkulasi Total dulu untuk melihat nilainya.', el('pricing_type'));
+            tambah('satuan', 'Cara hitung harga', pilih('pricing_type') + (r ? ': ' + rp(r) : ''), r || ov ? '' : 'salah', r || ov ? '' : 'Harga sewa dan harga negonya sama-sama kosong.', el('pricing_type'));
+            if (ov > 0) total(ov, document.getElementById('nego_fmt'), ' (harga nego)');
+            else if (uang(hasil) > 0) total(uang(hasil), document.getElementById('harga_fmt'));
+            else if (!kunci) tambah('harga', 'Total nilai sewa', 'Belum terhitung', 'cek', 'Isi harga, luas, dan tanggalnya supaya totalnya terhitung.', document.getElementById('harga_fmt'));
             var rm = el('recognition_month'), rw = document.getElementById('recognition_month_wrap');
             if (lintasBulan(ta, tb)) tambah('income', 'Income diakui', rm && rw && rw.style.display !== 'none' ? pilih('recognition_month') : 'Mengikuti periode sewa', 'cek', 'Sewanya melewati pergantian bulan. Pastikan bulan income-nya sudah benar.', rm);
             else tambah('income', 'Income diakui', 'Seluruhnya di ' + bulanTeks(ta), '', '', el('start_date'));

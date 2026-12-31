@@ -53,7 +53,7 @@ function parseLocalDate(s) {
 function spreadMonths(startVal, endVal, pricingType, cycleRecognition) {
     var BULAN = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
     var months = [];
-    if (pricingType === 'monthly') {
+    if (pricingType === 'monthly' || pricingType === 'monthly_area') {   // sama dengan monthlyCycleAllocations()
         var cursor = parseLocalDate(startVal);
         var endDate = parseLocalDate(endVal);
         var limit = 120;
