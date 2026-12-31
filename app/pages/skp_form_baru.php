@@ -52,6 +52,45 @@ function _skp_fb_pil(string $judul, string $nama, array $pilihan, string $kini, 
         . '<input type="hidden" name="' . h($nama) . '" id="' . h($o['id'] ?? $nama) . '" value="' . h($kini) . '"' . $mati . '></div>';
 }
 
+/**
+ * Isi saklar "Harga bertahap" di dokumen gudang. Yang diketik cukup satu dari
+ * diskon, harga per m², atau harga per bulan; dua lainnya dihitung di layar oleh
+ * form-baru-skp.js dan sekali lagi di server oleh skp_tahap_hitung().
+ */
+function _skp_fb_tahap(array $detail, array $src, string $mati): string
+{
+    $rp    = fn($n) => (float) $n > 0 ? number_format((float) $n, 0, ',', '.') : '';
+    $kali  = fn($n) => (float) $n > 0 ? angka($n) : '';
+    $tahap = (array) ($detail['tahap'] ?? []);
+    $baris = array_values((array) ($tahap['daftar'] ?? [])) ?: [[], []];
+    $label = array_column((array) ($src['tahap']['tahap'] ?? []), 'label');
+    $kotak = fn(string $jdl, string $isi) => '<td data-j="' . $jdl . '"><div class="fb-in">' . $isi . '</div></td>';
+    $tr = '';
+    foreach ($baris as $i => $t) {
+        $n = 'tahap[' . $i . ']';
+        $sampai = (int) ($t['sampai'] ?? 0);
+        $tr .= '<tr><td data-j="Masa"><div class="fb-in ada-ic"><select name="' . $n . '[sampai]" class="th-sampai" aria-label="Masa tahap ini" data-mau="' . $sampai . '"' . $mati . '><option value="' . $sampai . '">' . h($label[$i] ?? 'Isi tanggalnya dulu') . '</option></select><u>' . fb_ikon('bawah', 19) . '</u></div>'
+            . '<small class="th-tgl"></small><input type="hidden" name="' . $n . '[dasar]" class="th-dasar" value="' . h($t['dasar'] ?? 'diskon') . '"></td>'
+            . $kotak('Diskon', '<input type="text" inputmode="decimal" name="' . $n . '[diskon]" class="th-diskon" placeholder="0" aria-label="Diskon" value="' . h($kali($t['diskon'] ?? 0)) . '"' . $mati . '><b class="suf">%</b>')
+            . $kotak('Harga per m²', '<b class="pre">Rp</b><input type="text" inputmode="numeric" name="' . $n . '[m2]" class="rp-input th-m2" placeholder="0" aria-label="Harga per m² per bulan setelah diskon" value="' . h($rp($t['m2'] ?? 0)) . '"' . $mati . '>')
+            . $kotak('Harga per bulan', '<b class="pre">Rp</b><input type="text" inputmode="numeric" name="' . $n . '[bulan]" class="rp-input th-bulan" placeholder="0" aria-label="Harga per bulan" value="' . h($rp($t['bulan'] ?? 0)) . '"' . $mati . '>')
+            . '<td class="hps">' . ($mati === '' ? '<button type="button" class="fb-hps th-hapus" aria-label="Hapus tahap ini">' . fb_ikon('buang', 21) . '<span>Hapus tahap ini</span></button>' : '') . '</td></tr>';
+    }
+    $catat = (string) ($tahap['catat_mulai'] ?? '');
+    return '<div class="fb-grid">'
+        . fb_f('Harga awal per m²', '<input type="text" inputmode="numeric" class="rp-input" id="tahap_publish" placeholder="0" value="' . h($rp($detail['rows'][0]['harga_m2'] ?? 0)) . '"' . $mati . '>',
+            ['k' => 'tahap_publish', 'untuk' => 'tahap_publish', 's' => 'auto', 'pre' => 'Rp', 'suf' => '/ bulan', 'i' => 'Harga sebelum diskon. Terisi dari data gudang, boleh diubah. Tercetak di kolom Harga / m² / bulan.'])
+        . fb_f('Luas', '<input type="text" id="tahap_luas" readonly tabindex="-1" placeholder="0" value="">', ['k' => 'tahap_luas', 's' => 'hitung', 'suf' => 'm²', 'i' => 'Diambil dari Rincian yang tercetak di surat.'])
+        . '</div><div class="fb-psn tahu" id="fb-tahap-banyak" hidden></div>'
+        . '<table class="fb-tb" id="tahap-tabel"><thead><tr><th style="width:26%">Masa</th><th style="width:15%">Diskon</th><th style="width:23%">Harga per m²<em>Setelah diskon</em></th><th>Harga per bulan</th><th style="width:44px"></th></tr></thead><tbody>' . $tr . '</tbody></table>'
+        . ($mati === '' ? '<button type="button" class="fb-b3" id="tahap-tambah">' . fb_ikon('plus', 20) . 'Tambah tahap</button>' : '')
+        . '<div class="fb-psn" id="fb-tahap" hidden></div>'
+        . '<div class="fb-grid">'
+        . fb_f('Income dicatat mulai', '<select name="tahap_catat_mulai" id="tahap_catat_mulai" data-tangan="' . ($catat !== '' ? '1' : '') . '"' . $mati . '><option value="' . h($catat) . '">' . h($catat !== '' ? skp_tgl($catat) : 'Dari awal sewa') . '</option></select>',
+            ['k' => 'tahap_catat_mulai', 'untuk' => 'tahap_catat_mulai', 's' => 'auto', 'w' => 'lebar', 'ic' => 'bawah', 'bwh' => '', 'i' => 'Untuk surat yang masa sewanya sudah berjalan. Bulan yang sudah tercatat di transaksi lain tidak dicatat lagi, sedangkan suratnya tetap menyebut masa sewa yang utuh.'])
+        . '</div>';
+}
+
 function skp_form_tampil_baru(array $k): void
 {
     $pendek = skp_doc_short((string) $k['docType']);
@@ -123,6 +162,17 @@ function skp_form_tampil_baru(array $k): void
             'batas' => _skp_batas_unggah(), 'batasTeks' => $batasBerkas, 'batasSemua' => (int) ($batasKirim * 0.95),
             'kotor' => !empty($draftSesi),
         ];
+        // Harga bertahap hanya bisa diatur di dokumen gudang yang harganya diisi
+        // di formulir ini. Dari Surat Penawaran, harganya sudah disepakati di sana.
+        $bisaTahap = $gudang && ($standalone || $ubahPeriode || skp_tahap_aktif($detail));
+        if ($bisaTahap) {
+            $m2 = $pdo->prepare("SELECT code, monthly_rate FROM master_gudang WHERE property_id = ? AND monthly_rate > 0");
+            $m2->execute([$pid]);
+            $bahan['m2Gudang'] = array_map('intval', $m2->fetchAll(PDO::FETCH_KEY_PAIR));
+            foreach (['biasa' => '', 'bertahap' => 'bertahap'] as $jenis => $tipe) {
+                $bahan['ketTpl'][$jenis] = array_values(skp_template($pdo, $pid, 'gudang', $tipe)['extra']['keterangan_default'] ?? []);
+            }
+        }
         $nav = $gudang ? ['Gudang dan tanggal', 'Gudang', 'Harga', 'Harga'] : ($media ? ['Acara dan tanggal', 'Acara', 'Layanan dan harga', 'Layanan'] : ['Lokasi dan tanggal', 'Lokasi', 'Harga', 'Harga']);
         ?>
         <form class="fb no-mobile-cards<?= $editable ? '' : ' baca' ?>" method="post" action="?r=skp_save" id="skp-form" enctype="multipart/form-data" autocomplete="off" data-mode="<?= $komponenPaket ? 'paket' : 'satu' ?>"
@@ -277,7 +327,7 @@ function skp_form_tampil_baru(array $k): void
                         . fb_bc([['Lokasi', $namaUnit, 'spec-lokasi'], ['Lantai', skp_pilih_isi($src['floor'] ?? '', '-'), 'spec-lantai'], $luasTeks])
                         . $lokasiGudang . $lokasiAcara . $kotakSeating . ($media ? $kotakProduk : ''), ['id' => 'skp-lokasi']);
                     $tombolLama = '';
-                    if ($gudang) foreach ([1 => '1 bulan', 3 => '3 bulan', 6 => '6 bulan', 12 => '1 tahun', 0 => 'Lainnya'] as $n => $t) $tombolLama .= '<button type="button" data-bln="' . $n . '" aria-pressed="false"' . $mati . '>' . $t . '</button>';
+                    if ($gudang) foreach ([1 => '1 bulan', 3 => '3 bulan', 6 => '6 bulan', 12 => '1 tahun', 36 => '3 tahun', 60 => '5 tahun', 0 => 'Lainnya'] as $n => $t) $tombolLama .= '<button type="button" data-bln="' . $n . '" aria-pressed="false"' . $mati . '>' . $t . '</button>';
                     echo fb_g($media ? 'Kapan acaranya?' : 'Kapan sewanya?',
                         ($gudang ? '<div class="lebar fb-cp" id="fb-lama" role="group" aria-label="Lama sewa"><span>Lama sewa</span>' . $tombolLama . '</div>' : '')
                         . fb_f('Tanggal mulai', '<input type="date" name="s_start_date" id="s-mulai" data-tampil="panjang" placeholder="Pilih tanggal" value="' . h($isi('start_date')) . '" required' . $mati . '>', ['k' => 'mulai', 'untuk' => 's-mulai', 's' => 'wajib', 'ic' => 'kal'])
@@ -331,11 +381,20 @@ function skp_form_tampil_baru(array $k): void
                 // ── 3. Harga ───────────────────────────────────────────────
                 echo fb_bagian_buka(3, $nav[2]);
                 $kotakDeposit = fn(string $w = '') => fb_f('Deposit', '<input type="text" name="deposit_amount" id="deposit_amount" class="skp-dep-fmt" inputmode="numeric" placeholder="Tidak ada" value="' . h($rp($defDeposit)) . '"' . $mati . '><input type="hidden" name="deposit_raw" class="skp-dep-val" value="' . (int) $defDeposit . '">',
-                    ['k' => 'deposit_amount', 'untuk' => 'deposit_amount', 's' => 'ops', 'pre' => 'Rp', 'w' => $w, 'i' => 'Jaminan area atau security deposit. Kalau tidak ada, kosongkan.' . ($gudang ? ' Muncul di butir Peraturan Sewa Gudang.' : '')]);
+                    ['k' => 'deposit_amount', 'untuk' => 'deposit_amount', 's' => 'ops', 'pre' => 'Rp', 'w' => $w, 'bwh' => '', 'i' => 'Jaminan area atau security deposit. Kalau tidak ada, kosongkan.' . ($gudang ? ' Muncul di butir Peraturan Sewa Gudang.' : '')]);
                 $swDeposit = fb_sw('Deposit sudah dibayar', $centang('deposit_paid', (bool) $defDepPaid, ' id="skp_dep_paid"'), ['k' => 'deposit_paid', 'w' => 'lebar', 'i' => 'Nyalakan kalau sudah disetor di kontrak sebelumnya. Tetap tercetak di surat, tetapi tidak ditagih lagi.']);
 
+                $tahapOn  = $bisaTahap && skp_tahap_aktif($detail);
+                $swTahap  = !$bisaTahap ? '' : '<div class="lebar">' . fb_sw('Harga bertahap', $centang('tahap_aktif', $tahapOn, ' id="s-tahap"'), ['k' => 'tahap_aktif', 'polos' => true, 'attr' => 'id="skp-tahap"',
+                    'i' => 'Untuk sewa yang harganya berganti menurut tahunnya, misalnya diskon 20% di Tahun 1-2 lalu 10% di Tahun 3-5. Surat memuat tabel tiap tahapnya, dan income tiap bulan mengikuti harganya.',
+                    'isi' => _skp_fb_tahap($detail, $src, $mati)]) . '</div>';
+                $persenDep = (float) ($detail['tahap']['deposit_persen'] ?? 0);
+                $kotakPersen = !$bisaTahap ? '' : fb_f('Deposit berapa persen', '<input type="text" inputmode="decimal" name="tahap_deposit_persen" id="tahap_deposit_persen" placeholder="0" value="' . h($persenDep > 0 ? angka($persenDep) : '') . '"' . $mati . '>',
+                    ['k' => 'tahap_deposit_persen', 'untuk' => 'tahap_deposit_persen', 's' => 'ops', 'suf' => '%', 'attr' => 'id="skp-dep-persen"' . ($tahapOn ? '' : ' hidden'), 'i' => 'Persen dari total sewa selama masa kontrak. Kalau depositnya nominal biasa, kosongkan lalu isi kotak Deposit.']);
+                $hargaBiasa = fn(string $isi) => $bisaTahap ? $swTahap . '<div class="lebar" id="skp-harga-biasa"' . ($tahapOn ? ' hidden' : '') . '><div class="fb-grid">' . $isi . '</div></div>' : $isi;
+
                 if ($ubahPeriode) {
-                    echo fb_g('Berapa harganya?',
+                    echo fb_g('Berapa harganya?', $hargaBiasa(
                         fb_f('Cara hitung harga', '<select name="p_pricing_type" id="p_pricing_type">' . $opsi(clara_cara_harga(), $isi('pricing_type') ?: 'daily_area') . '</select>',
                             ['k' => 'p_pricing_type', 'untuk' => 'p_pricing_type', 's' => 'auto', 'ic' => 'bawah', 'i' => 'Menentukan arti kotak harga di sebelahnya dan satuan yang tercetak di surat.'])
                         . fb_f('Harga sewa', $rupiah('p_unit_rate', $defDiskon && $defPublish > 0 ? $defPublish : (float) ($src['unit_rate'] ?? 0)),
@@ -343,7 +402,7 @@ function skp_form_tampil_baru(array $k): void
                         . ($isi('pricing_type') === 'monthly' ? fb_f('Dihitung berapa bulan', $isian('p_contract_months', h((string) ((int) ($src['contract_months'] ?? 0) ?: '')), ' placeholder="Mengikuti tanggal" inputmode="numeric"'),
                             ['k' => 'p_contract_months', 'untuk' => 'p_contract_months', 's' => 'ops', 'suf' => 'bulan', 'i' => 'Kosongkan supaya mengikuti tanggalnya.']) : '')
                         . fb_f('Total sewa', $rupiah('p_total', $tampilTotalManual),
-                            ['k' => 'p_total', 'untuk' => 'p_total', 's' => 'ops', 'pre' => 'Rp', 'bwh' => '', 'i' => 'Isi hanya kalau harga akhirnya hasil nego atau dibulatkan. Kalau kosong, CLARA menghitungnya dari harga, luas, dan lama sewa.']),
+                            ['k' => 'p_total', 'untuk' => 'p_total', 's' => 'ops', 'pre' => 'Rp', 'bwh' => '', 'i' => 'Isi hanya kalau harga akhirnya hasil nego atau dibulatkan. Kalau kosong, CLARA menghitungnya dari harga, luas, dan lama sewa.'])),
                         ['id' => 'skp-harga']);
                 } elseif (!$standalone && !$media) {
                     $barisHarga = array_filter([
@@ -411,14 +470,15 @@ function skp_form_tampil_baru(array $k): void
 
                 if ($gudang) {
                     if ($standalone) {
-                        echo fb_g('Berapa harganya?',
+                        echo fb_g('Berapa harganya?', $hargaBiasa(
                             fb_f('Harga sewa per bulan', $rupiah('s_unit_rate', $src['unit_rate'] ?? 0), ['k' => 's_unit_rate', 'untuk' => 's_unit_rate', 's' => 'auto', 'pre' => 'Rp', 'i' => 'Terisi dari data gudang, boleh diubah.'])
-                            . fb_f('Total sewa', $rupiah('s_total_amount', $src['final_amount'] ?? 0), ['k' => 's_total_amount', 'untuk' => 's_total_amount', 's' => 'auto', 'pre' => 'Rp', 'bwh' => '', 'i' => 'Harga sebulan × lama sewa. Kalau diketik sendiri, angkanya tidak ditimpa lagi.'])
-                            . $kotakDeposit(), ['id' => 'skp-harga']);
+                            . fb_f('Total sewa', $rupiah('s_total_amount', $src['final_amount'] ?? 0), ['k' => 's_total_amount', 'untuk' => 's_total_amount', 's' => 'auto', 'pre' => 'Rp', 'bwh' => '', 'i' => 'Harga sebulan × lama sewa. Kalau diketik sendiri, angkanya tidak ditimpa lagi.']))
+                            . $kotakPersen . $kotakDeposit(), ['id' => 'skp-harga']);
                     } elseif ($ubahPeriode) {
-                        echo fb_g('Deposit', $kotakDeposit(), ['id' => 'skp-deposit']);
+                        echo fb_g('Deposit', $kotakPersen . $kotakDeposit(), ['id' => 'skp-deposit']);
                     } else {
-                        echo fb_g('Harga sewa', fb_bc($barisHarga) . '<div class="fb-grid">' . $kotakDeposit() . '</div>', ['id' => 'skp-harga', 'polos' => true]);
+                        echo $tahapOn ? fb_g('Harga sewa', $swTahap . $kotakPersen . $kotakDeposit(), ['id' => 'skp-harga'])
+                            : fb_g('Harga sewa', fb_bc($barisHarga) . '<div class="fb-grid">' . $kotakDeposit() . '</div>', ['id' => 'skp-harga', 'polos' => true]);
                     }
                     $baris = '';
                     foreach (array_values(($detail['rows'] ?? []) ?: [[]]) as $i => $r) {

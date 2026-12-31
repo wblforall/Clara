@@ -50,6 +50,25 @@ input[type=text]{flex:1;min-width:200px;padding:10px 12px;border:1px solid #cbd5
 .consent{font-size:12px;color:#475569;margin-top:10px;line-height:1.5}
 ol.tnc{margin:4px 0 0 18px;padding:0}
 ol.tnc li{font-size:12px;color:#374151;margin-bottom:4px;line-height:1.5;text-align:justify}
+/* Surat gudang di layar HP: nama PT tidak menimpa kolom di sebelahnya, dan tabel
+   harga bertahap dibuat muat selebar kartu dengan keterangannya di bawah tabel. */
+@media (max-width:600px){
+.wrap .skpdoc.kertas table.sign td.peran.kiri,.wrap .skpdoc.bertahap table.idn td.l{white-space:normal}
+.wrap .skpdoc.kertas table.tahap{display:block;border:none}
+.wrap .skpdoc.kertas table.tahap tbody{display:grid;padding:0 1px 1px 0}
+.wrap .skpdoc.kertas table.kol-5 tbody{grid-template-columns:auto auto auto 1fr auto}
+.wrap .skpdoc.kertas table.kol-7 tbody{grid-template-columns:auto auto auto 1fr auto 1fr auto}
+.wrap .skpdoc.kertas table.kol-9 tbody{grid-template-columns:auto auto auto auto auto 1fr auto 1fr auto}
+.wrap .skpdoc.kertas table.tahap tr{display:contents}
+.wrap .skpdoc.kertas table.tahap th,.wrap .skpdoc.kertas table.tahap td{display:flex;align-items:center;justify-content:center;width:auto!important;margin:0 -1px -1px 0;padding:5px 3px;font-size:10px;line-height:1.3;text-align:center}
+.wrap .skpdoc.kertas table.tahap th[colspan="2"]{grid-column:span 2}
+.wrap .skpdoc.kertas table.tahap th:last-child{grid-column:span 1;font-size:0}
+.wrap .skpdoc.kertas table.tahap th:last-child::after{content:"Masa";font-size:10px}
+.wrap .skpdoc.kertas table.tahap td.rp{padding-right:2px;margin-right:0}
+.wrap .skpdoc.kertas table.tahap td.nom{padding-left:0;justify-content:flex-end}
+.wrap .skpdoc.kertas table.tahap td.ket{order:1;grid-column:1/-1;display:block;padding:8px 10px;font-size:12px;line-height:1.5;text-align:left}
+<?php for ($n = 2; $n <= 12; $n++) echo '.wrap .skpdoc.kertas table.tahap td.n[rowspan="' . $n . '"]{grid-row:span ' . $n . '}' . "\n"; ?>
+}
 </style>
 </head>
 <body>

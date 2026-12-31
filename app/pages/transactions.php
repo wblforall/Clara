@@ -142,6 +142,7 @@ function transactions_page(PDO $pdo): void
 
     $sql  = 'SELECT t.*, c.company_name, c.brand_name, (' . recurring_match_sql('t') . ') AS is_recurring,
                     ' . pembayaran_select_sql('t') . ',
+                    (SELECT COUNT(*) FROM price_steps ps WHERE ps.transaction_id = t.id) AS n_tahap,
                     ' . $skpSub('id') . ' AS skp_id,
                     ' . $skpSub('skp_no') . ' AS skp_no,
                     ' . $skpSub('status') . ' AS skp_status,
@@ -294,7 +295,7 @@ function transactions_page(PDO $pdo): void
                                 <br><span class="pil" title="Terdeteksi otomatis: client dan unit yang sama di bulan bersebelahan" style="background:#fef3c7;color:#92400e">Recurring otomatis</span>
                             <?php endif; ?>
                         </td>
-                        <td class="angka"><?= money($row['final_amount']) ?><span class="kecil"><?= h(satuan_singkat($row['pricing_type'])) ?></span>
+                        <td class="angka"><?= money($row['final_amount']) ?><span class="kecil"><?= $row['n_tahap'] > 1 ? 'harga bertahap' : h(satuan_singkat($row['pricing_type'])) ?></span>
                             <?php /* Transaksi tanpa alokasi bulanan tidak menyumbang serupiah
                                      pun ke Dashboard maupun Laporan. Nilainya tetap tercetak di
                                      kolom ini, jadi tanpa penanda ini orang membaca daftarnya
@@ -1098,6 +1099,11 @@ function transaction_form(PDO $pdo): void
                 $nextStart = $ns->format('Y-m-d');
                 $nextEnd   = $ne->format('Y-m-d');
             }
+            // Kontrak berharga bertahap diperpanjang dari harga TERAKHIR yang
+            // berlaku, bukan dari harga tahun pertamanya.
+            require_once dirname(__DIR__) . '/AllocationService.php';
+            $tahapLama = $src['pricing_type'] === 'monthly' ? AllocationService::priceSteps($pdo, $renewFrom) : [];
+            if ($tahapLama) $src['unit_rate'] = end($tahapLama)['amount'];
             $prefill = [
                 'master_code'   => (string)$src['master_code'],
                 'master_label'  => (string)($masterLabels[$src['master_code']] ?? $src['master_code']),
@@ -1263,6 +1269,7 @@ function transaction_form(PDO $pdo): void
                     if (selectedContactId && String(c.id) === String(selectedContactId)) opt.selected = true;
                     sel.appendChild(opt);
                 });
+                if (!sel.value && sel.options.length === 2) sel.selectedIndex = 1;   // kontaknya cuma satu
             }
 
             // Searchable master picker
@@ -1878,10 +1885,11 @@ function transaction_edit(PDO $pdo): void
                     <label>Contact Person</label>
                     <select name="contact_id" id="contact_id" required>
                         <option value="">- Pilih Contact Person -</option>
-                        <?php foreach ($allContacts as $ct): ?>
-                            <?php if ((int) $ct['client_id'] === (int) $trx['client_id']): ?>
-                            <option value="<?= h((string) $ct['id']) ?>" <?= (int) $trx['contact_id'] === (int) $ct['id'] ? 'selected' : '' ?>><?= h($ct['name']) ?></option>
-                            <?php endif; ?>
+                        <?php
+                        $kontakClient = array_values(array_filter($allContacts, fn($ct) => (int) $ct['client_id'] === (int) $trx['client_id']));
+                        $kontakKini = (int) $trx['contact_id'] ?: (count($kontakClient) === 1 ? (int) $kontakClient[0]['id'] : 0);
+                        foreach ($kontakClient as $ct): ?>
+                            <option value="<?= h((string) $ct['id']) ?>" <?= $kontakKini === (int) $ct['id'] ? 'selected' : '' ?>><?= h($ct['name']) ?></option>
                         <?php endforeach; ?>
                     </select>
                 </div>
@@ -2086,6 +2094,7 @@ function transaction_edit(PDO $pdo): void
                     if (String(c.id) === String(prev)) opt.selected = true;
                     sel.appendChild(opt);
                 });
+                if (!sel.value && sel.options.length === 2) sel.selectedIndex = 1;   // kontaknya cuma satu
             }
 
             // Searchable client picker

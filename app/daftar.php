@@ -280,7 +280,7 @@ function satuan_singkat(?string $pricingType): string
         'monthly_area' => 'per m² / bulan',
         'daily_slot'   => 'per slot / hari',
         'daily_point'  => 'per titik / hari',
-        'monthly'      => 'per bulan',
+        'monthly'      => 'tarif bulanan',
         'fixed'        => 'nilai kontrak',
     ][(string) $pricingType] ?? (string) $pricingType;
 }

@@ -8,6 +8,7 @@
  *   _skp_amounts, _skp_bulan, skp_listrik_satuan     (skp.php)
  *   skp_periode_akui, skp_sebar                      (skp_modules.php)
  *   AllocationService::totalCalculated
+ *   skp_tahap_hitung, skp_tahap_catat, skp_tahap_akui   (skp_tahap.php)
  */
 (function (w, d) {
     'use strict';
@@ -95,7 +96,7 @@
     function bacaLama() {
         var a = nilai('s-mulai'), b = nilai('s-selesai');
         if (!a || !b) { if (b) tandaiLama(0); return; }
-        tandaiLama([1, 3, 6, 12].filter(function (n) { return F.selesaiDari(a, n) === b; })[0] || 0);
+        tandaiLama(tombolLama.map(function (x) { return +x.dataset.bln; }).filter(function (n) { return n > 0 && F.selesaiDari(a, n) === b; })[0] || 0);
     }
     function isiSelesai() {
         var a = nilai('s-mulai'); if (!lama || !a) return;
@@ -177,6 +178,7 @@
     /** Pembagian income dokumen Gudang dan Media, sama dengan skp_periode_akui(). */
     function income(S) {
         if (!S.lengkap || S.sewa <= 0) return [];
+        if (S.bertahap) return F.perBulan(F.siklus(S.a, S.b, S.diAkhir).slice(S.catat.dari).map(function (x, i) { return { bulan: x.bulan, nilai: S.catat.isi[i] || 0 }; }));
         if (S.akui && S.akui.pakai) return S.akui.baris;
         if (!S.sebar) return [{ bulan: (S.diAkhir ? S.b : S.a).slice(0, 7), nilai: S.sewa }];
         var gd = B.modul === 'gudang', baris = gd && !S.prorata ? F.siklus(S.a, S.b, S.diAkhir) : F.bulanKalender(S.a, S.b, 0);
@@ -186,6 +188,191 @@
         var semua = berat.reduce(function (n, x) { return n + x; }, 0), jalan = 0;
         baris.forEach(function (x, i) { x.nilai = i === baris.length - 1 ? S.sewa - jalan : bulat(S.sewa * berat[i] / semua); jalan += x.nilai; });
         return baris;
+    }
+
+    // ── Harga bertahap gudang ────────────────────────────────────────────
+    var swTahap = id('s-tahap'), tabelTahap = id('tahap-tabel'), publish = id('tahap_publish'), persenDep = id('tahap_deposit_persen'), catatMulai = id('tahap_catat_mulai');
+    function persen(v) { return Math.round(Math.min(100, Math.max(0, parseFloat(String(v || '').replace(/[^0-9,.]/g, '').replace(',', '.')) || 0)) * 100) / 100; }
+    function barisTahap() { return $$('tbody tr', tabelTahap); }
+    function th(tr, k) { return tr.querySelector('.th-' + k); }
+    /** "Tahun 1-2", "Tahun 3", atau "Bulan 13-18" kalau batasnya tidak genap setahun. */
+    function labelTahap(dari, sampai) {
+        if ((dari - 1) % 12 === 0 && sampai % 12 === 0) { var x = (dari - 1) / 12 + 1, y = sampai / 12; return 'Tahun ' + (x === y ? x : x + '-' + y); }
+        return 'Bulan ' + (dari === sampai ? dari : dari + '-' + sampai);
+    }
+    function lamaTahap(n) { return n > 0 && n % 12 === 0 ? n / 12 + ' tahun' : n + ' bulan'; }
+    /** Tanggal selesai yang membuat sewa n bulan genap. Yang pertama dipakai sebagai saran. */
+    function selesaiGenap(a, n) {
+        var t = F.tgl(a), akhir = new Date(t.getFullYear(), t.getMonth() + n + 1, 0), o = [F.selesaiDari(a, n)];
+        if (t.getDate() > akhir.getDate()) o.push(F.iso(new Date(akhir.getFullYear(), akhir.getMonth(), akhir.getDate() - 1)));
+        return o;
+    }
+    /** Pilihan masa mengikuti lama sewa dan tahap sebelumnya. Tahap terakhir selalu sampai sewanya selesai. */
+    function susunMasa(s, dari, batas, terakhir, semua) {
+        var html = '', pilih = 0, mau = +s.dataset.mau || 0, i;
+        function o(x) { return '<option value="' + x + '">' + labelTahap(dari, x) + '</option>'; }
+        if (!semua) html = '<option value="0">Isi tanggalnya dulu</option>';
+        else if (terakhir) { pilih = semua; html = dari <= semua ? o(semua) : '<option value="' + semua + '">Tidak ada sisa bulan</option>'; }
+        else if (batas < dari) html = '<option value="0">Tidak ada sisa bulan</option>';
+        else {
+            var th = '', bl = '', genap = (dari - 1) % 12 === 0;
+            for (i = dari; i <= batas; i++) { if (genap && i % 12 === 0) th += o(i); else bl += o(i); }
+            html = th && bl ? th + '<optgroup label="Berhenti di tengah tahun">' + bl + '</optgroup>' : th || bl;
+            pilih = mau >= dari && mau <= batas ? mau : genap && dari + 11 <= batas ? dari + 11 : Math.min(batas, dari + 5);
+        }
+        isiHtml(s, html); s.value = String(pilih);
+        if (B.bisa) s.disabled = terakhir || pilih === 0;
+        s.closest('.fb-in').classList.toggle('diam', terakhir);
+        return pilih;
+    }
+    /** Hitungan lengkap harga bertahap, sama dengan skp_tahap_hitung(). */
+    function hitungTahap(S) {
+        var g = S.rincian.filter(function (x) { return x.luas > 0 || x.lokasi; }), sik = S.lengkap ? F.siklus(S.a, S.b, false) : [];
+        var o = { gudang: g, banyak: g.length > 1, siklus: sik, bulan: sik.length, baris: [], total: 0, galat: [] }, dari = 1, tr = barisTahap();
+        if (o.bulan && selesaiGenap(S.a, o.bulan).indexOf(S.b) < 0) o.galat.push(['selesai', 'Harga bertahap butuh masa sewa yang genap per bulan, misalnya selesai ' + F.tglTeks(selesaiGenap(S.a, o.bulan)[0]) + '.']);
+        tr.forEach(function (t, i) {
+            var akhir = i === tr.length - 1, b = { tr: t, dari: dari, sampai: susunMasa(th(t, 'sampai'), dari, o.bulan - (tr.length - 1 - i), akhir, o.bulan) };
+            b.dasar = o.banyak ? 'diskon' : th(t, 'dasar').value;
+            var d = persen(th(t, 'diskon').value), m = angka(th(t, 'm2').value), h = angka(th(t, 'bulan').value);
+            b.rinci = g.map(function (x) {
+                if (b.dasar === 'bulan') return { diskon: null, m2: 0, bulan: h };
+                if (b.dasar === 'm2') return { diskon: x.m2 > 0 && m < x.m2 ? Math.round((1 - m / x.m2) * 1e4) / 100 : 0, m2: m, bulan: bulat(x.luas * m) };
+                var y = bulat(x.m2 * (100 - d) / 100); return { diskon: d, m2: y, bulan: bulat(x.luas * y) };
+            });
+            b.sebulan = b.rinci.reduce(function (n, x) { return n + x.bulan; }, 0);
+            b.jumlah = Math.max(0, b.sampai - dari + 1); b.label = b.jumlah ? labelTahap(dari, b.sampai) : 'Tahap ' + (i + 1);
+            if (b.jumlah) { b.mulai = sik[dari - 1].mulai; b.selesai = akhir ? S.b : F.iso(new Date(+F.tgl(sik[b.sampai].mulai) - 432e5)); }
+            else if (o.bulan) o.galat.push(['skp-tahap', 'Tahapnya lebih banyak daripada bulan sewanya. Hapus salah satu.']);
+            if (o.bulan && b.jumlah && (!g.length || b.rinci.some(function (x) { return x.bulan <= 0; }))) o.galat.push(['skp-tahap', 'Harga ' + b.label + ' belum lengkap.']);
+            o.total += b.jumlah * b.sebulan; o.baris.push(b); dari = Math.max(dari, b.sampai + 1);
+        });
+        return o;
+    }
+    /** Bulan yang dicatat sebagai income. Yang sudah ada di transaksi lain dilewati, sama dengan skp_tahap_catat(). */
+    function catatTahap(S, T) {
+        var data = cek.data && cek.data.tercatat, pilih = catatMulai.value, tangan = catatMulai.dataset.tangan === '1', saran = -1;
+        if (data) T.siklus.some(function (x, i) { if (x.mulai > data.selesai) { saran = i; return true; } return false; });
+        T.tercatat = data || null; T.saran = saran;
+        var ada = T.siklus.some(function (x) { return x.mulai === pilih; });
+        // Pilihannya ikut hasil pemeriksaan selama belum diganti sendiri.
+        if (T.bulan && ((tangan && !ada) || (!tangan && cek.keadaan === 'ok' && B.bisa))) {
+            pilih = saran > 0 ? T.siklus[saran].mulai : ''; catatMulai.dataset.tangan = '';
+        }
+        if (T.bulan) {
+            isiHtml(catatMulai, T.siklus.map(function (x, i) { return '<option value="' + (i ? x.mulai : '') + '">' + (i ? F.tglTeks(x.mulai) : 'Dari awal sewa, ' + F.tglTeks(x.mulai)) + '</option>'; }).join(''));
+            catatMulai.value = pilih;
+            if (catatMulai.selectedIndex < 0) catatMulai.value = '';
+        }
+        var dari = Math.max(0, catatMulai.selectedIndex), c = { dari: dari, total: 0, bulan: 0, mulai: (T.siklus[dari] || {}).mulai || S.a, isi: [] };
+        T.baris.forEach(function (b) {
+            var n = Math.max(0, b.sampai - Math.max(b.dari - 1, dari)); if (!b.jumlah || !n) return;
+            c.total += n * b.sebulan; c.bulan += n;
+        });
+        T.baris.forEach(function (b) { for (var i = b.dari - 1; i < b.sampai; i++) if (i >= dari) c.isi.push(b.sebulan); });
+        c.bentrok = !!(data && c.mulai <= data.selesai);
+        return c;
+    }
+    if (tabelTahap && B.bisa) {
+        var urutTahap = 100;
+        tabelTahap.addEventListener('input', function (e) {
+            var x = e.target, k = /th-(diskon|m2|bulan)/.exec(x.className); if (!k) return;
+            // Yang diketik terakhir yang menentukan; kotak yang dikosongkan
+            // kembali mengikuti diskonnya.
+            th(x.closest('tr'), 'dasar').value = k[1] !== 'diskon' && angka(x.value) > 0 ? k[1] : 'diskon';
+        });
+        tabelTahap.addEventListener('change', function (e) { if (e.target.classList.contains('th-sampai')) e.target.dataset.mau = e.target.value; });
+        tabelTahap.addEventListener('click', function (e) {
+            var b = e.target.closest('.th-hapus'); if (!b || barisTahap().length < 2) return;
+            b.closest('tr').remove(); F.kotor(true); jadwal();
+        });
+        id('tahap-tambah').addEventListener('click', function () {
+            var tr = barisTahap().pop(), baru = tr.cloneNode(true), n = urutTahap++;
+            $$('input,select', baru).forEach(function (x) {
+                x.name = x.name.replace(/tahap\[\d+\]/, 'tahap[' + n + ']');
+                if (x.classList.contains('th-dasar')) x.value = 'diskon'; else if (x.tagName === 'INPUT') x.value = '';
+                delete x.dataset.mau; delete x._isi;
+            });
+            $$('td.at', baru).forEach(function (x) { x.classList.remove('at'); });
+            delete th(tr, 'sampai').dataset.mau;
+            tr.parentNode.appendChild(baru); F.kotor(true); segar();
+            th(baru, 'diskon').focus();
+        });
+        publish.addEventListener('input', function () {
+            var x = $('#sks-rows [name$="[harga_m2]"]'); if (x) { x.value = publish.value; delete x.dataset.auto; }
+        });
+        catatMulai.addEventListener('change', function () { catatMulai.dataset.tangan = '1'; });
+        // Persen dan nominal deposit bergantian: yang diketik terakhir yang dipakai.
+        id('deposit_amount').addEventListener('input', function (e) { if (e.isTrusted && swTahap.checked) persenDep.value = ''; });
+        swTahap.addEventListener('change', function () {
+            var bm = id('s-bm');
+            if (swTahap.checked) {
+                // Angka yang ada dititipkan, supaya kembali utuh kalau saklarnya dimatikan lagi.
+                kotakHarga().forEach(function (x) { x._biasa = { v: x.value, auto: x.dataset.auto, manual: x.dataset.manual }; });
+                // Isian lama bisa sudah harga hasil potongan, jadi data gudangnya didahulukan.
+                publish.value = ribuan(m2Gudang() || angka(publish.value));
+                publish.dispatchEvent(new Event('input', { bubbles: true }));
+                if (bm) { bm.dataset.asal = bm.value; bm.value = 'spread'; bm.dispatchEvent(new Event('change', { bubbles: true })); }
+                if (id('s-prorata')) id('s-prorata').checked = false;
+                return;
+            }
+            // Kembali ke satu harga: rincian suratnya ikut kotak harga lagi.
+            if (bm && bm.dataset.asal !== undefined) { bm.value = bm.dataset.asal; bm.dispatchEvent(new Event('change', { bubbles: true })); }
+            if (persenDep.value) { persenDep.value = ''; isiDeposit(0); }
+            // Dokumen yang tersimpan bertahap tidak punya titipan: angkanya hasil
+            // tahap, jadi dikosongkan dan dihitung lagi dari harga sebulan.
+            kotakHarga().forEach(function (x) {
+                var t = x._biasa || { v: '' };
+                x.value = t.v; x.dataset.manual = t.manual || '';
+                if (t.auto !== undefined) x.dataset.auto = t.auto; else delete x.dataset.auto;
+                delete x._biasa;
+            });
+            var t = id('s_unit_rate'); if (t) t.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    }
+    function kotakHarga() {
+        return $$('#sks-rows [name$="[harga_m2]"],#sks-rows [name$="[harga_bulan]"],#sks-rows [name$="[total]"],#s_total_amount,#p_total');
+    }
+    function m2Gudang() { return (B.m2Gudang || {})[ISI ? nilai('s-unit') : B.kodeUnit] || 0; }
+    function isiDeposit(n) { var x = id('deposit_amount'), y = $('.skp-dep-val'); x.value = ribuan(n); if (y) y.value = String(n || 0); }
+    var unitTahap = null;
+    /** Kotak bertahap yang mengikuti kotak lain: harga publish, deposit, dan butir keterangan. */
+    function selarasTahap(S) {
+        var unit = ISI ? nilai('s-unit') : B.kodeUnit, x = $('#sks-rows [name$="[harga_m2]"]');
+        if (S.bertahap && B.bisa && x) {
+            // Ganti gudang, harga per m²-nya ikut data gudang yang baru.
+            if (unitTahap !== null && unit !== unitTahap && m2Gudang()) publish.value = ribuan(m2Gudang());
+            if (d.activeElement !== publish && S.banyakBaris) publish.value = x.value;
+            else if (x.value !== publish.value) { x.value = publish.value; delete x.dataset.auto; }
+        }
+        unitTahap = unit;
+    }
+    function ketTeks(butir, S) {
+        return butir.map(function (t) { return t.replace('{hari}', S.hari).replace('{periode}', F.tglTeks(S.a) + ' s.d ' + F.tglTeks(S.b)).replace('{lama}', lamaTahap(F.siklus(S.a, S.b).length)); }).join('\n');
+    }
+    /** Butir keterangan di surat berganti sesuai saklarnya, selama belum ditulis sendiri. */
+    function selarasKet(S) {
+        var ta = $('#sks-rows textarea'), tpl = $('[name="d_ket_tpl"]'); if (!B.ketTpl || !B.bisa || !ta || !tpl) return;
+        var kini = B.ketTpl[S.bertahap ? 'bertahap' : 'biasa'];
+        if (S.bertahap !== ketAwal) tpl.value = JSON.stringify(kini);
+        if (S.lengkap) {
+            // Butir yang persis hasil susunan sendiri ikut berganti kalau tanggalnya berganti.
+            if (ta.value === ketTeks(B.ketTpl.biasa, S) || ta.value === ketTeks(B.ketTpl.bertahap, S)) ta.dataset.auto = ta.value;
+            if ((S.bertahap || S.bertahap !== ketAwal) && kini.length && (!ta.value.trim() || ta.dataset.auto === ta.value)) { ta.value = ketTeks(kini, S); ta.dataset.auto = ta.value; }
+        }
+        ketAwal = S.bertahap;
+    }
+    var ketAwal = !!(swTahap && swTahap.checked);
+    /** Dokumen revisi yang tersimpan bertahap, lalu dikembalikan ke satu harga. */
+    function lepasTahap() { return !!(B.ubahPeriode && B.bisa && swTahap && swTahap.defaultChecked && !swTahap.checked); }
+    /** Angka tahapnya sudah dilepas dari rincian surat, jadi diisi dari harga yang sekarang. */
+    function selarasLepas(S) {
+        var tr = $('#sks-rows tbody tr'); if (!tr || S.banyakBaris || !lepasTahap()) return;
+        var q = function (k) { return tr.querySelector('[name$="[' + k + ']"]'); }, luas = F.desimal(q('luas').value), perM2 = S.cara === 'monthly_area';
+        var bulan = perM2 ? bulat(S.tarif * luas) : S.cara === 'monthly' ? S.tarif : 0;
+        [['harga_m2', perM2 ? S.tarif : luas > 0 ? bulat(bulan / luas) : 0], ['harga_bulan', bulan], ['total', S.sewa]].forEach(function (x) {
+            var e = q(x[0]), v = ribuan(x[1]);
+            if (e && (!e.value || e.dataset.auto === e.value)) { e.value = v; e.dataset.auto = v; }
+        });
     }
 
     // ── Layanan Form Utilities ───────────────────────────────────────────
@@ -292,23 +479,33 @@
                 S.sewa = angka(nilai('s_total_amount')); S.tarif = angka(nilai('s_unit_rate'));
                 S.hitungan = S.lengkap ? S.tarif * bulanGudang(S.a, S.b) : 0;
             }
-            S.grand = S.sewa;
+            S.bertahap = !!(swTahap && swTahap.checked);
+            S.banyakBaris = $$('#sks-rows tbody tr').length > 1;
+            selarasTahap(S); selarasKet(S); selarasLepas(S);
             S.rincian = $$('#sks-rows tbody tr').map(function (tr) {
                 var v = function (k) { var e = tr.querySelector('[name$="[' + k + ']"]'); return e ? e.value.trim() : ''; };
-                return { lokasi: v('lokasi'), luas: F.desimal(v('luas')), bulan: angka(v('harga_bulan')), total: angka(v('total')), ket: v('keterangan') };
+                return { lokasi: v('lokasi'), luas: F.desimal(v('luas')), m2: angka(v('harga_m2')), bulan: angka(v('harga_bulan')), total: angka(v('total')), ket: v('keterangan') };
             });
+            if (S.bertahap) {
+                S.tahap = hitungTahap(S); S.catat = catatTahap(S, S.tahap);
+                S.sewa = S.hitungan = S.tahap.total; S.tarif = S.tahap.baris[0].sebulan; S.nego = 0;
+                S.persenDep = persen(persenDep.value);
+                if (S.persenDep > 0) { S.dep = bulat(S.sewa * S.persenDep / 100); if (B.bisa) isiDeposit(S.dep); }
+            }
+            S.grand = S.sewa;
         }
         if (B.mandiri) {
             var bm = nilai('s-bm');
             S.sebar = bm === 'spread' || (bm === '' && S.hari > 0 && Math.round(S.hari / 30) > 1);
             S.diAkhir = nilai('s-cr') === 'cycle_end'; S.prorata = centang('s-prorata'); S.otoIncome = bm === '';
-            S.akui = bacaAkui(S);
+            if (S.bertahap) { S.sebar = true; S.prorata = false; S.otoIncome = true; }
+            S.akui = S.bertahap ? null : bacaAkui(S);
             S.income = income(S);
         }
         S.bagi = bacaBagi();
         // Income dibagi dari nilai sewanya saja, dan server membandingkannya
         // dengan nilai yang ikut terkirim, bukan yang tersimpan sebelumnya.
-        S.acuan = B.mandiri || B.ubahPeriode ? S.sewa : B.acuan;
+        S.acuan = S.bertahap ? S.catat.total : B.mandiri || B.ubahPeriode ? S.sewa : B.acuan;
         return S;
     }
     /** Lama sewa gudang dalam bulan, seperti durasi() di skrip bersama. */
@@ -329,7 +526,7 @@
         S.nego = B.ubahPeriode ? angka(nilai('p_total')) : 0;
         S.hitungan = B.ubahPeriode ? hitungSewa(S, S.tarif) : 0;
         // Selama tidak ada yang diubah, server mempertahankan nilai tersimpannya.
-        S.tetap = !B.ubahPeriode || (S.a === B.mulai && S.b === B.selesai && S.tarif === Math.round(B.tarif) && S.cara === B.tipe && S.bulanKontrak === B.bulanKontrak && S.nego === B.nego);
+        S.tetap = !B.ubahPeriode || (!lepasTahap() && S.a === B.mulai && S.b === B.selesai && S.tarif === Math.round(B.tarif) && S.cara === B.tipe && S.bulanKontrak === B.bulanKontrak && S.nego === B.nego);
         S.sewa = S.tetap ? B.totalKini : S.nego || S.hitungan;
     }
     function bacaBiayaSkp(S) {
@@ -355,7 +552,7 @@
     // ── Bentrok dan data dobel ───────────────────────────────────────────
     var cek = { kunci: '', keadaan: '', data: null }, riwayat = {}, jamCek = 0, batalCek = null;
     function periksaLokasi(S) {
-        var k = S.kode.length && S.lengkap ? [S.client, S.kode.join('|'), S.a, S.b].join('~') : '';
+        var k = S.kode.length && S.lengkap ? [S.client, S.kode.join('|'), S.a, S.b, S.bertahap ? 1 : 0].join('~') : '';
         if (k === cek.kunci) return;
         cek = { kunci: k, keadaan: k ? 'tunggu' : '', data: null };
         clearTimeout(jamCek); if (batalCek) batalCek.abort();
@@ -371,7 +568,7 @@
             // Internet lambat tidak boleh menahan orang selamanya.
             var batas = setTimeout(function () { usai('gagal', null); if (c) c.abort(); }, 6000);
             fetch('?r=konfirmasi_cek&_prop=' + (window.claraProp || '') + '&client_id=' + S.client + '&unit=' + encodeURIComponent(S.kode.join('|')) + '&mulai=' + S.a + '&selesai=' + S.b
-                + '&offer_id=' + B.offerId + '&trx_id=' + B.trxId + '&skp_id=' + B.id, { cache: 'no-store', credentials: 'same-origin', signal: c ? c.signal : undefined })
+                + '&offer_id=' + B.offerId + '&trx_id=' + B.trxId + '&skp_id=' + B.id + (S.bertahap ? '&tahap=1' : ''), { cache: 'no-store', credentials: 'same-origin', signal: c ? c.signal : undefined })
                 .then(function (r) { if (!r.ok || r.redirected) throw 0; return r.json(); })
                 .then(function (j) { usai('ok', j); })
                 .catch(function () { usai('gagal', null); });
@@ -386,10 +583,14 @@
         if (!cek.keadaan) return ['', ''];
         if (cek.keadaan === 'tunggu') return ['tunggu', 'Memeriksa lokasi dan tanggal.'];
         if (cek.keadaan === 'gagal') return ['kurang', 'Belum bisa memeriksa bentrok. Lihat sendiri di Kalender. <button type="button" class="fb-tx" data-coba>Coba lagi</button>'];
-        var b = cek.data.bentrok || [], o = cek.data.dobel || [], isi = [];
+        var b = cek.data.bentrok || [], o = cek.data.dobel || [], isi = [], T = S.bertahap && cek.data.tercatat;
+        // Surat bertahap boleh melewati bulan yang sudah tercatat, asal bulan itu
+        // tidak dicatat lagi. Transaksinya cukup disebut sekali.
+        if (T) o = o.filter(function (x) { return !/^Transaksi/.test(x.nama); });
         o.forEach(function (x) { isi.push(tebal('Mirip ' + esc(namaData(x)) + '.') + ' Client' + (S.paket ? ', lokasi ' + esc(x.unit) + ',' : ', lokasi,') + ' dan tanggalnya sama atau beririsan. Jangan dibuat dua kali.'); });
         if (b.length) isi.push(tebal('Sudah terisi:') + ' ' + b.map(function (x) { return (S.paket ? esc(x.unit) + ', ' : '') + esc(x.client) + ', ' + F.rentang(x.mulai, x.selesai) + ', PIC ' + esc(x.pic); }).join('<br>') + '.<br>Lanjutkan hanya kalau lokasinya memang dibagi.');
-        if (isi.length) return ['kurang', isi.join('<br>')];
+        if (T && !S.catat.bentrok) isi.unshift(tebal('Sebagian bulannya sudah tercatat.') + ' ' + T.n + ' transaksi client ini, ' + F.rentang(T.mulai, T.selesai) + ', tetap dipakai. Income dari surat ini dicatat mulai ' + F.tglTeks(S.catat.mulai) + '.');
+        if (isi.length) return [T && isi.length === 1 && !S.catat.bentrok ? 'tahu' : 'kurang', isi.join('<br>')];
         return ['baik', S.paket ? 'Semua lokasi kosong pada tanggal ini.' : 'Lokasi ini kosong pada tanggal ini.'];
     }
 
@@ -436,7 +637,12 @@
 
         // 3. Harga
         var keHarga = B.ubahPeriode ? 'p_unit_rate' : B.mandiri ? 's_total_amount' : 'skp-harga';
-        if (S.sewa <= 0) {
+        if (S.bertahap) {
+            S.tahap.galat.forEach(function (x) { m(x[0] === 'selesai' ? 2 : 3, x[0], x[0] === 'selesai' ? 'Tanggal selesai' : 'Harga bertahap', x[1], B.ubahPeriode); });
+            if (S.catat.bentrok) m(3, 'tahap_catat_mulai', 'Income dicatat mulai', S.tahap.saran < 0 ? 'Semua bulannya sudah tercatat di ' + S.tahap.tercatat.n + ' transaksi lain.'
+                : 'Bulan sampai ' + F.tglTeks(S.tahap.tercatat.selesai) + ' sudah tercatat di transaksi lain. Pilih mulai ' + F.tglTeks(S.tahap.siklus[S.tahap.saran].mulai) + ' supaya tidak terhitung dua kali.');
+            S.tahap.baris.forEach(function (b, i) { var x = S.tahap.baris[i - 1]; if (x && b.sebulan > 0 && b.sebulan === x.sebulan) k(3, 'harga', 'Harga ' + x.label + ' dan ' + b.label + ' sama. Pastikan memang begitu.', 'skp-tahap'); });
+        } else if (S.sewa <= 0) {
             if (B.ubahPeriode) m(3, keHarga, 'Harga sewa', 'Isi harga sewanya, atau isi Total sewa.', true);
             else if (B.mandiri) m(3, keHarga, FU ? 'Total biaya' : 'Total sewa', (FU ? 'Total biaya' : 'Total sewa') + ' belum diisi.');
             else k(3, 'harga', 'Nilai sewanya masih nol, jadi suratnya tercetak Rp 0.', keHarga);
@@ -466,7 +672,7 @@
             if (!isi.length) k(3, 'rincian', 'Rincian yang tercetak di surat masih kosong.', 'skp-rincian');
             else {
                 if (isi.some(function (x) { return !x.lokasi || !x.luas; })) k(3, 'rincian', 'Ada gudang yang lokasi atau luasnya masih kosong di rincian surat.', 'skp-rincian');
-                if (S.sewa > 0 && jml !== S.sewa) k(3, 'rincian', 'Total di rincian surat ' + rp(jml) + ', sedangkan total sewanya ' + rp(S.sewa) + '.', 'skp-rincian');
+                if (!S.bertahap && S.sewa > 0 && jml !== S.sewa) k(3, 'rincian', 'Total di rincian surat ' + rp(jml) + ', sedangkan total sewanya ' + rp(S.sewa) + '.', 'skp-rincian');
             }
         }
         if (!S.dep) k(3, 'deposit', 'Deposit kosong. Pastikan memang tidak dikenakan.', 'deposit_amount');
@@ -517,6 +723,11 @@
             if (B.bisaTarif) wajib('tarif_diskon', S.hargaDiskon > 0, false, S.hargaDiskon > 0);
             F.tanda('dp_periode', angka(nilai('dp_periode')) ? 'k' : 'o');
         }
+        if (S.bertahap) {
+            wajib('tahap_publish', angka(publish.value) > 0, angka(publish.value) === m2Gudang());
+            bebas('tahap_deposit_persen', S.persenDep > 0); F.tanda('deposit_amount', S.persenDep ? 'a' : S.dep ? 'k' : 'o');
+            F.tanda('tahap_catat_mulai', catatMulai.dataset.tangan === '1' ? 'k' : 'a', S.catat.bentrok ? salah('tahap_catat_mulai') : '');
+        }
         if (B.mandiri) {
             var t = id('s_total_amount'), tangan = t.dataset.manual === '1';
             bebas('s_unit_rate', S.tarif > 0, oto('s_unit_rate'));
@@ -537,6 +748,7 @@
         var p = B.bisa ? pesanCek(S) : ['', '']; F.setPsn(id('fb-cek-lokasi'), p[0], p[1]);
         var tg = H.kuning.filter(function (x) { return x.kat === 'periode'; })[0]; F.setPsn(id('fb-cek-tanggal'), 'kurang', B.bisa && tg ? tg.pesan : '');
         if (B.ubahPeriode) teksSewa(S);
+        if (tabelTahap) teksTahap(S);
         if (SKP) teksBiayaSkp(S);
         if (FU) teksFu(S, H);
         if (B.mandiri) {
@@ -547,6 +759,38 @@
             teksIncome(S);
         }
         teksBagi(S);
+    }
+    function teksTahap(S) {
+        var biasa = id('skp-harga-biasa'), rinci = $$('#sks-rows tbody tr'), T = S.tahap;
+        if (biasa) biasa.hidden = S.bertahap;
+        id('skp-dep-persen').hidden = !S.bertahap;
+        // Harga per bulan dan total tiap gudang dihitung dari tahapnya.
+        rinci.forEach(function (tr) {
+            $$('.kr-rp', tr).forEach(function (td, i) { td.hidden = S.bertahap && (i > 0 || !S.banyakBaris); });
+        });
+        ['s_billing_method', 's_prorata_kalender'].forEach(function (k) { var f = F.pembungkus(k); if (f) f.hidden = S.bertahap; });
+        saklar('tahap_aktif', S.bertahap && S.sewa ? S.tahap.baris.length + ' tahap' : '');
+        if (!S.bertahap) return;
+        id('tahap_luas').value = T.gudang.length ? F.teksAngka(T.gudang.reduce(function (n, x) { return n + x.luas; }, 0)) : '';
+        ['tahap_publish', 'tahap_luas'].forEach(function (k) { F.pembungkus(k).hidden = T.banyak; });
+        F.setPsn(id('fb-tahap-banyak'), 'tahu', T.banyak ? tebal(T.gudang.length + ' gudang, satu diskon.') + ' Harga per m² tiap gudang diisi di Rincian yang tercetak di surat.' + ubah('skp-rincian', 'Isi') : '');
+        T.baris.forEach(function (b) {
+            var r = b.rinci[0] || {}, isi = { diskon: r.diskon ? F.teksAngka(r.diskon) : '', m2: T.banyak ? '' : ribuan(r.m2), bulan: ribuan(b.sebulan) };
+            teksEl(b.tr.querySelector('.th-tgl'), b.jumlah ? F.tglTeks(b.mulai, true) + ' s/d ' + F.tglTeks(b.selesai, true) : '');
+            ['diskon', 'm2', 'bulan'].forEach(function (k) {
+                var x = th(b.tr, k), oto = b.dasar !== k, sel = x.closest('td');
+                if (oto && x !== d.activeElement && x.value !== isi[k]) x.value = isi[k];
+                sel.classList.toggle('at', oto && isi[k] !== ''); x.readOnly = T.banyak && k !== 'diskon'; x.placeholder = b.dasar === 'bulan' && k !== 'bulan' ? '-' : '0';
+            });
+            var hps = th(b.tr, 'hapus'); if (hps) hps.hidden = T.baris.length < 2;
+        });
+        var tambah = id('tahap-tambah'); if (tambah) tambah.disabled = !T.bulan || T.bulan <= T.baris.length;
+        var salah = T.galat.filter(function (x) { return x[0] === 'skp-tahap'; })[0], jelas = T.bulan > 0 && T.baris.every(function (b) { return b.sebulan > 0 && b.jumlah > 0; });
+        F.setPsn(id('fb-tahap'), jelas ? 'baik' : dicoba && salah ? 'salah' : 'tahu', !T.bulan ? 'Isi tanggalnya dulu supaya totalnya terhitung.' : !jelas ? (salah ? salah[1] : '')
+            : T.baris.map(function (b) { return F.utuh(b.jumlah + ' bulan × ' + rp(b.sebulan)); }).join(' + ') + ' = ' + tebal(rp(T.total)) + ', total ' + lamaTahap(T.bulan) + '.');
+        F.bawah('deposit_amount', S.persenDep && S.sewa ? F.teksAngka(S.persenDep) + '% dari ' + rp(S.sewa) : '');
+        var c = S.catat;
+        F.bawah('tahap_catat_mulai', c.dari && c.total ? 'Yang masuk income ' + c.bulan + ' bulan = ' + tebal(rp(c.total)) + '.' + (T.tercatat && !c.bentrok ? ' Sampai ' + F.tglTeks(T.tercatat.selesai) + ' sudah tercatat di ' + T.tercatat.n + ' transaksi.' : '') : '');
     }
     function teksSewa(S) {
         teksEl(id('lb-tarif'), S.cara === 'fixed' ? 'Harga untuk seluruh sewa' : 'Harga sewa ' + (SATUAN[S.cara] || ''));
@@ -591,6 +835,12 @@
     }
     function teksIncome(S) {
         var bl = S.income.map(function (x) { return x.bulan; });
+        if (S.bertahap) {
+            if (akui) { akui.hidden = true; if (B.bisa) $$('.akui-nilai', akui).forEach(function (i) { i.disabled = true; }); }
+            ringkasLipat('skp-income', 'Mengikuti harga bertahap' + (bl.length ? ', ' + bl.length + ' bulan' : '') + ', recurring');
+            F.setPsn(id('fb-akui-ket'), 'tahu', bl.length ? F.incomeTeks(S.income) + '. Nominal tiap bulannya mengikuti tahap harganya.' : '');
+            return;
+        }
         ringkasLipat('skp-income', (S.otoIncome ? 'Otomatis' : 'Dipilih sendiri') + (!bl.length ? '' : bl.length > 1 ? ', dibagi ' + bl.length + ' bulan' : ', seluruhnya di ' + bulanTeks(bl[0]))
             + (S.prorata ? ', dihitung per hari' : '') + (centang('s-recurring') ? ', recurring' : ''));
         if (!akui) { F.setPsn(id('fb-akui-ket'), 'tahu', S.income.length > 1 ? F.incomeTeks(S.income) + '. Nominal tiap bulannya bisa diatur setelah draftnya disimpan.' : ''); return; }
@@ -645,7 +895,8 @@
             b('fu-layanan', 'Layanan', S.pakai.length ? S.pakai.length + ' dicentang' : '');
             b('s_total_amount', 'Total biaya', ada ? rp(S.sewa) : '', 1);
             if (S.ppnRp) b('d_ppn', 'PPN 12%', rp(S.ppnRp), 1);
-        } else if (S.tarif) b(B.mandiri ? 's_unit_rate' : KE_HARGA, B.mandiri || S.cara === 'monthly' ? 'Sewa per bulan' : S.cara === 'fixed' ? 'Harga seluruh sewa' : 'Harga ' + SATUAN[S.cara], rp(S.tarif), 1);
+        } else if (S.bertahap) S.tahap.baris.forEach(function (x) { b('skp-tahap', x.label + ', per bulan', x.sebulan ? rp(x.sebulan) : '', 1); });
+        else if (S.tarif) b(B.mandiri ? 's_unit_rate' : KE_HARGA, B.mandiri || S.cara === 'monthly' ? 'Sewa per bulan' : S.cara === 'fixed' ? 'Harga seluruh sewa' : 'Harga ' + SATUAN[S.cara], rp(S.tarif), 1);
         if (S.dep && (!S.lunas || SKS)) b('deposit_amount', 'Deposit', rp(S.dep), 1);
         isiHtml(id('fb-ring-isi'), o);
         $$('.fb-tot>span,.fb-bt>small', form).forEach(function (x) { if (SKS && x.firstChild) x.firstChild.nodeValue = 'Total sewa ' + lm + ' '; });
@@ -707,11 +958,17 @@
                 var lok = x.tr.querySelector('.lb-lokasi input'); lok = lok ? lok.value.trim() : '';
                 return [esc(x.nama) + (lok ? '<small>' + esc(lok) + '</small>' : ''), x.sembunyi ? 'Harganya tidak dicetak' : x.biaya ? (x.tarif && x.titik && x.hari ? rp(x.tarif) + ' × ' + x.titik + ' titik × ' + x.hari + ' hari = ' : '') + rp(x.biaya) : 'Tanpa biaya'];
             }).concat([S.tarif ? ['Sewa titik per hari', rp(S.tarif)] : null, ['Total biaya', S.sewa ? rp(S.sewa) : '', 'harga'], ['PPN 12%', S.ppnRp ? rp(S.ppnRp) : 'Tidak dikenakan', 'ppn'], depo], inc, [bagi, ['Total dibayar client', S.sewa ? rp(S.grand) : '']]);
+        } else if (S.bertahap) {
+            harga = S.tahap.baris.map(function (x) {
+                var y = x.rinci[0] || {};
+                return [x.label, x.sebulan ? rp(x.sebulan) + ' per bulan' + (y.diskon ? ', diskon ' + F.teksAngka(y.diskon) + '%' : '') + '<small>' + F.rentang(x.mulai, x.selesai, true) + ', ' + x.jumlah + ' bulan</small>' : '', 'satuan'];
+            }).concat([['Total sewa ' + lamaTahap(S.tahap.bulan), S.sewa ? rp(S.sewa) : '', 'harga'], S.persenDep && S.dep ? ['Deposit', rp(S.dep) + ', ' + F.teksAngka(S.persenDep) + '% dari total sewa', 'deposit'] : depo,
+                S.catat.dari ? ['Income dicatat mulai', F.tglTeks(S.catat.mulai) + ', ' + S.catat.bulan + ' bulan, ' + rp(S.catat.total)] : null]).concat(inc, [bagi]);
         } else {
             harga = [[B.mandiri || S.cara === 'monthly' ? 'Harga per bulan' : S.cara === 'fixed' ? 'Harga seluruh sewa' : 'Harga ' + (SATUAN[S.cara] || 'sewa'), S.tarif ? rp(S.tarif) : 'Tidak diisi', 'satuan'], ['Total sewa ' + lamaPendek(S), S.sewa ? rp(S.sewa) : '', 'harga'], depo,
                 ['Rincian di surat', S.rincian.filter(function (x) { return x.lokasi || x.luas; }).map(function (x) { return esc(x.lokasi || 'Tanpa lokasi') + (x.luas ? ', ' + luasTeks(x.luas) : '') + (x.total ? ', ' + rp(x.total) : ''); }).join('<br>'), 'rincian']].concat(inc, [bagi]);
         }
-        isi += kartu(3, FU ? 'Layanan dan harga' : 'Harga', FU ? 'fu-layanan' : KE_HARGA, harga);
+        isi += kartu(3, FU ? 'Layanan dan harga' : 'Harga', FU ? 'fu-layanan' : S.bertahap ? 'skp-tahap' : KE_HARGA, harga);
         isiHtml(id('fb-periksa'), isi);
     }
 

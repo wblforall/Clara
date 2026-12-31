@@ -1037,6 +1037,15 @@ function skp_form(PDO $pdo): void
     }
     $bagiDraft = $draftSesi ? array_map(fn($b) => ['pic_name' => $b['pic'], 'amount' => $b['amount']], _skp_bagi_dari_post()) : [];
     $_POST = $kirimanAsli;
+    // Gudang berharga bertahap: tanggal, nilai, dan pencatatan income turun dari
+    // tahapnya. Yang sedang diketik menang atas yang tersimpan.
+    if ($docType === 'sks') {
+        unset($src['tahap'], $src['catat']);
+        $src = skp_tahap_sumber($src, $pratinjauLive || $draftSesi
+            ? ['detail_json' => $skp['detail_json'] ?? null, 'start_date' => $src['start_date'], 'end_date' => $src['end_date']]
+            : $skp);
+    }
+    $bertahap = !empty($src['tahap']);
 
     $days     = _skp_days($src['start_date'], $src['end_date']);
     $total    = (float) ($src['final_amount'] ?: $src['total_calculated']);
@@ -1071,6 +1080,7 @@ function skp_form(PDO $pdo): void
     if ($skp && $docType !== 'skp' && (float) ($skp['total_amount'] ?? 0) > 0) {
         $total = (float) $skp['total_amount'];
     }
+    if ($bertahap) $total = (float) $src['tahap']['total'];
     $defDeposit = (float) ($skp['deposit_amount'] ?? $src['deposit_amount'] ?? 0);
     // Deposit sudah dibayar? Dokumen lama pakai nilainya sendiri; dokumen baru
     // dicentang otomatis bila client ini pernah menyetor deposit sebelumnya
@@ -1111,7 +1121,7 @@ function skp_form(PDO $pdo): void
     // Isi khusus modul: tabel harga Gudang / daftar centang Form Utilities Media.
     // Teksnya (intro, peraturan, catatan kaki, daftar item) datang dari Template
     // Dokumen sehingga bisa diubah user tanpa koding.
-    $tplDoc = skp_template($pdo, $pid, skp_doc_module($docType));
+    $tplDoc = skp_template($pdo, $pid, skp_doc_module($docType), $bertahap ? 'bertahap' : '');
     $detail = ($skp && !empty($skp['detail_json']))
         ? (json_decode((string) $skp['detail_json'], true) ?: [])
         : skp_detail_defaults($tplDoc, $docType, $src, $amt);
@@ -1316,7 +1326,8 @@ function skp_form(PDO $pdo): void
         $bagiItem = $bi->fetchAll(PDO::FETCH_KEY_PAIR) ?: [];
     }
     // Acuan jumlah: nilai kontrak dokumen ini, bukan angka yang diketik ulang.
-    $nilaiAcuan = (float) ($src['final_amount'] ?: $src['total_calculated']);
+    // Harga bertahap: hanya bagian yang dicatat, karena itulah yang jadi income.
+    $nilaiAcuan = $bertahap ? (float) $src['catat']['total'] : (float) ($src['final_amount'] ?: $src['total_calculated']);
     // Masa sewa, harga dan jumlah bulan diisi LANGSUNG di formulir ini selama
     // dokumennya masih boleh diperbaiki. Sebelum ini ketiganya hanya tampil mati,
     // dan satu-satunya jalan mengubahnya adalah membuka form transaksi lewat
@@ -3334,6 +3345,12 @@ function _skp_simpan_periode(PDO $pdo, int $pid, int $trxId, ?array $skp, array 
     if (!in_array((string) ($skp['status'] ?? ''), ['draft', 'rejected'], true)) return '';
     if (!_skp_pemilik($pdo, $pid, $skp, $src)) return '';
     if (!empty($src['is_bundle']) || !_skp_komponen_tunggal($pdo, $pid, $skp, $trxId)) return '';
+    // Gudang berharga bertahap menulis jadwal harganya, bukan satu harga.
+    $bertahap = ($skp['doc_type'] ?? '') === 'sks' ? skp_tahap_kiriman() : null;
+    if ($bertahap) return _skp_simpan_periode_tahap($pdo, $pid, $trxId, $skp, $src, $bertahap);
+    // Saklarnya baru dimatikan: jadwal harga lamanya dilepas dan nilainya
+    // dihitung ulang, walau tanggal dan harganya tidak ikut diganti.
+    $lepasTahap = skp_tahap_aktif(json_decode((string) ($skp['detail_json'] ?? ''), true));
 
     $mulai   = trim((string) post('p_start_date', ''));
     $selesai = trim((string) post('p_end_date', ''));
@@ -3378,8 +3395,8 @@ function _skp_simpan_periode(PDO $pdo, int $pid, int $trxId, ?array $skp, array 
     // Pembandingnya angka nego yang tampil di formulir, bukan override_amount:
     // kolom itu sering terisi walau tidak ada nego, sehingga menyimpan formulir
     // tanpa mengubah apa pun dulu tetap menghitung ulang nilai kontraknya.
-    $negoLama = round((float) clara_nego_trx($src));
-    if ((string) $src['start_date'] === $mulai
+    $negoLama = $lepasTahap ? 0.0 : round((float) clara_nego_trx($src));
+    if (!$lepasTahap && (string) $src['start_date'] === $mulai
         && (string) $src['end_date'] === $selesai
         && round((float) ($src['unit_rate'] ?? 0)) === round($tarif)
         && (int) ($src['contract_months'] ?? 0) === (int) ($trx['contract_months'] ?? 0)
@@ -3402,6 +3419,7 @@ function _skp_simpan_periode(PDO $pdo, int $pid, int $trxId, ?array $skp, array 
     // Nol wajar bila tarifnya memang dikosongkan: nilainya datang dari Total
     // Biaya Sewa yang diketik, bukan dari perkalian tarif.
     if ($hitung <= 0 && $totalKetik <= 0) { flash('Masa sewa & harga itu menghasilkan nilai nol — tidak ada yang diubah.'); return ''; }
+    if ($lepasTahap) skp_tahap_simpan($pdo, $pid, $trxId, []);
 
     // Nilai yang berlaku: angka yang diketik bila ada, kalau tidak hasil hitung.
     //
@@ -3478,6 +3496,73 @@ function _skp_simpan_periode(PDO $pdo, int $pid, int $trxId, ?array $skp, array 
         ? ' Income tetap di luar laporan sampai client menandatangani.'
         : ' Alokasi income diperbarui mengikuti angka baru.';
     return $pesan;
+}
+
+/**
+ * Harga bertahap pada dokumen gudang yang bersumber transaksi. Suratnya menyebut
+ * masa sewa yang utuh; transaksinya memuat bagian yang dicatat sebagai income,
+ * lengkap dengan jadwal harganya.
+ */
+function _skp_simpan_periode_tahap(PDO $pdo, int $pid, int $trxId, array $skp, array $src, array $h): string
+{
+    if ($h['galat']) {
+        flash('Harga bertahapnya belum lengkap: ' . implode(', ', $h['galat']) . '. Masa sewa & harga di transaksinya belum diubah.');
+        return '';
+    }
+    [$mulai, $selesai] = skp_tahap_tanggal_post();
+    $c = skp_tahap_catat($h, (string) (skp_tahap_dari_post()['catat_mulai'] ?? ''));
+    $sidik = static fn(array $steps) => array_map(static fn($t) => [$t['from'], round((float) $t['amount'])], $steps);
+    if ((string) $src['start_date'] === $c['mulai'] && (string) $src['end_date'] === $c['selesai']
+        && round((float) $src['final_amount']) === round($c['total']) && ($src['billing_method'] ?? '') === 'spread'
+        && $sidik(AllocationService::priceSteps($pdo, $trxId)) === $sidik($c['steps'])
+        && (string) $skp['start_date'] === $mulai && (string) $skp['end_date'] === $selesai
+        && round((float) $skp['total_amount']) === round($h['total'])) return '';
+
+    $cr = ($src['cycle_recognition'] ?? '') === 'cycle_end' ? 'cycle_end' : 'cycle_start';
+    $trx = array_merge($src, [
+        'start_date' => $c['mulai'], 'end_date' => $c['selesai'], 'unit_rate' => $c['tarif'],
+        'contract_months' => $c['bulan'], 'pricing_type' => 'monthly', 'period_key' => substr($c['mulai'], 0, 7),
+        'total_calculated' => $c['total'], 'override_amount' => $c['total'], 'final_amount' => $c['total'],
+        'billing_method' => 'spread', 'cycle_recognition' => $cr, 'recurring_flag' => 1, 'prorata_kalender' => 0,
+    ]);
+    $kol = ['start_date', 'end_date', 'unit_rate', 'contract_months', 'pricing_type', 'period_key', 'total_calculated',
+            'override_amount', 'final_amount', 'billing_method', 'cycle_recognition', 'recurring_flag', 'prorata_kalender'];
+    $ikutTtd = ttd_wajib_untuk($pdo, (string) ($src['created_at'] ?? ''));
+    $pdo->beginTransaction();
+    try {
+        $pdo->prepare('UPDATE transactions SET ' . implode(', ', array_map(static fn($k) => "$k = ?", $kol))
+                . ', updated_by = ? WHERE id = ? AND property_id = ?')
+            ->execute([...array_map(static fn($k) => $trx[$k], $kol), clara_pelaku(), $trxId, $pid]);
+        skp_tahap_simpan($pdo, $pid, $trxId, $c['steps']);
+        // Nominal per bulan ditentukan tahapnya, jadi ketikan lama dilepas.
+        AllocationService::simpanMonthOverrides($pdo, $pid, $trxId, [], clara_pelaku(), true);
+        if ($ikutTtd) {
+            $pdo->prepare('DELETE FROM transaction_allocations WHERE transaction_id = ? AND property_id = ?')->execute([$trxId, $pid]);
+        } else {
+            AllocationService::saveAllocations($pdo, $trxId, $trx);
+        }
+        $pdo->prepare("UPDATE skp_documents SET start_date = ?, end_date = ?, unit_rate = ?, total_amount = ?, billing_method = 'spread',
+                              cycle_recognition = ?, recurring_flag = 1, prorata_kalender = 0, recognition_json = NULL
+                        WHERE id = ? AND property_id = ? AND status <> 'signed'")
+            ->execute([$mulai, $selesai, $h['tahap'][0]['sebulan'], $h['total'], $cr, (int) $skp['id'], $pid]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        error_log('simpan harga bertahap gagal (skp=' . (int) $skp['id'] . '): ' . $e->getMessage());
+        flash('Harga bertahapnya gagal disimpan ke transaksi, jadi tidak ada yang diubah. Coba simpan lagi.');
+        return '';
+    }
+    audit($pdo, 'update', 'transactions', (string) $trxId, [
+        'dari_skp' => (int) $skp['id'], 'start_date' => $c['mulai'], 'end_date' => $c['selesai'],
+        'final_amount' => $c['total'], 'tahap' => $c['steps'],
+    ], [
+        'start_date' => (string) $src['start_date'], 'end_date' => (string) $src['end_date'],
+        'unit_rate' => (float) ($src['unit_rate'] ?? 0), 'final_amount' => (float) ($src['final_amount'] ?: $src['total_calculated']),
+    ]);
+    return 'Harga bertahap tersimpan: '
+        . implode(', ', array_map(static fn($t) => $t['label'] . ' ' . money($t['sebulan']) . ' per bulan', $h['tahap']))
+        . '. Total sewa ' . $h['lama'] . ' ' . money($h['total']) . '.'
+        . ($ikutTtd ? ' Income masuk laporan setelah client tanda tangan.' : ' Income tiap bulannya sudah mengikuti.');
 }
 
 /**
@@ -3616,7 +3701,7 @@ function _skp_fields_dari_post(string $docType): array
         'seating_area'  => trim((string) post('seating_area', '')) !== '' ? (float) str_replace(',', '.', (string) post('seating_area')) : null,
         'produk'        => trim((string) post('produk')) ?: null,
         'status_sewa'   => post('status_sewa') ?: 'Baru',
-        'deposit_amount'=> (float) post('deposit_raw', 0),
+        'deposit_amount'=> $docType === 'sks' ? skp_deposit_dari_post() : (float) post('deposit_raw', 0),
         // Sudah disetor di kontrak sebelumnya → dicetak di surat, tapi di luar Grand Total.
         'deposit_paid'  => post('deposit_paid') ? 1 : 0,
         // Centang di atas hanya bisa bilang SUDAH, tidak bisa bilang KAPAN —
@@ -3670,7 +3755,7 @@ function _skp_fields_dari_post(string $docType): array
  */
 function _skp_mandiri_dari_post(PDO $pdo, int $pid, string $modKind, ?array $asal): array
 {
-    return [
+    $f = [
         'module'       => $modKind,
         'client_id'    => (int) post('s_client_id') ?: null,
         'contact_id'   => (int) post('s_contact_id') ?: null,
@@ -3702,12 +3787,23 @@ function _skp_mandiri_dari_post(PDO $pdo, int $pid, string $modKind, ?array $asa
         // bulanan (Gudang). Kotaknya memang hanya muncul di sana.
         'prorata_kalender'  => post('s_prorata_kalender') ? 1 : 0,
     ];
+    // Gudang berharga bertahap: nilai dan pencatatan incomenya turun dari
+    // tahapnya, bukan dari kotak harga yang sedang disembunyikan.
+    if ($modKind === 'gudang' && ($h = skp_tahap_kiriman())) {
+        $f = array_merge($f, [
+            'unit_rate' => (float) ($h['tahap'][0]['sebulan'] ?? 0), 'total_amount' => $h['total'],
+            'billing_method' => 'spread', 'recurring_flag' => 1, 'prorata_kalender' => 0, 'recognition_json' => null,
+            'detail_json' => json_encode(skp_detail_from_post('sks'), JSON_UNESCAPED_UNICODE),
+        ]);
+    }
+    return $f;
 }
 
 /** Sumber data dokumen mandiri menurut kiriman formulirnya, bukan yang tersimpan. */
 function _skp_sumber_dari_post(PDO $pdo, int $pid, string $modKind, ?array $asal): array
 {
-    return skp_standalone_src($pdo, $pid, $modKind, _skp_mandiri_dari_post($pdo, $pid, $modKind, $asal) + ['deposit_amount' => post('deposit_raw', 0)]);
+    return skp_standalone_src($pdo, $pid, $modKind, _skp_mandiri_dari_post($pdo, $pid, $modKind, $asal)
+        + ['deposit_amount' => $modKind === 'gudang' ? skp_deposit_dari_post() : post('deposit_raw', 0)]);
 }
 
 /**
@@ -3795,7 +3891,8 @@ function skp_save(PDO $pdo): void
     $sFields = [];
     if ($standalone) {
         $sFields = _skp_mandiri_dari_post($pdo, $pid, $modKind, $asalRow);
-        $src = skp_standalone_src($pdo, $pid, $modKind, array_merge($sFields, ['deposit_amount' => post('deposit_raw', 0)]));
+        $src = skp_standalone_src($pdo, $pid, $modKind, array_merge($sFields,
+            ['deposit_amount' => $modKind === 'gudang' ? skp_deposit_dari_post() : post('deposit_raw', 0)]));
         // Tanggalnya boleh saja baru diubah di pengiriman ini — bulan yang tidak
         // lagi dicakup dibuang sebelum apa pun menyimpannya.
         $sFields['recognition_json'] = _skp_akui_sesuai_periode($sFields['recognition_json'] ?? null, $src);
@@ -3844,6 +3941,10 @@ function skp_save(PDO $pdo): void
     $siup = trim((string) post('siup_no')) ?: null;
     $fields = _skp_fields_dari_post($docType);
     $fields = array_merge($fields, $sFields);
+    if ($docType === 'sks' && !$standalone) {
+        [$tglA, $tglB] = skp_tahap_tanggal_post();
+        $src = skp_tahap_sumber($src, ['detail_json' => $fields['detail_json'], 'start_date' => $tglA, 'end_date' => $tglB]);
+    }
     $uname = clara_pelaku();
     // Nomor identitas wajib sebelum submit approval (KTP/NPWP/SIUP).
     $missNum = [];
@@ -3860,6 +3961,7 @@ function skp_save(PDO $pdo): void
     if ($clientEfektif <= 0) $missNum[] = 'Client (ketik namanya lalu PILIH dari daftar)';
     if (!$ktp)  $missNum[] = 'Nomor KTP';
     if (!$npwp) $missNum[] = 'Nomor NPWP';
+    if (!empty($src['tahap']) && ($galatTahap = skp_tahap_halangan($pdo, $pid, $src, $clientEfektif, $trxId, $id))) $missNum[] = $galatTahap;
     // Pembagian income harus PAS dengan nilai kontrak — kurang atau lebih
     // sedikit pun membuat laporan per PIC tidak lagi berjumlah sama dengan
     // pendapatan properti. Acuannya nilai sumber, bukan angka yang diketik.
@@ -3908,7 +4010,7 @@ function skp_save(PDO $pdo): void
         }
     }
     if ($bagi) {
-        $acuanBagi = round((float) ($src['final_amount'] ?: $src['total_calculated']));
+        $acuanBagi = round((float) ($src['catat']['total'] ?? ($src['final_amount'] ?: $src['total_calculated'])));
         $jumlahBagi = round(array_sum(array_column($bagi, 'amount')));
         if ($jumlahBagi !== $acuanBagi) {
             $selisih = $acuanBagi - $jumlahBagi;
@@ -4082,6 +4184,15 @@ function _skp_salin_tahap(PDO $pdo, int $pid, ?int $offerId, int $trxId): int
 
 function _skp_create_transaction(PDO $pdo, array $skp, array $src, int $pid, ?array $item = null): int
 {
+    // Harga bertahap: transaksinya memuat bagian yang dicatat, bukan selalu
+    // seluruh masa sewa di suratnya.
+    $tahapCatat = !$item && !empty($src['catat']['steps']) ? $src['catat'] : null;
+    if ($tahapCatat) {
+        $src = array_merge($src, [
+            'start_date' => $tahapCatat['mulai'], 'end_date' => $tahapCatat['selesai'], 'contract_months' => $tahapCatat['bulan'],
+            'unit_rate' => $tahapCatat['tarif'], 'final_amount' => $tahapCatat['total'], 'total_calculated' => $tahapCatat['total'],
+        ]);
+    }
     $start  = (string) $src['start_date'];
     $end    = (string) $src['end_date'];
     $months = (int) ($src['contract_months'] ?? 1);
@@ -4149,6 +4260,7 @@ function _skp_create_transaction(PDO $pdo, array $skp, array $src, int $pid, ?ar
     foreach ($trx as $k => $v) $vals[':' . $k] = $v;
     $pdo->prepare('INSERT INTO transactions (' . implode(', ', $cols) . ') VALUES (' . implode(', ', $ph) . ')')->execute($vals);
     $tid = (int) $pdo->lastInsertId();
+    if ($tahapCatat) skp_tahap_simpan($pdo, $pid, $tid, $tahapCatat['steps']);
     // Nominal pengakuan per bulan yang sudah ditentukan di dokumen Gudang/Media
     // diteruskan sebagai nominal bulanan khusus transaksinya. Yang membangun
     // alokasinya (_skp_bangun_alokasi) membaca simpanan ini sendiri, jadi cukup
@@ -4297,6 +4409,11 @@ function skp_approve(PDO $pdo): void
     if (!$src) { flash('Sumber (penawaran/transaksi) tidak ditemukan.'); redirect_to('skp'); }
     if ($standalone && (empty($src['client_id']) || empty($src['start_date']) || empty($src['end_date']))) {
         flash('Data sewa belum lengkap (client &amp; periode wajib) — minta sales melengkapi dulu.');
+        redirect_to('skp_form', ['id' => $id]);
+    }
+    if (($skp['doc_type'] ?? '') === 'sks') $src = skp_tahap_sumber($src, $skp);
+    if (!empty($src['tahap']) && ($galatTahap = skp_tahap_halangan($pdo, $pid, $src, (int) $src['client_id'], (int) $skp['transaction_id'], $id))) {
+        flash('Dokumen belum bisa disetujui. ' . $galatTahap . '. Kembalikan ke pembuatnya untuk dibetulkan.');
         redirect_to('skp_form', ['id' => $id]);
     }
 
@@ -4462,7 +4579,7 @@ function skp_approve(PDO $pdo): void
             (string) ($src['end_date'] ?? '')
         ),
         // Jadwal harga bertahap ikut dibekukan supaya cetakan ulang tidak berubah.
-        'tahap_harga' => AllocationService::priceSteps($pdo, (int) ($skp['transaction_id'] ?? 0), (int) ($skp['offer_id'] ?? 0)),
+        'tahap_harga' => $src['catat']['steps'] ?? AllocationService::priceSteps($pdo, (int) ($skp['transaction_id'] ?? 0), (int) ($skp['offer_id'] ?? 0)),
         // Paraf tahap-tahap sebelum persetujuan akhir ikut dibekukan, supaya
         // dokumen yang diserahkan ke client menyebut siapa yang memeriksanya —
         // dan tetap menyebut nama yang sama walau alurnya nanti diubah.
@@ -4479,10 +4596,11 @@ function skp_approve(PDO $pdo): void
         // supaya cetakannya tidak berubah walau template diedit setelahnya.
         'doc_type' => (string) ($skp['doc_type'] ?? 'skp'),
         'detail'   => json_decode((string) ($skp['detail_json'] ?? ''), true) ?: [],
-        'tpl'      => skp_template($pdo, $pid, skp_doc_module((string) ($skp['doc_type'] ?? 'skp'))),
+        'tpl'      => skp_template($pdo, $pid, skp_doc_module((string) ($skp['doc_type'] ?? 'skp')), !empty($src['tahap']) ? 'bertahap' : ''),
         'npwp_no'  => $src['npwp'] ?? null,
         'doc_date' => date('Y-m-d'),
     ];
+    if (!empty($src['tahap'])) $snapshot['tahap'] = array_diff_key($src['tahap'], ['siklus' => 1, 'galat' => 1]);
 
     // Persetujuan inilah yang melahirkan transaksi — dan karenanya income. Bila
     // kesepakatan yang sama sudah punya transaksi (mis. sudah diinput manual
@@ -4509,7 +4627,7 @@ function skp_approve(PDO $pdo): void
     foreach ($akanDibuat as [$modDibuat, $kodeDibuat]) {
         $kembar = transaksi_kembar(
             $pdo, $pid, $modDibuat, $kodeDibuat, ((int) $src['client_id']) ?: null,
-            (string) $src['start_date'], (string) $src['end_date']
+            (string) ($src['catat']['mulai'] ?? $src['start_date']), (string) $src['end_date']
         );
         if (!$kembar) continue;
         flash('Dokumen TIDAK disetujui — kesepakatan ini sudah punya transaksi. '
@@ -5296,7 +5414,72 @@ function _skp_kirim_pdf(array $ctx, string $docType, string $namaBerkas, string 
             empty($PARAF_OVERLAY),
         ];
     };
-    clara_kirim_pdf_rapi($render, $namaBerkas);
+    // Surat gudang bertahap menyebut harga di atas dan deposit di butir terakhir,
+    // jadi diusahakan terbaca di satu halaman seperti surat kertasnya.
+    $satu = $docType === 'sks' && skp_tahap_aktif($ctx['d']['detail'] ?? null);
+    clara_kirim_pdf_rapi($render, $namaBerkas, $satu ? [1, 2, 3, 4] : [1, 2, 3], $satu ? 1.0 : 0.45);
+}
+
+/**
+ * Contoh surat gudang di halaman Template Dokumen: teksnya dari isian template
+ * yang belum disimpan, penyewa dan angkanya contoh. Tidak menyentuh basis data.
+ */
+function skp_contoh_gudang(int $pid, array $tplRow): void
+{
+    $tpl      = skp_template_isi($tplRow);
+    $bertahap = ($tplRow['unit_type'] ?? '') === 'bertahap';
+    $mulai    = new DateTimeImmutable('first day of next month');
+    $selesai  = clara_tambah_bulan($mulai, $bertahap ? 60 : 1)->modify('-1 day');
+    $src = [
+        'start_date' => $mulai->format('Y-m-d'), 'end_date' => $selesai->format('Y-m-d'),
+        'location_name' => 'P3 M1 No. 1', 'area_sqm' => 50, 'brand_name' => 'Contoh Toko',
+        'business_type' => 'F&B', 'deposit_amount' => $bertahap ? 0 : 5000000,
+    ];
+    $detail = skp_detail_defaults($tpl, 'sks', $src, ['total' => 5000000]);
+    $detail['lokasi_tenant'] = 'Lantai 1';
+    $detail['rows'][0] = ['harga_m2' => 100000, 'harga_bulan' => 5000000] + $detail['rows'][0];
+    $tahap = null;
+    if ($bertahap) {
+        $detail['tahap'] = ['aktif' => 1, 'deposit_persen' => 10, 'catat_mulai' => '', 'daftar' => [
+            ['sampai' => 24, 'dasar' => 'diskon', 'diskon' => 20, 'm2' => 0, 'bulan' => 0],
+            ['sampai' => 60, 'dasar' => 'diskon', 'diskon' => 10, 'm2' => 0, 'bulan' => 0],
+        ]];
+        $tahap  = skp_tahap_hitung($detail, $src['start_date'], $src['end_date']);
+        $detail = skp_tahap_terapkan($detail, $tahap);
+    }
+    $total   = (float) ($tahap['total'] ?? 5000000);
+    $deposit = $bertahap ? round($total / 10) : 5000000.0;
+    $d = [
+        'company_name' => 'PT. CONTOH PENYEWA', 'cp_name' => 'Nama Penanggung Jawab', 'address' => 'Balikpapan',
+        'phone' => '0812 0000 0000', 'npwp' => null, 'siup' => null, 'ktp_pj' => null,
+        'business_type' => $src['business_type'], 'brand_name' => $src['brand_name'], 'produk' => $src['brand_name'],
+        'location' => $src['location_name'], 'floor' => null, 'area' => $src['area_sqm'],
+        'is_bundle' => 0, 'bundle_items' => [], 'attachments' => [], 'paraf' => [],
+        'start_date' => $src['start_date'], 'end_date' => $src['end_date'],
+        'days' => _skp_days($src['start_date'], $src['end_date']),
+        'amounts' => _skp_amounts($total, 0.0, $deposit), 'deposit_amount' => $deposit,
+        'sales' => 'Nama Sales', 'property_name' => current_property()['name'] ?? '',
+        'doc_type' => 'sks', 'detail' => $detail, 'tahap' => $tahap, 'tpl' => $tpl, 'doc_date' => date('Y-m-d'),
+    ];
+    $skp = [
+        'id' => 0, 'skp_no' => null, 'doc_type' => 'sks', 'status' => 'draft', 'property_id' => $pid,
+        'offer_id' => null, 'transaction_id' => null, 'approved_by' => null, 'sign_method' => null,
+        'sign_name' => null, 'sign_token' => null, 'signature_data' => null, 'signed_at' => null,
+    ];
+    try {
+        _skp_kirim_pdf([
+            'skp' => $skp, 'd' => $d, 'a' => $d['amounts'], 'PRATINJAU' => true,
+            'rp'  => fn($v) => 'Rp ' . number_format((float) $v, 0, ',', '.'),
+            'chk' => fn($b) => $b ? '■' : '□',
+        ], 'sks', 'pratinjau-template', 'CONTOH');
+    } catch (Throwable $e) {
+        // Pratinjau tidak boleh menjatuhkan halaman pengaturan.
+        while (ob_get_level() > 0) ob_end_clean();
+        http_response_code(200);
+        header('Content-Type: text/html; charset=utf-8');
+        echo '<!doctype html><meta charset="utf-8"><div style="font:13px sans-serif;padding:16px;color:#b91c1c">'
+           . 'Pratinjau gagal dibuat: ' . h($e->getMessage()) . '</div>';
+    }
 }
 
 function skp_print(PDO $pdo): void

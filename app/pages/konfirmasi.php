@@ -7,6 +7,7 @@
  *     direvisi, dibaca dari catatan aslinya, jadi angkanya ikut bertambah;
  *   - apakah client yang sama sudah punya dokumen di unit & tanggal itu.
  */
+require_once __DIR__ . '/skp_tahap.php';
 
 /** Bagian formulir yang disinggung sebuah alasan. Satu alasan boleh menyinggung beberapa. */
 function konfirmasi_kategori(string $teks, string $jenis = ''): array
@@ -86,15 +87,22 @@ function konfirmasi_cek(PDO $pdo): void
                 AND NOT EXISTS (SELECT 1 FROM skp_documents s
                                  WHERE (s.transaction_id = t.id OR s.id = t.skp_id)
                                    AND ((? > 0 AND s.id = ?) OR (? > 0 AND s.offer_id = ?)))
-              ORDER BY t.start_date LIMIT 12"
+              -- Client lain lebih dulu, supaya bentrok tidak tertutup deretan
+              -- transaksi bulanan milik client yang sama.
+              ORDER BY t.client_id = ?, t.start_date LIMIT 12"
         );
-        $st->execute(array_merge([$pid], $kode, [$selesai, $mulai, $trxId, $skpId, $skpId, $offerId, $offerId]));
+        $st->execute(array_merge([$pid], $kode, [$selesai, $mulai, $trxId, $skpId, $skpId, $offerId, $offerId, $client]));
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $sama = $client > 0 && (int) $r['client_id'] === $client;
             $hasil[$sama ? 'dobel' : 'bentrok'][] = [
                 'nama' => 'Transaksi #' . $r['id'], 'client' => klien_teks($r['brand_name'], $r['company_name']), 'unit' => unit_nama($r['master_code'], $pid),
                 'mulai' => $r['start_date'], 'selesai' => $r['end_date'], 'pic' => $r['pic'],
             ];
+        }
+        // Surat gudang berharga bertahap boleh melewati bulan yang sudah tercatat;
+        // formulirnya lalu mencatat income sesudah bulan-bulan itu.
+        if ($client > 0 && getv('tahap') && count($kode) === 1) {
+            $hasil['tercatat'] = skp_tahap_tercatat($pdo, $pid, $client, $kode[0], $mulai, $selesai, $trxId, $skpId);
         }
         if ($client > 0) {
             // Penawaran yang masih berjalan. Yang sudah deal terwakili transaksinya.

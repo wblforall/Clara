@@ -258,6 +258,14 @@ $skpHasQr = !empty($skp['sign_token']) || !empty($PRATINJAU);
 .skpdoc.kertas table.harga td { background: #D9E2F3; border: 0.6pt solid #000; padding: 6px 7px; font-size: 9.5pt; line-height: 1.45; vertical-align: middle; font-family: carlito, sans-serif; }
 .skpdoc.kertas table.harga td.n { text-align: center; }
 .skpdoc.kertas table.harga td.ket { text-align: left; }
+/* Surat gudang berharga bertahap: "Rp" rata kiri dan angkanya rata kanan, tanpa
+   garis di antaranya, seperti di surat kertasnya. */
+.skpdoc.bertahap table.idn td.l { white-space: nowrap; }
+.skpdoc.kertas table.tahap td.n { padding: 5px 3px; }
+.skpdoc.kertas table.tahap td.rp { border-right: none; padding: 5px 0 5px 4px; text-align: left; width: 6mm; }
+.skpdoc.kertas table.tahap td.nom { border-left: none; padding: 5px 4px 5px 0; text-align: right; white-space: nowrap; }
+.skpdoc.kertas table.tahap td.masa { width: 17mm; }
+.skpdoc.kertas table.tahap td.ket { padding: 4px 4px; font-size: 9pt; line-height: 1.3; }
 .skpdoc.kertas .kaki { font-style: italic; font-weight: bold; font-size: 10pt; margin: 4px 0 12px; }
 .skpdoc.kertas .bayar { font-weight: bold; margin: 8px 0 0; }
 .skpdoc.kertas p.judul-aturan { margin-top: 16px; }
@@ -323,7 +331,7 @@ $skpUkuranTtd = $skpDocType === 'sks'
 ?>
 <style>.skpdoc table.sign td, .skpdoc .tgl-surat { font-size: <?= $skpUkuranTtd ?>; }</style>
 <?= skp_css_potong((int) ($POTONG ?? 0)) ?>
-<div class="skpdoc<?= $skpDocType === 'sks' ? ' kertas' : '' ?>">
+<div class="skpdoc<?= $skpDocType === 'sks' ? ' kertas' . (skp_tahap_aktif($d['detail'] ?? null) ? ' bertahap' : '') : '' ?>">
     <div class="doc-title"<?= $skpDocType === 'sks' ? ' style="font-weight:bold;text-decoration:underline"' : '' ?>><?= $h(skp_doc_heading($skpDocType, $skpTpl)) ?></div>
     <?php if ($skpDocType === 'sks'): ?>
     <div class="doc-sub" style="font-weight:bold"><?= $h($d['property_name'] ?? '') ?></div>

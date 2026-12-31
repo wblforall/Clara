@@ -368,6 +368,12 @@ body.fb-kal .flatpickr-day{font-size:15.5px;height:40px;line-height:40px;max-wid
 }
 
 /* ── Lebar sedang ────────────────────────────────────────────────────── */
+/* Harga bertahap gudang */
+#tahap-tabel{margin-top:15px}.fb #tahap-tabel td{vertical-align:top}
+.th-tgl{display:block;font-size:13.5px;color:var(--fb-redup);margin-top:4px;line-height:1.3}.th-tgl:empty{display:none}
+.fb-in.diam,.fb-tb .fb-in.diam{background:var(--fb-kunci);border-color:var(--fb-kunci-g)}.fb-in.diam>u{display:none}.fb-tb .fb-in.diam>select{color:var(--fb-teks2);opacity:1;padding-right:8px!important}
+#skp-tahap .fb-psn+.fb-grid{margin-top:15px}
+
 @media(max-width:1439px){.fb-main,.app .fb-main{grid-template-columns:minmax(0,1fr) 296px;gap:20px}.fb-nav button{padding:0 10px;gap:10px}.fb-g{padding-left:20px;padding-right:20px}.fb-pr{padding-left:20px;padding-right:20px}.fb-grid{gap:16px 20px}}
 @media(max-width:1180px){
   .fb-main,.app .fb-main{grid-template-columns:minmax(0,1fr);max-width:860px;margin:0 auto;padding-bottom:104px}

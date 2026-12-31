@@ -230,8 +230,11 @@ function offer_ppn_tarif(array $tpl): float
  */
 function offer_template_list(PDO $pdo, int $propertyId, string $module = 'cl'): array
 {
+    // Template gudang berharga bertahap dipakai Surat Konfirmasi Sewa Gudang
+    // saja, jadi tidak ikut ditawarkan di formulir penawaran.
     $st = $pdo->prepare("SELECT * FROM offer_templates
                           WHERE property_id = ? AND module = ? AND status = 'active'
+                            AND NOT (module = 'gudang' AND unit_type = 'bertahap')
                           ORDER BY name ASC, id ASC");
     $st->execute([$propertyId, _tpl_module($module)]);
     return array_map('_offer_template_norm', $st->fetchAll(PDO::FETCH_ASSOC) ?: []);
@@ -3698,7 +3701,7 @@ function offer_templates_page(PDO $pdo): void
         <div class="panel" style="margin-top:12px">
             <p class="muted" style="margin-top:0"><?= _tpl_module_help($module) ?></p>
             <table class="data" style="width:100%">
-                <thead><tr><th>Nama</th><th>Bentuk</th><th>PPN</th><th>Tipe Unit</th><th>DP</th><th>Fasilitas / Media / Bayar / Ketentuan</th><th>Status</th><th></th></tr></thead>
+                <thead><tr><th>Nama</th><th>Bentuk</th><th>PPN</th><th><?= $module === 'gudang' ? 'Dipakai untuk' : 'Tipe Unit' ?></th><th>DP</th><th>Fasilitas / Media / Bayar / Ketentuan</th><th>Status</th><th></th></tr></thead>
                 <tbody>
                 <?php foreach ($tpls as $t): ?>
                     <tr>
@@ -3706,7 +3709,7 @@ function offer_templates_page(PDO $pdo): void
                             <?php if (!empty($t['is_default'])): ?><br><span class="badge" style="background:#ccfbf1;color:#0f766e">bawaan</span><?php endif; ?></td>
                         <td><?= ($t['layout'] ?? 'tabel') === 'rincian' ? 'Daftar bernomor' : 'Tabel harga' ?></td>
                         <td><?= h(rtrim(rtrim(number_format((float) ($t['ppn_persen'] ?? 12), 2, ',', '.'), '0'), ',')) ?>%<?= !empty($t['ppn_rumus']) ? '<br><span class="muted" style="font-size:11px">rumus PMK</span>' : '' ?></td>
-                        <td><?php if (($t['unit_type'] ?? '') === ''): ?><span class="muted">semua</span><?php else: ?><?= h($t['unit_type']) ?><?php endif; ?></td>
+                        <td><?php if ($module === 'gudang'): ?><?= ($t['unit_type'] ?? '') === 'bertahap' ? 'Harga bertahap' : 'Harga tetap' ?><?php elseif (($t['unit_type'] ?? '') === ''): ?><span class="muted">semua</span><?php else: ?><?= h($t['unit_type']) ?><?php endif; ?></td>
                         <td><?= $t['dp_required'] ? 'Dengan DP · ' . h(rtrim(rtrim(number_format((float)$t['dp_months_default'],1,',',''),'0'),',')) . ' bln' : '<span class="muted">Tanpa DP</span>' ?></td>
                         <td class="muted"><?= $n($t['fasilitas_json']) ?> / <?= $n($t['media_json'] ?? '[]') ?> / <?= $n($t['payment_json']) ?> / <?= $n($t['terms_json']) ?></td>
                         <td><?= $t['status'] === 'active' ? '<span style="color:#16a34a">Aktif</span>' : '<span class="muted">Nonaktif</span>' ?></td>
@@ -3766,6 +3769,7 @@ function offer_template_form(PDO $pdo): void
     layout(($t ? 'Edit' : 'Tambah') . ' Template Dokumen',
       function () use ($t, $id, $module, $unitTypes, $val, $lines, $xl, $judul, $bank, $rinci, $pilih) {
         $isCl = $module === 'cl';
+        $bertahap = $module === 'gudang' && ($t['unit_type'] ?? '') === 'bertahap';
         $g = fn(string $k, string $d) => (string) ($t[$k] ?? $d);
         ?>
         <style>
@@ -3852,8 +3856,12 @@ function offer_template_form(PDO $pdo): void
                     <div class="tpl-f lebar"><label>Paragraf Pembuka</label>
                         <textarea name="intro" rows="2" placeholder="Bersama ini kami Manajemen e-Walk dan Pentacity Mall Balikpapan menawarkan &hellip;"><?= $val('intro') ?></textarea></div>
                     <div class="lebar">
+                        <?php if ($bertahap): ?>
+                        <div class="ket">Dipakai otomatis saat <strong>Harga bertahap</strong> dinyalakan di dokumen gudang.</div>
+                        <?php else: ?>
                         <label class="tpl-cek"><input type="checkbox" name="is_default" value="1" <?= !empty($t['is_default']) ? 'checked' : '' ?>>
                             <span>Jadikan template bawaan &mdash; otomatis terpilih saat sales membuat penawaran</span></label>
+                        <?php endif; ?>
                     </div>
                 </div>
             </section>
@@ -3945,8 +3953,8 @@ function offer_template_form(PDO $pdo): void
 
                 <?php if ($module === 'gudang'): ?>
                 <div class="tpl-row"><div class="tpl-f lebar"><label>Bullet Kolom "Keterangan"</label>
-                    <textarea name="x_keterangan" rows="3"><?= $xl('keterangan_default') ?></textarea>
-                    <div class="ket"><code>{periode}</code> <code>{deposit}</code></div></div></div>
+                    <textarea name="x_keterangan" rows="<?= $bertahap ? 6 : 3 ?>"><?= $xl('keterangan_default') ?></textarea>
+                    <div class="ket">1 baris = 1 bullet &middot; <code title="mis. 5 tahun">{lama}</code> <code title="Tanggal mulai s.d selesai">{periode}</code> <code title="Jumlah hari">{hari}</code> <code>{deposit}</code></div></div></div>
                 <?php elseif ($module === 'media'): ?>
                 <div class="tpl-row dua">
                     <div class="tpl-f"><label>Daftar Utilities</label><textarea name="x_utilities" rows="4"><?= $xl('utilities') ?></textarea></div>
@@ -3957,7 +3965,8 @@ function offer_template_form(PDO $pdo): void
 
                 <div class="tpl-row">
                     <div class="tpl-f lebar"><label><?= $module === 'gudang' ? 'Peraturan Sewa' : ($module === 'media' ? 'Catatan Formulir' : 'Ketentuan &amp; Persyaratan') ?></label>
-                        <textarea name="terms" rows="9"><?= $lines('terms_json') ?></textarea></div>
+                        <textarea name="terms" rows="9"><?= $lines('terms_json') ?></textarea>
+                        <?php if ($module === 'gudang'): ?><div class="ket"><code title="Nominal deposit">{deposit}</code> <code title="mis. 10%, dari Deposit di dokumennya">{deposit_persen}</code> <code title="mis. 5 tahun">{lama}</code> &middot; butir yang memuat <code>{deposit}</code> tidak dicetak kalau depositnya kosong.</div><?php endif; ?></div>
                     <div class="tpl-f lebar"><label>Catatan Kaki</label>
                         <textarea name="notes" rows="2"><?= $lines('notes_json') ?></textarea></div>
                 </div>
@@ -4169,7 +4178,7 @@ function _offer_template_dari_post(int $pid, string $module, string $unitType, s
         'name'              => $name,
         'perihal'           => trim((string) post('perihal', '')),
         'intro'             => trim((string) post('intro', '')),
-        'is_default'        => post('is_default') ? 1 : 0,
+        'is_default'        => post('is_default') && $unitType !== 'bertahap' ? 1 : 0,
         'layout'            => post('layout') === 'rincian' ? 'rincian' : 'tabel',
         'gaya_daftar'       => post('gaya_daftar') === 'bullet' ? 'bullet' : 'nomor',
         'gaya_judul'        => post('gaya_judul') === 'romawi' ? 'romawi' : 'aplikasi',
@@ -4230,6 +4239,12 @@ function offer_template_preview(PDO $pdo): void
     $pid    = current_property_id();
     $module = _tpl_module((string) post('module', 'cl'));
     $tplRow = _offer_template_dari_post($pid, $module, (string) post('unit_type', ''), (string) post('name', 'Template'));
+    // Template gudang mengisi Surat Konfirmasi Sewa Gudang, bukan penawaran.
+    if ($module === 'gudang') {
+        require_once __DIR__ . '/skp.php';
+        skp_contoh_gudang($pid, $tplRow);
+        exit;
+    }
     $letter = offer_letter_dari_template(_offer_template_norm($tplRow));
 
     // PIC asli properti ini supaya {PIC} / {WA} / {EMAIL} terlihat terisi.
@@ -4366,7 +4381,8 @@ function offer_template_save(PDO $pdo): void
     $pid = current_property_id();
     $id  = (int) post('id');
     $module   = _tpl_module((string) post('module', 'cl'));
-    $unitType = $module === 'cl' ? trim((string) post('unit_type', '')) : '';
+    $unitType = trim((string) post('unit_type', ''));
+    if ($module !== 'cl' && !($module === 'gudang' && $unitType === 'bertahap')) $unitType = '';
     $name = trim((string) post('name', ''));
     if ($name === '') { flash('Nama template wajib diisi.'); redirect_to('offer_template_form', $id ? ['id' => $id] : ['module' => $module]); }
     // Nama template harus khas — itu yang dibaca sales di dropdown. Tipe unit

@@ -10,6 +10,7 @@
 // kaki, daftar item) ditarik dari Template Dokumen sehingga bisa diubah user —
 // lihat migrasi 044. Isi per dokumen disimpan di skp_documents.detail_json
 // (migrasi 045) dan ikut terkunci ke snapshot saat approve.
+require_once __DIR__ . '/skp_tahap.php';
 
 /** Jenis dokumen untuk sebuah modul transaksi. */
 function skp_doc_type(?string $module): string
@@ -63,6 +64,8 @@ function skp_ukuran_kertas(string $docType): string
  *       client tidak terlihat dimampatkan.
  *   3 = tingkat 1 + huruf 10pt. Masih ukuran surat resmi yang lazim; di
  *       bawah ini tidak pernah dilakukan.
+ *   4 = tingkat 3 + sisa jarak antar bagian dirapatkan. Hanya dipakai surat
+ *       gudang berharga bertahap, yang diusahakan muat satu halaman.
  *
  * Kalau dirapatkan pun tetap tidak muat, suratnya DIBAGI — lihat
  * skp_css_potong(); pembagian tidak pernah digabung dengan pemampatan, sebab
@@ -108,7 +111,7 @@ function skp_css_rapat(int $tingkat): string
 .skpdoc table.sigarea td { height: 21mm; }
 ';
     }
-    if ($tingkat === 3) {
+    if ($tingkat >= 3) {
         // 10pt masih ukuran surat resmi yang lazim (Calibri 10–11pt). Di bawah
         // ini tidak pernah dilakukan — lebih baik suratnya dibagi dua.
         $css .= '
@@ -123,6 +126,17 @@ function skp_css_rapat(int $tingkat): string
 .skpdoc table.sigarea td { height: 20mm; }
 .skpdoc .qrbox { width: 64px; height: 64px; }
 .skpdoc .qrbox img, .skpdoc .qrbox svg { width: 64px !important; height: 64px !important; }
+';
+    }
+    if ($tingkat >= 4) {
+        $css .= '
+.skpdoc.kertas .doc-no { margin-bottom: 4px; }
+.skpdoc.kertas p { margin-top: 2px; margin-bottom: 2px; }
+.skpdoc.kertas .just { margin: 2px 0 3px; }
+.skpdoc.kertas p.judul-aturan { margin-top: 4px; }
+.skpdoc.kertas .bayar { margin: 4px 0 0; }
+.skpdoc .tgl-surat { margin-top: 4px; }
+.skpdoc table.sign { margin-top: 2px; }
 ';
     }
     return '<style>' . $css . '</style>';
@@ -223,12 +237,20 @@ function skp_doc_heading(string $docType, array $tpl = []): string
 /**
  * Template dokumen milik sebuah modul (default properti). Query langsung supaya
  * halaman SKP tidak perlu memuat seluruh offers.php.
+ *
+ * $jenis 'bertahap' = surat gudang berharga bertahap, yang butir keterangan dan
+ * peraturannya berbeda. Kalau template itu tidak ada, dipakai template biasanya.
  */
-function skp_template(PDO $pdo, int $pid, string $module): array
+function skp_template(PDO $pdo, int $pid, string $module, string $jenis = ''): array
 {
-    $st = $pdo->prepare("SELECT * FROM offer_templates WHERE property_id=? AND module=? AND unit_type='' AND status='active' LIMIT 1");
-    $st->execute([$pid, $module]);
-    $t = $st->fetch() ?: [];
+    $st = $pdo->prepare("SELECT * FROM offer_templates WHERE property_id=? AND module=? AND unit_type IN ('', ?) AND status='active' ORDER BY unit_type = ? DESC, id LIMIT 1");
+    $st->execute([$pid, $module, $jenis, $jenis]);
+    return skp_template_isi($st->fetch() ?: []);
+}
+
+/** Isi template dari satu baris offer_templates, tersimpan maupun belum. */
+function skp_template_isi(array $t): array
+{
     $arr = fn(string $k) => json_decode((string) ($t[$k] ?? '[]'), true) ?: [];
     // Judul kolom tabel diambil dari Template Dokumen yang sama dengan yang
     // dipakai Surat Penawaran. Sebelumnya Surat Konfirmasi Sewa Gudang menulis
@@ -282,6 +304,8 @@ function skp_fill(string $text, array $v): string
         '{total}'   => $v['total'] ?? '',
         '{ppn}'     => $v['ppn'] ?? '',
         '{grand}'   => $v['grand'] ?? '',
+        '{lama}'    => $v['lama'] ?? '',
+        '{deposit_persen}' => $v['deposit_persen'] ?? '',
     ]);
 }
 
@@ -309,6 +333,7 @@ function skp_detail_defaults(array $tpl, string $docType, array $src, array $amt
         $ket = $mulai === '' ? [] : array_map(
             fn($b) => skp_fill((string) $b, [
                 'periode' => $periode, 'hari' => $hari,
+                'lama'    => skp_tahap_lama(count(skp_tahap_siklus($mulai, $selesai))),
                 'deposit' => money((float) ($src['deposit_amount'] ?? 0)),
             ]),
             $tpl['extra']['keterangan_default'] ?? []
@@ -389,7 +414,7 @@ function skp_detail_from_post(string $docType): array
                 'keterangan'  => trim((string) ($r['keterangan'] ?? '')),
             ];
         }
-        return [
+        $detail = [
             'ket_tpl'       => json_decode((string) post('d_ket_tpl', '[]'), true) ?: [],
             'nama_toko'     => trim((string) post('d_nama_toko', '')),
             'lokasi_tenant' => trim((string) post('d_lokasi_tenant', '')),
@@ -397,6 +422,13 @@ function skp_detail_from_post(string $docType): array
             'lokasi_gudang' => trim((string) post('d_lokasi_gudang', '')),
             'rows'          => $rows,
         ];
+        // Harga bertahap: rincian tiap gudang diisi dari hitungan tahapnya,
+        // bukan dari angka kiriman, supaya keduanya tidak bisa berbeda.
+        if ($tahap = skp_tahap_dari_post()) {
+            $detail['tahap'] = $tahap;
+            $detail = skp_tahap_terapkan($detail, skp_tahap_hitung($detail, ...skp_tahap_tanggal_post()));
+        }
+        return $detail;
     }
 
     if ($docType === 'fu') {
@@ -536,6 +568,18 @@ function skp_detail_form(string $docType, array $d, bool $editable, array $srcHa
         </div>
 
         <?php $harga('gudang'); ?>
+        <?php if (skp_tahap_aktif($d)): ?>
+        <?php /* Tampilan lama tidak punya isian tahap. Datanya ikut dikirim apa
+                 adanya supaya menyimpan dari sini tidak menghapusnya. */ ?>
+        <input type="hidden" name="tahap_aktif" value="1">
+        <input type="hidden" name="tahap_deposit_persen" value="<?= h(angka($d['tahap']['deposit_persen'] ?? 0)) ?>">
+        <input type="hidden" name="tahap_catat_mulai" value="<?= h((string) ($d['tahap']['catat_mulai'] ?? '')) ?>">
+        <?php foreach (array_values((array) ($d['tahap']['daftar'] ?? [])) as $i => $t): foreach (['sampai', 'dasar', 'diskon', 'm2', 'bulan'] as $k): ?>
+        <input type="hidden" name="tahap[<?= $i ?>][<?= $k ?>]" value="<?= h($k === 'diskon' ? angka($t[$k] ?? 0) : (string) (is_numeric($t[$k] ?? '') ? (int) $t[$k] : ($t[$k] ?? ''))) ?>">
+        <?php endforeach; endforeach; ?>
+        <p style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 14px;font-size:13px;color:#1e40af">
+            Dokumen ini memakai <strong>harga bertahap</strong>. Harga tiap tahapnya diubah di tampilan baru; di sini total dan harga per bulannya dihitung dari tahap itu.</p>
+        <?php endif; ?>
 
         <h3>Rincian Harga Sewa Gudang <span style="font-weight:400;font-size:12px;color:var(--muted)">(bisa lebih dari satu unit)</span></h3>
         <div style="overflow-x:auto">
@@ -782,7 +826,8 @@ function skp_detail_print(string $docType, array $d, array $tpl): string
         // membuat penyewa mengira ada dua komponen biaya, lalu menagih
         // penjelasan yang tidak ada. Kolomnya hanya disembunyikan; angkanya
         // tidak diubah sama sekali.
-        $barisGdg = array_values((array) ($det['rows'] ?? []));
+        $tahap = $d['tahap'] ?? skp_tahap_hitung($det, (string) ($d['start_date'] ?? ''), (string) ($d['end_date'] ?? ''));
+        $barisGdg = $tahap ? [] : array_values((array) ($det['rows'] ?? []));
         $adaKolomBulan = false;
         foreach ($barisGdg as $r) {
             $hb = (float) ($r['harga_bulan'] ?? 0);
@@ -798,7 +843,8 @@ function skp_detail_print(string $docType, array $d, array $tpl): string
         // menghasilkan judul yang janggal seperti "Total Harga Sewa / Periode".
         $jd = (array) ($tpl['judul'] ?? []);
         $jdl = fn(string $k, string $bawaan) => skp_pilih_isi($jd[$k] ?? '', $bawaan);
-        $o .= '<table class="harga"><tr>'
+        if ($tahap) $o .= skp_tahap_tabel($det, $tahap, $jdl);
+        else $o .= '<table class="harga"><tr>'
             . '<th style="width:28mm">' . $h($jdl('kolom_lokasi', 'Lokasi')) . '</th>'
             . '<th style="width:13mm">' . $h($jdl('kolom_luas', 'Luasan')) . ' (m2)</th>'
             . '<th style="width:23mm">Harga Sewa /m&sup2;/Bulan</th>'
@@ -822,7 +868,7 @@ function skp_detail_print(string $docType, array $d, array $tpl): string
                 . '<td class="n">' . $h($rp($r['total'] ?? '')) . '</td>'
                 . '<td class="ket">' . ($ket ?: '&nbsp;') . '</td></tr>';
         }
-        $o .= '</table>';
+        if (!$tahap) $o .= '</table>';
 
         // Catatan PPN (catatan kaki pertama) berdiri tepat di bawah tabel.
         $notes = $tpl['notes'] ?? [];
@@ -834,16 +880,30 @@ function skp_detail_print(string $docType, array $d, array $tpl): string
             // Judul peraturan ditawarkan sebagai titik potong halaman: kalau
             // surat gudang tidak muat satu halaman, di sinilah batas yang
             // masuk akal untuk membaginya.
-            $o .= '<div class="bagian"><p class="judul-aturan' . skp_potong_kelas()
-                . '"><strong>Peraturan Sewa Gudang :</strong></p><ol class="aturan">';
+            // Titik potongnya di pembungkus, bukan di judulnya: halaman baru yang
+            // dimulai dari DALAM blok "jangan dipotong" membuat mPDF berputar
+            // tanpa henti, dan suratnya tidak pernah selesai dicetak.
+            $o .= '<div class="bagian' . skp_potong_kelas()
+                . '"><p class="judul-aturan"><strong>Peraturan Sewa Gudang :</strong></p><ol class="aturan">';
             // Daftar peraturan TIDAK pernah dipotong di tengah: satu bagian
             // berpindah seluruhnya ke halaman berikutnya kalau sisa halaman
             // tidak cukup (lihat page-break-inside pada ol.aturan). Dulu tiap
             // poin ditawarkan sebagai titik potong; hasilnya judul bagian bisa
             // tertinggal di halaman sebelumnya, terpisah dari sebagian isinya.
+            $deposit = (float) ($d['deposit_amount'] ?? ($amt['deposit'] ?? 0));
+            $persen  = (float) ($det['tahap']['deposit_persen'] ?? 0);
             foreach ($tpl['terms'] as $t) {
-                $t = skp_fill((string) $t, ['deposit' => $rp($d['deposit_amount'] ?? ($amt['deposit'] ?? 0))]);
-                $o .= '<li>' . $h($t) . '</li>';
+                $t = (string) $t;
+                // Sewa tanpa deposit tidak menagih "deposit senilai Rp 0".
+                if ($deposit <= 0 && str_contains($t, '{deposit}')) continue;
+                // Depositnya diketik sebagai nominal, bukan persen dari total.
+                if ($persen <= 0) $t = str_replace('{deposit_persen} dari total sewa selama {lama}, ', '', $t);
+                $t = skp_fill($t, [
+                    'deposit' => $rp($deposit), 'deposit_persen' => $persen > 0 ? angka($persen) . '%' : '',
+                    'lama' => (string) ($tahap['lama'] ?? ''),
+                ]);
+                // **teks** dicetak tebal.
+                $o .= '<li>' . preg_replace('/\*\*(.+?)\*\*/u', '<strong>$1</strong>', $h($t)) . '</li>';
             }
             $o .= '</ol></div>';
         }
@@ -1271,9 +1331,19 @@ function skp_standalone_src(PDO $pdo, int $pid, string $module, ?array $skp): ar
     if ($src['start_date'] && $src['end_date']) {
         $a = new DateTimeImmutable($src['start_date']);
         $b = new DateTimeImmutable($src['end_date']);
-        $src['contract_months'] = max(1, (int) round(($a->diff($b)->days + 1) / 30));
+        $src['contract_months'] = skp_bulan_kontrak($a, $b);
     }
-    return $src;
+    return $module === 'gudang' ? skp_tahap_sumber($src, $skp) : $src;
+}
+
+/**
+ * Jumlah bulan kontrak. Masa sewa yang genap per bulan dihitung dari tanggalnya;
+ * hari dibagi 30 membuat sewa 5 tahun terbaca 61 bulan.
+ */
+function skp_bulan_kontrak(DateTimeImmutable $a, DateTimeImmutable $b): int
+{
+    [$penuh, $sisa] = clara_lama_bulan($a, $b);
+    return $penuh > 0 && $sisa === 0 ? $penuh : max(1, (int) round(($a->diff($b)->days + 1) / 30));
 }
 
 /**
@@ -1396,6 +1466,9 @@ function skp_detail_lengkapi(string $docType, array $detail, array $bawaan): arr
                 if ($kosong($r[$k] ?? '') && !$kosong($b0[$k] ?? '')) $detail['rows'][$i][$k] = $b0[$k];
             }
         }
+        // Harga bertahap mengisi rinciannya sendiri. Harga per m² yang kosong di
+        // sana berarti harga paket, jadi tidak diturunkan dari luasnya.
+        if (skp_tahap_aktif($detail)) continue;
         $hb = (float) ($detail['rows'][$i]['harga_bulan'] ?? 0);
         $ls = (float) ($detail['rows'][$i]['luas'] ?? 0);
         // Harga per m² per bulan tidak perlu diketik: ia hasil bagi harga per
@@ -1446,8 +1519,14 @@ function skp_lanjut_periode(PDO $pdo, int $pid, string $module, int $dariId): ?a
         if ($module === 'gudang') {
             // Kontrak bulanan dilanjutkan per BULAN, bukan per jumlah hari —
             // 3 bulan Des–Feb berlanjut ke Mar–Mei, bukan Mar + 89 hari.
-            $bulan = max(1, (int) round(($a->diff($b)->days + 1) / 30));
+            $bulan = skp_bulan_kontrak($a, $b);
             $akhirBaru = $mulaiBaru->modify('+' . $bulan . ' months')->modify('-1 day');
+            // Harga bertahap: periode berikutnya memakai harga tahap terakhir,
+            // bukan harga diskon di tahun pertamanya.
+            if ($h = skp_tahap_hitung(json_decode((string) ($asal['detail_json'] ?? ''), true), $mulaiLama, $akhirLama)) {
+                $asal['unit_rate']    = (float) ($h['tahap'][count($h['tahap']) - 1]['sebulan'] ?? 0);
+                $asal['total_amount'] = $asal['unit_rate'] * $bulan;
+            }
         } else {
             $akhirBaru = $mulaiBaru->modify('+' . $a->diff($b)->days . ' days');
         }
@@ -1528,6 +1607,7 @@ function skp_periode_akui(array $src): array
 
     $sebar = skp_sebar($src);
     $cr = ($src['cycle_recognition'] ?? '') === 'cycle_end' ? 'cycle_end' : 'cycle_start';
+    if (!empty($src['catat'])) return skp_tahap_akui($src['catat'], $cr);
 
     if (!$sebar) {
         return [substr($cr === 'cycle_end' ? $akhir : $mulai, 0, 7) => $total];
@@ -2106,6 +2186,25 @@ function skp_standalone_skrip(string $module, array $src, array $bahan): void
             return { el: src, hid: hid };
         }
 
+        function kontakTerpilih(it) {
+            set('input[name="cp_name"]', it.lbl, true);
+            if (it.sub) set('input[name="phone_pj"]', it.sub, true);
+        }
+        // Client yang kontaknya cuma satu langsung memakai kontak itu, sama
+        // dengan di Surat Penawaran. Isian dari client sebelumnya dilepas dulu.
+        var kontakOto = null;
+        function kontakDariClient(client) {
+            var k = document.getElementById('s-kontak-cari'); if (!k) return;
+            if (kontakOto) [['cp_name', kontakOto.lbl], ['phone_pj', kontakOto.sub]].forEach(function (x) {
+                var e = document.querySelector('input[name="' + x[0] + '"]'); if (e && x[1] && e.value === x[1]) e.value = '';
+            });
+            var punya = KONTAK.filter(function (x) { return x.client === client; });
+            kontakOto = punya.length === 1 ? punya[0] : null;
+            k.value = kontakOto ? kontakOto.lbl + (kontakOto.sub ? ' · ' + kontakOto.sub : '') : '';
+            document.getElementById('s-contact').value = kontakOto ? kontakOto.v : '';
+            if (kontakOto) kontakTerpilih(kontakOto);
+        }
+
         // Identitas & spesifikasi ikut terisi dari master begitu pilihan dibuat.
         var pClient = picker({
             cari: 's-client-cari', nilai: 's-client', drop: 's-client-drop', isi: CLIENTS,
@@ -2113,8 +2212,7 @@ function skp_standalone_skrip(string $module, array $src, array $bahan): void
                 set('#idn-company', it.company); set('#idn-address', it.address); set('#spec-usaha', it.usaha);
                 set('input[name="ktp_pj"]', it.ktp, true); set('input[name="npwp_no"]', it.npwp, true);
                 set('input[name="siup_no"]', it.siup, true); set('input[name="produk"]', it.brand, true);
-                var k = document.getElementById('s-kontak-cari');
-                if (k) { k.value = ''; document.getElementById('s-contact').value = ''; }
+                kontakDariClient(it.v);
             },
         });
         picker({
@@ -2124,10 +2222,7 @@ function skp_standalone_skrip(string $module, array $src, array $bahan): void
                 var cid = pClient && pClient.hid.value ? parseInt(pClient.hid.value, 10) : 0;
                 return cid ? KONTAK.filter(function (k) { return k.client === cid; }) : KONTAK;
             },
-            onPilih: function (it) {
-                set('input[name="cp_name"]', it.lbl, true);
-                if (it.sub) set('input[name="phone_pj"]', it.sub, true);
-            },
+            onPilih: kontakTerpilih,
         });
         picker({
             cari: 's-unit-cari', nilai: 's-unit', drop: 's-unit-drop', isi: UNITS,
@@ -2439,8 +2534,9 @@ function skp_standalone_skrip(string $module, array $src, array $bahan): void
             if (!ta || !KET.length || !d1 || !d2 || !d1.value || !d2.value) return;
             var hari = Math.round((new Date(d2.value) - new Date(d1.value)) / 86400000) + 1;
             var per  = tglID(d1.value) + ' s.d ' + tglID(d2.value);
+            var bln  = (durasi() || {}).n || 0, lama = bln && bln % 12 === 0 ? bln / 12 + ' tahun' : bln + ' bulan';
             var teks = KET.map(function (b) {
-                return String(b).replace('{hari}', hari).replace('{periode}', per);
+                return String(b).replace('{hari}', hari).replace('{periode}', per).replace('{lama}', lama);
             }).join('\n');
             var kosong = ta.value.trim() === '' || ta.dataset.auto === ta.value;
             if (!kosong) return;

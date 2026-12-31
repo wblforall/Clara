@@ -218,7 +218,7 @@ function clara_pdf_buat(string $html, array $overlay = [], string $cap = '', str
  * @param int[] $tingkatRapat Tingkat pemampatan yang dicoba sebelum membagi.
  *        Kosongkan untuk surat yang memang tidak punya aturan pemampatan.
  */
-function clara_kirim_pdf_rapi(callable $render, string $namaBerkas, array $tingkatRapat = [1, 2, 3]): void
+function clara_kirim_pdf_rapi(callable $render, string $namaBerkas, array $tingkatRapat = [1, 2, 3], float $AMBANG = 0.45): void
 {
     /** Nilai kerapian: isi halaman yang paling kosong. */
     $skor = static fn(array $isi): float => $isi ? (float) min($isi) : 1.0;
@@ -236,7 +236,7 @@ function clara_kirim_pdf_rapi(callable $render, string $namaBerkas, array $tingk
 
     // Halaman terkosong yang terisi sampai 45% masih terbaca sebagai "cuma
     // sisa" — blok tanda tangan sendirian kira-kira seperempat halaman.
-    $AMBANG = 0.45;
+    // $AMBANG 1.0 berarti selalu diusahakan satu halaman dulu.
     [$pdf, $halaman, $isi, $jumlahPotong, $boleh] = $render(0, 0);
     if ($halaman < 2 || !$boleh || $skor($isi) > $AMBANG) clara_kirim_pdf($pdf, $namaBerkas);
 
