@@ -1616,9 +1616,7 @@ function skp_periode_akui(array $src): array
     $total = (float) (($src['final_amount'] ?? 0) ?: ($src['total_calculated'] ?? 0));
     if ($total <= 0) return [];
 
-    $bln = (int) ($src['contract_months'] ?? 0);
-    $bm  = (string) ($src['billing_method'] ?? '');
-    $sebar = in_array($bm, ['spread', 'anchor_cycle'], true) ? $bm === 'spread' : ($bln > 1);
+    $sebar = skp_sebar($src);
     $cr = ($src['cycle_recognition'] ?? '') === 'cycle_end' ? 'cycle_end' : 'cycle_start';
 
     if (!$sebar) {
@@ -1664,6 +1662,16 @@ function skp_periode_akui(array $src): array
         $out[$akhirnya] = round($sisa);
     }
     return $out;
+}
+
+/**
+ * Income dokumen ini dibagi rata ke beberapa bulan? Pilihannya sendiri menang;
+ * "otomatis" mengikuti lama kontraknya. Dibagi rata berarti Recurring.
+ */
+function skp_sebar(array $src): bool
+{
+    $bm = (string) ($src['billing_method'] ?? '');
+    return in_array($bm, ['spread', 'anchor_cycle'], true) ? $bm === 'spread' : (int) ($src['contract_months'] ?? 0) > 1;
 }
 
 /** "2026-12" → "Desember 2026". */
@@ -1748,8 +1756,8 @@ function skp_blok_harga(string $module, array $src, bool $editable): void
         <div class="wide" style="display:flex;align-items:flex-start;gap:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:11px 14px">
             <input type="checkbox" name="s_recurring_flag" id="s-recurring" value="1" style="width:18px;height:18px;flex-shrink:0;margin-top:1px" <?= !empty($src['recurring_flag']) ? 'checked' : '' ?> <?= $dis ?>>
             <label for="s-recurring" style="margin:0;cursor:pointer">
-                <span style="font-weight:700;color:#0369a1">Diakui Recurring</span>
-                <span class="help" style="display:block;margin-top:2px;font-weight:400">Penggolongan untuk Dashboard &amp; Laporan: centang bila ini bagian dari kontrak berulang. <b>Tidak</b> mengubah nilai maupun bulan jatuhnya income &mdash; itu diatur dua kotak di atas.</span>
+                <span style="font-weight:700;color:#0369a1">Recurring</span>
+                <span class="help" style="display:block;margin-top:2px;font-weight:400">Dihitung sebagai Recurring di Dashboard dan Laporan. Menyala sendiri kalau income-nya dibagi rata tiap bulan.</span>
             </label>
         </div>
     </div>
@@ -1841,15 +1849,18 @@ function skp_blok_harga(string $module, array $src, bool $editable): void
             if (!d1 || !d2 || !d1.value || !d2.value) return 0;
             var a = new Date(d1.value), b = new Date(d2.value);
             if (isNaN(a) || isNaN(b) || b < a) return 0;
-            var n = (b.getFullYear() - a.getFullYear()) * 12 + (b.getMonth() - a.getMonth());
-            if (b.getDate() >= a.getDate()) n++;
-            return Math.max(1, n);
+            // Sama dengan hitungan server (skp_standalone_src): jumlah hari / 30.
+            return Math.max(1, Math.round((Math.round((b - a) / 864e5) + 1) / 30));
         }
+        function sebar() { return bm.value === 'spread' || (bm.value === '' && bulanKontrak() > 1); }
+        var segarRecurring = function () {};
         function sinkron() {
-            var v = bm.value;
-            var sebar = v === 'spread' || (v === '' && bulanKontrak() > 1);
-            wrap.style.display = sebar ? '' : 'none';
+            wrap.style.display = sebar() ? '' : 'none';
+            segarRecurring();
         }
+        document.addEventListener('DOMContentLoaded', function () {   // skripnya dimuat di kaki halaman
+            segarRecurring = claraRecurring(document.getElementById('s-recurring'), sebar);
+        });
         bm.addEventListener('change', sinkron);
         if (d1) d1.addEventListener('change', sinkron);
         if (d2) d2.addEventListener('change', sinkron);

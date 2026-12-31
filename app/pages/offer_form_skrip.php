@@ -185,10 +185,6 @@ function offer_skrip_form(array $k): void
         setVis(document.getElementById('bundle-fields'), on);
         setVis(document.getElementById('single-fields'), !on);
         setVis(document.getElementById('single-pay'), !on);
-        // Paket menyimpan DP 0. Kolomnya tersembunyi, jadi batas minimal 1 akan
-        // membuat peramban menahan Simpan tanpa pesan apa pun.
-        var dpBln = document.getElementById('dp_months');
-        if (dpBln) dpBln.min = on ? '0' : '1';
         setVis(document.getElementById('ph-price-hd'), !on);
         document.querySelectorAll('.single-price').forEach(function (el) {
             // hormati elemen yg memang disembunyikan default (spread/overlap)
@@ -212,7 +208,7 @@ function offer_skrip_form(array $k): void
     // — dipindahkan ke bawah kotak yang sedang dibuka, bukan dibuat N kali.
     var UNIT_SEG = <?= json_encode($mastersSeg, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) ?>;
     var bundleDD = document.createElement('div');
-    bundleDD.id = 'bundleDrop';
+    bundleDD.id = 'bundleDrop'; bundleDD.className = 'fb-sr';
     bundleDD.style.cssText = 'display:none;position:fixed;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 20px rgba(0,0,0,.12);z-index:9000;max-height:260px;overflow-y:auto';
     document.body.appendChild(bundleDD);
     var bundleSrc = null;
@@ -546,14 +542,22 @@ function offer_skrip_form(array $k): void
             .then(function (d) {
                 var dpm = document.getElementById('dp_months');
                 if (d.dp_required) {
-                    note.innerHTML = '📄 Tipe <strong>' + esc(d.unit_type || '-') + '</strong> · template <strong>' + esc(d.template) + '</strong> · <strong>DP wajib</strong> (default ' + esc(d.dp_months_default) + ' bln).';
-                    if (dpm) { dpm.min = '1'; if (!dpm.value || dpm.value === '0') dpm.value = d.dp_months_default || 1; }
+                    note.innerHTML = '📄 Tipe <strong>' + esc(d.unit_type || '-') + '</strong> · template <strong>' + esc(d.template) + '</strong> · <strong>DP</strong> biasanya ' + esc(d.dp_months_default) + ' bln. Tulis 0 atau kosongkan kalau tidak ada.';
+                    // Diisi hanya selama belum ada yang menuliskannya. Angka 0 yang
+                    // berasal dari template tanpa DP bukan pilihan orang.
+                    if (dpm) {
+                        if (dpm.dataset.tanpa === '1') { dpm.value = dpm.dataset.semula || d.dp_months_default || 1; dpm.dataset.tanpa = ''; }
+                        else if (dpm.dataset.ketik !== '1' && !(parseFloat(dpm.value) > 0)) dpm.value = d.dp_months_default || 1;
+                    }
                     // Baseline listrik ikut tipe unit — hanya diperbarui
                     // selama sales belum mengetik nominalnya sendiri.
                     if (typeof claraSetListrik === 'function') claraSetListrik(d.electricity_default);
                 } else {
                     note.innerHTML = '📄 Tipe <strong>' + esc(d.unit_type || '-') + '</strong> · template <strong>' + esc(d.template) + '</strong> · <strong>tanpa DP</strong> (deposit-only). Kosongkan DP.';
-                    if (dpm) { dpm.min = '0'; dpm.value = '0'; }
+                    if (dpm) {
+                        if (dpm.dataset.tanpa !== '1') { dpm.dataset.semula = parseFloat(dpm.value) > 0 ? dpm.value : ''; dpm.dataset.tanpa = '1'; }
+                        dpm.value = '0';
+                    }
                 }
                 note.style.display = '';
                 document.dispatchEvent(new CustomEvent('clara:template', { detail: d }));
@@ -700,6 +704,20 @@ function offer_skrip_form(array $k): void
     bindMoney('dp_fmt', 'dp_amount');
     bindMoney('dep_fmt', 'deposit_amount');
     bindMoney('sc_fmt', 'sc_monthly', function () { gambarSc(); });
+    // Jumlah bulannya ditulis 0 atau dikosongkan = tidak ada DP / deposit, jadi
+    // nominalnya ikut nol, juga yang tadinya diketik. Begitu bulannya diisi lagi,
+    // nominalnya dihitung lagi.
+    [['dp_months', 'dp_fmt', 'dp_amount'], ['deposit_months', 'dep_fmt', 'deposit_amount']].forEach(function (x) {
+        var bln = document.getElementById(x[0]), fmt = document.getElementById(x[1]), hid = document.getElementById(x[2]);
+        if (!bln || !fmt || !hid) return;
+        bln.addEventListener('input', function () {
+            if (bln.validity && bln.validity.badInput) return;   // baru separuh diketik
+            bln.dataset.ketik = '1'; bln.dataset.tanpa = '';
+            if (parseFloat(bln.value) > 0) return;
+            fmt.dataset.touched = ''; fmt.value = ''; hid.value = '0';
+            var tanda = document.querySelector('[data-ketik="' + x[1] + '"]'); if (tanda) tanda.value = '';
+        });
+    });
     // ── Jadwal harga bertahap ───────────────────────────────────────
     (function () {
         var tabel = document.getElementById('tahap-tabel');
@@ -1094,9 +1112,17 @@ function offer_skrip_form(array $k): void
         // (lihat $billing di offer_save): hanya multi-bulan yang Spread.
         return monthsFromDates() > 1 ? 'spread' : 'anchor_cycle';
     }
+    // Dibagi rata tiap bulan = Recurring. Menyala sendiri dan tidak bisa dimatikan
+    // selama pembagiannya memang begitu.
+    // Penolongnya (assets/spread-table.js) dimuat di kaki halaman.
+    var segarRecurring = function () {};
+    document.addEventListener('DOMContentLoaded', function () {
+        if (window.claraRecurring) segarRecurring = claraRecurring(document.getElementById('recurring_flag'), function () { return effectiveBilling() === 'spread'; });
+    });
     function syncRecognition() {
         var cw = document.getElementById('cycle_wrap');
         if (cw) cw.style.display = effectiveBilling() === 'spread' ? '' : 'none';
+        segarRecurring();
     }
     var bmEl = document.getElementById('billing_method');
     if (bmEl) bmEl.addEventListener('change', function () { syncRecognition(); kalkulasi(); });

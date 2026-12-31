@@ -17,7 +17,7 @@ function offer_form_tampil_baru(array $k): void
     $judul = ($existing ? ($editable ? 'Ubah' : 'Lihat') : 'Buat') . ' Surat Penawaran'
            . ($module === 'cl' ? '' : ' ' . _offer_module_label($module));
 
-    layout($judul, function ($flash) use ($k, $judul) {
+    fb_layout($judul, function ($flash) use ($k, $judul) {
         extract($k);
         $mati    = $editable ? '' : ' disabled';
         $picSel  = (string) ($offer['pic_name'] ?? $linkedPic);
@@ -68,7 +68,7 @@ function offer_form_tampil_baru(array $k): void
             'adaTemplate' => (bool) $tplList, 'perpanjang' => $isRenew,
         ];
         ?>
-        <form class="fb" method="post" action="?r=offer_save" id="offer-form" autocomplete="off" data-mode="<?= $isBundle ? 'paket' : 'satu' ?>">
+        <form class="fb no-mobile-cards" method="post" action="?r=offer_save" id="offer-form" autocomplete="off" data-mode="<?= $isBundle ? 'paket' : 'satu' ?>">
             <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
             <input type="hidden" name="id" value="<?= (int) ($existing ? $offer['id'] : 0) ?>">
             <input type="hidden" name="module" value="<?= h($module) ?>">
@@ -76,7 +76,7 @@ function offer_form_tampil_baru(array $k): void
             <?php if ($dariProspek > 0): ?><input type="hidden" name="from_prospect" value="<?= (int) $dariProspek ?>"><?php endif; ?>
             <?php if ($renewFrom > 0): ?><input type="hidden" name="renew_from" value="<?= (int) $renewFrom ?>"><?php endif; ?>
 
-            <?= fb_kepala($judul, $kembali, 'Keluar', $judulTambahan) ?>
+            <?= fb_kepala($judul, $kembali, $existing ? 'Kembali ke penawaran' : 'Daftar penawaran', $judulTambahan) ?>
             <?= fb_nav([['Penyewa', 'Penyewa'], ['Lokasi dan tanggal', 'Lokasi'], ['Harga', 'Harga'], ['Periksa dan simpan', 'Periksa']]) ?>
 
             <main class="fb-main">
@@ -95,7 +95,7 @@ function offer_form_tampil_baru(array $k): void
                 <?php
                 $kotakClient = $editable
                     ? '<input type="text" id="cliSearch" autocomplete="off" placeholder="Ketik nama client" value="' . h($cliLabel) . '">'
-                      . '<input type="hidden" name="client_id" id="client_id" value="' . ((int) ($offer['client_id'] ?? 0) ?: '') . '"><div id="cliDrop" style="display:none"></div>'
+                      . '<input type="hidden" name="client_id" id="client_id" value="' . ((int) ($offer['client_id'] ?? 0) ?: '') . '"><div id="cliDrop" class="fb-sr" style="display:none"></div>'
                     : '<input type="text" id="cliSearch-t" value="' . h($cliLabel) . '" disabled><input type="hidden" name="client_id" id="client_id" value="' . (int) ($offer['client_id'] ?? 0) . '">';
                 $opsiPic = '<option value="">Pilih PIC</option>';
                 foreach ($pics as $p) $opsiPic .= '<option' . ($p['name'] === $picSel ? ' selected' : '') . '>' . h($p['name']) . '</option>';
@@ -146,7 +146,7 @@ function offer_form_tampil_baru(array $k): void
                 <?php
                 $kotakUnit = $editable
                     ? '<input type="text" id="masterSearch" autocomplete="off" placeholder="Ketik kode atau nama unit" value="' . h($unitLabel) . '">'
-                      . '<input type="hidden" name="master_code" id="master_code" value="' . h($offer['master_code'] ?? '') . '"><div id="masterDrop"></div>'
+                      . '<input type="hidden" name="master_code" id="master_code" value="' . h($offer['master_code'] ?? '') . '"><div id="masterDrop" class="fb-sr"></div>'
                     : '<input type="text" value="' . h($unitLabel) . '" disabled><input type="hidden" name="master_code" id="master_code" value="' . h($offer['master_code'] ?? '') . '">';
                 echo fb_g('Di mana lokasinya?',
                     fb_f('Unit / Lokasi', $kotakUnit, ['k' => 'master_code', 'untuk' => 'masterSearch', 's' => 'wajib', 'ic' => 'cari', 'w' => 'lebar',
@@ -279,12 +279,12 @@ function offer_form_tampil_baru(array $k): void
                 $dpNilai  = $draftPost ? (empty($draftPost['_dp_ketik']) ? '' : (string) (int) (float) ($offer['dp_amount'] ?? 0)) : ($existing ? (string) (int) (float) ($offer['dp_amount'] ?? 0) : '');
                 $depNilai = $draftPost ? (empty($draftPost['_deposit_ketik']) ? '' : (string) (int) (float) ($offer['deposit_amount'] ?? 0)) : ($existing ? (string) (int) (float) ($offer['deposit_amount'] ?? 0) : '');
                 echo fb_g('<span data-untuk="satu"><span class="fb-ada-dp">DP dan deposit</span><span class="fb-tanpa-dp">Deposit</span></span><span data-untuk="paket">Deposit</span>',
-                    fb_f('DP berapa bulan', '<input type="number" step="0.5" min="' . ($isBundle ? '0' : '1') . '" inputmode="decimal" name="dp_months" id="dp_months" value="' . $v('dp_months', '1') . '"' . $diketik . $mati . '>',
-                        ['k' => 'dp_months', 'untuk' => 'dp_months', 's' => 'auto', 'suf' => 'bulan', 'w' => 'fb-ada-dp', 'attr' => 'data-untuk="satu"', 'i' => 'Paling sedikit 1 bulan.'])
+                    fb_f('DP berapa bulan', '<input type="number" step="0.5" min="0" inputmode="decimal" name="dp_months" id="dp_months" placeholder="0" value="' . $v('dp_months', '1') . '"' . $diketik . $mati . '>',
+                        ['k' => 'dp_months', 'untuk' => 'dp_months', 's' => 'auto', 'suf' => 'bulan', 'w' => 'fb-ada-dp', 'attr' => 'data-untuk="satu"', 'bwh' => '', 'i' => 'Kalau tidak ada DP, tulis 0 atau kosongkan. Nominalnya ikut nol.'])
                     . fb_f('Nominal DP', '<input type="text" inputmode="numeric" id="dp_fmt" placeholder="0"' . $mati . '><input type="hidden" name="dp_amount" id="dp_amount" value="' . $dpNilai . '"><input type="hidden" name="_dp_ketik" id="dp_ketik" value="">',
                         ['k' => 'dp_amount', 'untuk' => 'dp_fmt', 's' => 'auto', 'pre' => 'Rp', 'ubah' => $editable, 'w' => 'fb-ada-dp', 'attr' => 'data-untuk="satu"', 'i' => 'Harga sebulan × jumlah bulannya. Kalau diketik sendiri, angkanya tidak ditimpa lagi.'])
-                    . fb_f('Deposit berapa bulan', '<input type="number" step="0.5" min="0" inputmode="decimal" name="deposit_months" id="deposit_months" value="' . $v('deposit_months', '1') . '"' . $diketik . $mati . '>',
-                        ['k' => 'deposit_months', 'untuk' => 'deposit_months', 's' => 'auto', 'suf' => 'bulan', 'attr' => 'data-untuk="satu"'])
+                    . fb_f('Deposit berapa bulan', '<input type="number" step="0.5" min="0" inputmode="decimal" name="deposit_months" id="deposit_months" placeholder="0" value="' . $v('deposit_months', '1') . '"' . $diketik . $mati . '>',
+                        ['k' => 'deposit_months', 'untuk' => 'deposit_months', 's' => 'auto', 'suf' => 'bulan', 'attr' => 'data-untuk="satu"', 'bwh' => '', 'i' => 'Kalau tidak ada deposit, tulis 0 atau kosongkan. Nominalnya ikut nol.'])
                     . fb_f('Nominal deposit', '<input type="text" inputmode="numeric" id="dep_fmt" placeholder="0"' . $mati . '><input type="hidden" name="deposit_amount" id="deposit_amount" value="' . $depNilai . '"><input type="hidden" name="_deposit_ketik" id="deposit_ketik" value="">',
                         ['k' => 'deposit_amount', 'untuk' => 'dep_fmt', 's' => 'auto', 'pre' => 'Rp', 'ubah' => $editable, 'attr' => 'data-untuk="satu"', 'i' => 'Harga sebulan × jumlah bulannya. Kalau diketik sendiri, angkanya tidak ditimpa lagi.'])
                     . fb_sw('Deposit sudah dibayar', $centang('deposit_paid', !empty($offer['deposit_paid']), ' id="deposit_paid"'), ['k' => 'deposit_paid', 'w' => 'lebar', 'i' => 'Tetap tercantum di surat, tetapi tidak ditambahkan ke Grand Total.']),
@@ -314,7 +314,7 @@ function offer_form_tampil_baru(array $k): void
                     . '</div><div class="fb-sws">'
                     . fb_sw('Hitung per hari di bulan yang tidak penuh', $centang('prorata_kalender', !empty($offer['prorata_kalender']), ' id="prorata_kalender" data-kunci="' . ($editable ? '' : '1') . '"'), ['k' => 'prorata_kalender', 'attr' => 'data-untuk="satu"',
                         'i' => 'Nyalakan kalau sewa tidak mulai tanggal 1. Contoh: 11 s/d 30 November dihitung 20/30 bulan, sisanya bulan penuh. Hanya untuk harga per bulan dan per m² per bulan.'])
-                    . fb_sw('Kontrak berulang', $centang('recurring_flag', !empty($offer['recurring_flag']), ' id="recurring_flag"'), ['k' => 'recurring_flag', 'i' => 'Penggolongan untuk laporan. Diteruskan ke transaksi saat SKP disetujui.'])
+                    . fb_sw('Recurring', $centang('recurring_flag', !empty($offer['recurring_flag']), ' id="recurring_flag"'), ['k' => 'recurring_flag', 'i' => 'Dihitung sebagai Recurring di Dashboard dan Laporan. Menyala sendiri kalau income-nya dibagi rata tiap bulan.'])
                     . '</div><h4>Pembagian income per bulan</h4><div id="fb-income"></div>',
                     ['id' => 'sp-income']);
                 ?>
@@ -384,5 +384,5 @@ function offer_form_tampil_baru(array $k): void
         ?>
         <script src="<?= $ver('form-baru-sp.js') ?>"></script>
         <?php
-    }, ['polos' => true, 'css' => ['form-baru.css']]);
+    });
 }

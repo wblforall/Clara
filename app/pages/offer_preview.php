@@ -169,6 +169,7 @@ function offer_preview(PDO $pdo): void
         $letter['unit_type']   = '';
         $letter['bundle']      = true;
     }
+    $letter = offer_letter_tanpa_dp($letter, (float) $o['dp_amount']);
     // Lantai, nama lokasi, dan luas master dilengkapi lewat jalur yang sama
     // dengan surat aslinya, jadi tabelnya tidak mungkin berbeda isi.
     $items = offer_items_lengkapi($pdo, $komponen, $pid);

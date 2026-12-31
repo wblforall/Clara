@@ -2371,8 +2371,7 @@ function skp_form(PDO $pdo): void
                  Hanya untuk dokumen Gudang/Media: di sanalah pengaturannya tinggal. */ ?>
         <?php if ($skp && $standalone && in_array($skp['status'] ?? '', ['submitted', 'approved', 'signed'], true)):
             $akuiRingkas = skp_periode_akui($src);
-            $bmR = (string) ($src['billing_method'] ?? '');
-            $sebarR = in_array($bmR, ['spread', 'anchor_cycle'], true) ? $bmR === 'spread' : (count($akuiRingkas) > 1);
+            $sebarR = skp_sebar($src);
             $simpanR = json_decode((string) ($src['recognition_json'] ?? ''), true);
             if (is_array($simpanR) && $simpanR) $akuiRingkas = $simpanR + $akuiRingkas;
             ksort($akuiRingkas);
@@ -2383,7 +2382,7 @@ function skp_form(PDO $pdo): void
                 <strong><?= $sebarR ? 'Dibagi rata ke ' . count($akuiRingkas) . ' bulan' : 'Diakui sekaligus di 1 bulan' ?></strong>
                 <?php if ($sebarR): ?>&middot; tiap siklus di <strong><?= ($src['cycle_recognition'] ?? '') === 'cycle_end' ? 'bulan akhir' : 'bulan awal' ?></strong><?php endif; ?>
                 <?php if (!empty($src['prorata_kalender'])): ?>&middot; <strong>prorata bulan kalender</strong><?php endif; ?>
-                &middot; <?= !empty($src['recurring_flag']) ? '<strong>ditandai Recurring</strong>' : 'bukan recurring' ?>
+                &middot; <?= !empty($src['recurring_flag']) || $sebarR ? '<strong>Recurring</strong>' : 'bukan Recurring' ?>
             </p>
             <?php if ($akuiRingkas): ?>
             <table class="data" style="width:auto;min-width:320px;font-size:12px">
@@ -2497,10 +2496,10 @@ function skp_form(PDO $pdo): void
             <div><strong style="color:#166534">Disetujui</strong> — No. <strong><?= h($skp['skp_no']) ?></strong> oleh <?= h($skp['approved_by']) ?> (<?= h(substr($skp['approved_at'], 0, 16)) ?>).</div>
             <a class="btn" href="?r=skp_print&id=<?= (int)$skp['id'] ?>" target="_blank">🖨 Cetak / Simpan PDF</a>
             <?php /* Perpanjangan untuk Gudang & Media. Modul ini tidak lewat Surat
-                     Penawaran, jadi "Diakui Recurring" tidak punya arti apa-apa
+                     Penawaran, jadi "Recurring" tidak punya arti apa-apa
                      tanpa tombol yang benar-benar meneruskan kontraknya — dan
                      periode berikutnya selama ini diketik ulang dari nol. */ ?>
-            <?php if (!empty($skp['module']) && empty($skp['offer_id']) && !empty($skp['recurring_flag']) && can('manage_skp')): ?>
+            <?php if (!empty($skp['module']) && empty($skp['offer_id']) && (!empty($skp['recurring_flag']) || skp_sebar($src)) && can('manage_skp')): ?>
             <a class="btn light" style="border-color:#0369a1;color:#0369a1"
                href="?r=skp_form&module=<?= h((string) $skp['module']) ?>&lanjut=<?= (int) $skp['id'] ?>"
                title="Buat dokumen periode berikutnya — client, unit, tarif, dan pengaturan pengakuan tersalin, tanggalnya sudah dimajukan">🔄 Buat Periode Berikutnya</a>
@@ -3655,6 +3654,7 @@ function skp_save(PDO $pdo): void
         // lagi dicakup dibuang sebelum apa pun menyimpannya.
         $sFields['recognition_json'] = _skp_akui_sesuai_periode($sFields['recognition_json'] ?? null, $src);
         $src['recognition_json'] = (string) ($sFields['recognition_json'] ?? '');
+        if (skp_sebar($src)) $sFields['recurring_flag'] = $src['recurring_flag'] = 1;
     } else {
         $src = $offerId ? _skp_source_from_offer($pdo, $offerId, $pid) : _skp_source($pdo, $trxId, $pid);
     }
@@ -3973,7 +3973,7 @@ function _skp_create_transaction(PDO $pdo, array $skp, array $src, int $pid, ?ar
         // surat memakai cara bulan kalender sementara laporan memakai siklus
         // tanggal — dan angkanya akan beda ratusan ribu tanpa ada yang tahu.
         'prorata_kalender' => (int) ($src['prorata_kalender'] ?? 0),
-        'recurring_flag'   => (int) ($src['recurring_flag'] ?? 0),
+        'recurring_flag'   => $spread ? 1 : (int) ($src['recurring_flag'] ?? 0),
         'cycle_recognition'=> $cycleRec,
         'total_calculated' => $total,
         'override_amount'  => $total,
@@ -4506,7 +4506,7 @@ function skp_approve(PDO $pdo): void
                                       prorata_kalender = ?, updated_by = ?, updated_at = NOW()
                                 WHERE id = ? AND property_id = ?')
                     ->execute([$sebar ? 'spread' : 'anchor_cycle', $crDok,
-                               (int) ($skp['recurring_flag'] ?? 0), (int) ($skp['prorata_kalender'] ?? 0),
+                               $sebar ? 1 : (int) ($skp['recurring_flag'] ?? 0), (int) ($skp['prorata_kalender'] ?? 0),
                                clara_pelaku(), $tid, $pid]);
                 // Nominal per bulan ikut diganti seluruhnya: isian dokumen
                 // adalah satu-satunya kebenaran, jadi bulan yang tidak lagi

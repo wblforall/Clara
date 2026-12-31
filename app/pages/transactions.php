@@ -288,9 +288,9 @@ function transactions_page(PDO $pdo): void
                             <?php if (($row['billing_method'] ?? '') === 'spread'): ?>
                                 <br><span class="pil" style="background:#dbeafe;color:#1d4ed8">Recurring</span>
                             <?php elseif (!empty($row['recurring_flag'])): ?>
-                                <br><span class="pil" title="Ditandai 'Diakui Recurring' oleh sales" style="background:#dbeafe;color:#0369a1">Recurring</span>
+                                <br><span class="pil" title="Ditandai Recurring saat diinput" style="background:#dbeafe;color:#0369a1">Recurring</span>
                             <?php elseif (!empty($row['is_recurring'])): ?>
-                                <br><span class="pil" title="Terdeteksi otomatis: pola berulang (unit+klien sama, bulan bersebelahan)" style="background:#fef3c7;color:#92400e">Recurring otomatis</span>
+                                <br><span class="pil" title="Terdeteksi otomatis: client dan unit yang sama di bulan bersebelahan" style="background:#fef3c7;color:#92400e">Recurring otomatis</span>
                             <?php endif; ?>
                         </td>
                         <td class="angka"><?= money($row['final_amount']) ?><span class="kecil"><?= h(satuan_singkat($row['pricing_type'])) ?></span>
@@ -1182,8 +1182,8 @@ function transaction_form(PDO $pdo): void
                 <div class="wide" style="display:flex;align-items:flex-start;gap:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:11px 14px">
                     <input type="checkbox" name="recurring_flag" id="recurring_flag" value="1" style="width:18px;height:18px;flex-shrink:0;margin-top:1px" <?= !empty($prefill['recurring_flag']) ? 'checked' : '' ?>>
                     <label for="recurring_flag" style="margin:0;cursor:pointer">
-                        <span style="font-weight:700;color:#0369a1">Diakui Recurring</span>
-                        <span class="help" style="display:block;margin-top:2px;font-weight:400">Hanya penggolongan untuk Dashboard &amp; Laporan: centang bila ini bagian dari kontrak berulang. <b>Tidak</b> mengubah nilai, tanggal, maupun bulan jatuhnya income &mdash; yang mengatur itu kolom <b>Nilai Diakui di Bulan</b>.</span>
+                        <span style="font-weight:700;color:#0369a1">Recurring</span>
+                        <span class="help" style="display:block;margin-top:2px;font-weight:400">Dihitung sebagai Recurring di Dashboard dan Laporan. Menyala sendiri kalau income-nya dibagi rata tiap bulan.</span>
                     </label>
                 </div>
                 <div class="wide"><label>Materi / Keterangan</label><textarea name="content_note"><?= h($prefill['content_note'] ?? '') ?></textarea></div>
@@ -1461,6 +1461,11 @@ function transaction_form(PDO $pdo): void
                 wrap.style.display = (recog && recog.value === 'spread' && harian && lintas) ? '' : 'none';
             }
             document.getElementById('recognition_month').addEventListener('change', updateRecognitionHelp);
+            // Dibagi rata tiap bulan = Recurring. Skripnya baru dimuat di kaki halaman.
+            document.addEventListener('DOMContentLoaded', function () {
+                var rm = document.getElementById('recognition_month');
+                rm.addEventListener('change', claraRecurring(document.getElementById('recurring_flag'), function () { return rm.value === 'spread'; }));
+            });
             document.getElementById('pricing_type').addEventListener('change', peringatanPricing);
             document.querySelector('[name=start_date]').addEventListener('change', checkRecognitionMonth);
             document.querySelector('[name=end_date]').addEventListener('change', checkRecognitionMonth);
@@ -1673,6 +1678,7 @@ function transaction_save(PDO $pdo): void
     $recognitionMonth = post('recognition_month', 'start');
     if ($recognitionMonth === 'spread') {
         $trx['billing_method'] = 'spread';
+        $trx['recurring_flag'] = 1;   // dibagi rata tiap bulan = Recurring
         $trx['period_key']     = substr($start, 0, 7);
     } else {
         $trx['period_key'] = $recognitionMonth === 'end' ? substr($end, 0, 7) : substr($start, 0, 7);
@@ -2064,10 +2070,10 @@ function transaction_edit(PDO $pdo): void
                     <input type="checkbox" name="recurring_flag" id="recurring_flag" value="1" style="width:18px;height:18px;flex-shrink:0;margin-top:1px" <?= (!empty($trx['recurring_flag']) || $autoRecurring) ? 'checked' : '' ?> <?= $autoRecurring ? 'disabled' : '' ?>>
                     <?php if ($autoRecurring): ?><input type="hidden" name="recurring_flag" value="0"><?php endif; ?>
                     <label for="recurring_flag" style="margin:0;cursor:pointer">
-                        <span style="font-weight:700;color:<?= $autoRecurring ? '#92400e' : '#0369a1' ?>">Diakui Recurring<?= $autoRecurring ? ' — terdeteksi otomatis' : '' ?></span>
+                        <span style="font-weight:700;color:<?= $autoRecurring ? '#92400e' : '#0369a1' ?>">Recurring<?= $autoRecurring ? ' — terdeteksi otomatis' : '' ?></span>
                         <span class="help" style="display:block;margin-top:2px;font-weight:400"><?= $autoRecurring
                             ? 'Transaksi ini sudah <strong>terdeteksi otomatis</strong> sebagai recurring (ada pengulangan di unit &amp; klien yang sama pada bulan bersebelahan), jadi sudah dihitung recurring tanpa perlu dicentang.'
-                            : 'Centang bila transaksi bulanan ini bagian dari kontrak berulang. Dihitung sebagai recurring di laporan — tanpa mengubah atau meng-convert transaksi.' ?></span>
+                            : 'Dihitung sebagai Recurring di Dashboard dan Laporan. Menyala sendiri kalau income-nya dibagi rata tiap bulan.' ?></span>
                     </label>
                 </div>
                 <div class="wide"><label>Materi / Keterangan</label><textarea name="content_note"><?= h($trx['content_note'] ?? '') ?></textarea></div>
@@ -2345,6 +2351,11 @@ function transaction_edit(PDO $pdo): void
                 wrap.style.display = (recog && recog.value === 'spread' && harian && lintas) ? '' : 'none';
             }
             document.getElementById('recognition_month').addEventListener('change', updateRecognitionHelp);
+            // Dibagi rata tiap bulan = Recurring. Skripnya baru dimuat di kaki halaman.
+            document.addEventListener('DOMContentLoaded', function () {
+                var rm = document.getElementById('recognition_month');
+                rm.addEventListener('change', claraRecurring(document.getElementById('recurring_flag'), function () { return rm.value === 'spread'; }));
+            });
             document.getElementById('pricing_type').addEventListener('change', peringatanPricing);
             updateRecognitionHelp();
             document.getElementById('start_date').addEventListener('change', checkRecognitionMonth);
@@ -2618,6 +2629,7 @@ function transaction_update(PDO $pdo): void
     $recognitionMonth = post('recognition_month', $bawaanRecog);
     if ($recognitionMonth === 'spread') {
         $trx['billing_method'] = 'spread';
+        $trx['recurring_flag'] = 1;   // dibagi rata tiap bulan = Recurring
         $trx['period_key']     = substr($start, 0, 7);
     } else {
         $trx['billing_method'] = 'anchor_cycle';
@@ -3113,7 +3125,7 @@ function allocation_detail(PDO $pdo): void
                 <div>
                     <h2><?= h(klien_teks($trx['brand_name'], $trx['company_name'])) ?> <span class="badge"><?= h($moduleLabel[$trx['module']] ?? $trx['module']) ?></span><?php
                         if (($trx['billing_method'] ?? '') === 'spread' || !empty($trx['recurring_flag'])): ?> <span class="badge" style="background:var(--accent-light,#e8f4ff);color:var(--accent,#2563eb)">Recurring</span><?php
-                        elseif (!empty($trx['is_recurring'])): ?> <span class="badge" title="Terdeteksi otomatis: pola berulang (unit+klien sama, bulan bersebelahan)" style="background:#fef3c7;color:#92400e">Recurring otomatis</span><?php
+                        elseif (!empty($trx['is_recurring'])): ?> <span class="badge" title="Terdeteksi otomatis: client dan unit yang sama di bulan bersebelahan" style="background:#fef3c7;color:#92400e">Recurring otomatis</span><?php
                         endif; ?></h2>
                     <p><?= h($trx['master_code']) ?> | <?= h($trx['start_date'] . ' s/d ' . $trx['end_date']) ?> | <?= h($trx['pricing_type']) ?></p>
                     <p>CP: <strong><?= h($trx['cp_name'] ?? '-') ?></strong><?= $trx['cp_phone'] ? ' · <a href="tel:' . h($trx['cp_phone']) . '">' . h($trx['cp_phone']) . '</a>' : '' ?></p>

@@ -14,6 +14,16 @@
  *   kunci   terkunci
  */
 
+/**
+ * Halaman formulir. Di laptop tinggal di dalam kerangka CLARA (menu samping dan
+ * kepala halaman tetap ada); di HP memenuhi layar, karena menu bawahnya akan
+ * bertumpuk dengan total dan tombol simpan. $isi dipanggil dengan pesan kilat.
+ */
+function fb_layout(string $judul, callable $isi): void
+{
+    layout($judul, $isi, ['css' => ['form-baru.css'], 'kelas' => 'fb-kal', 'kilat' => true, 'polos' => mobile_view_active()]);
+}
+
 /** Ikon garis 24x24. */
 function fb_ikon(string $nama, int $w = 22): string
 {
@@ -31,6 +41,8 @@ function fb_ikon(string $nama, int $w = 22): string
         'kunci'  => '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
         'buang'  => '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
         'plus'   => '<path d="M12 5v14M5 12h14"/>',
+        'berkas' => '<path d="M14 3H7a1 1 0 00-1 1v16a1 1 0 001 1h10a1 1 0 001-1V7z"/><path d="M14 3v4h4"/>',
+        'unggah' => '<path d="M12 16V5M7.5 9.5L12 5l4.5 4.5"/><path d="M5 15v4a1 1 0 001 1h12a1 1 0 001-1v-4"/>',
         'cetak'  => '<path d="M7 9V4h10v5M7 17H5a1 1 0 01-1-1v-5a2 2 0 012-2h12a2 2 0 012 2v5a1 1 0 01-1 1h-2"/><rect x="7" y="14" width="10" height="6"/>',
     ];
     return '<svg class="fb-ik" width="' . $w . '" height="' . $w . '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"'
@@ -72,6 +84,7 @@ function fb_tanda(string $s): string
  *   w      kelas tambahan ("lebar" = sebaris penuh)
  *   bwh    keterangan di bawah kotak (HTML)
  *   lbid   id untuk teks judul (judul yang berganti)
+ *   area   true = kotak tulisan panjang (<textarea>)
  *   attr   atribut tambahan pada pembungkusnya
  */
 function fb_f(string $judul, string $kotak, array $o = []): string
@@ -82,12 +95,29 @@ function fb_f(string $judul, string $kotak, array $o = []): string
          . (!empty($o['k']) ? ' data-f="' . h($o['k']) . '"' : '') . ' data-s="' . h($s) . '"' . (!empty($o['attr']) ? ' ' . $o['attr'] : '') . '>'
          . '<div class="fb-lb"><label' . (!empty($o['untuk']) ? ' for="' . h($o['untuk']) . '"' : '') . (!empty($o['lbid']) ? ' id="' . h($o['lbid']) . '"' : '') . '>'
          . h($judul) . '</label>' . fb_i($judul, (string) ($o['i'] ?? '')) . fb_tanda($s) . '</div>'
-         . '<div class="fb-in' . ($ic !== '' ? ' ada-ic' : '') . (!empty($o['suf']) ? ' ada-suf' : '') . (!empty($o['ubah']) ? ' ada-ubah' : '') . '">'
+         . '<div class="fb-in' . (!empty($o['area']) ? ' area' : '') . ($ic !== '' ? ' ada-ic' : '') . (!empty($o['suf']) ? ' ada-suf' : '') . (!empty($o['ubah']) ? ' ada-ubah' : '') . '">'
          . (!empty($o['pre']) ? '<b class="pre">' . h($o['pre']) . '</b>' : '') . $kotak
          . (!empty($o['suf']) ? '<b class="suf">' . h($o['suf']) . '</b>' : '') . $ic
          . (!empty($o['ubah']) ? '<button type="button" class="fb-ubah">Ubah</button>' : '') . '</div>'
          . (isset($o['bwh']) ? '<div class="fb-bw">' . $o['bwh'] . '</div>' : '')
          . '<p class="fb-pe" hidden></p></div>';
+}
+
+/**
+ * Kotak abu-abu berisi data yang hanya dibaca, misalnya yang datang dari
+ * penawaran. $baris = [judul, isi, id kotak yang dicerminkan, kelas][]; kotak
+ * itu (biasanya tersembunyi) tetap diisi skrip bersama, dan form-baru-skp.js
+ * menyalin isinya ke sini.
+ */
+function fb_bc(array $baris, string $kelas = 'lebar', string $attr = ''): string
+{
+    $o = '<div class="fb-bc ' . h($kelas) . '"' . ($attr !== '' ? ' ' . $attr : '') . '>';
+    foreach (array_filter($baris) as $b) {
+        $isi = trim((string) ($b[1] ?? ''));
+        $o .= '<div' . (!empty($b[3]) ? ' class="' . h($b[3]) . '"' : '') . '><small>' . h($b[0]) . '</small><b'
+            . (!empty($b[2]) ? ' data-cermin="' . h($b[2]) . '"' : '') . '>' . ($isi !== '' ? h($isi) : '-') . '</b></div>';
+    }
+    return $o . '</div>';
 }
 
 /** Kartu putih berjudul. $o: id, i, polos (tanpa kisi dua kolom), attr. */
@@ -149,9 +179,16 @@ function fb_nav(array $nama): string
     return $o . '</ol></nav>';
 }
 
-/** Kepala halaman: logo, tautan keluar, judul, dan siapa yang sedang masuk. */
-function fb_kepala(string $judul, string $kembali, string $kel = 'Keluar', string $tambahan = ''): string
+/**
+ * Baris paling atas. Di laptop cukup tautan kembali, nomor, dan PDF, karena judul,
+ * nama, dan pilihan propertinya sudah ada di kepala halaman CLARA. Di HP memuat
+ * semuanya.
+ */
+function fb_kepala(string $judul, string $kembali, string $kel = 'Kembali', string $tambahan = ''): string
 {
+    if (!mobile_view_active()) {
+        return '<div class="fb-alat"><a class="fb-kel" href="' . h($kembali) . '">' . fb_ikon('kiri', 20) . '<span>' . h($kel) . '</span></a>' . $tambahan . '</div>';
+    }
     $nama  = trim((string) ($_SESSION['user']['name'] ?? '')) ?: 'Pengguna';
     $kini  = current_property();
     $semua = allowed_properties();

@@ -499,6 +499,32 @@ function offer_letter_dari_template(array $t): array
     ];
 }
 
+/**
+ * Penawaran tanpa DP tidak boleh mencetak "membayar DP senilai Rp 0". Kalimat
+ * yang menyebut {dp} dilepas bagian DP-nya; ketentuan lain di kalimat yang sama
+ * (misalnya batas pelunasan) tetap tercetak.
+ *
+ * Dipakai saat isi surat dibekukan dan di pratinjau, jadi surat yang sudah
+ * tersimpan tidak berganti kalimat sendiri.
+ */
+function offer_letter_tanpa_dp(array $letter, float $dp): array
+{
+    if ($dp > 0) return $letter;
+    foreach (['payment', 'terms', 'notes', 'ket', 'rincian'] as $k) {
+        if (!is_array($letter[$k] ?? null)) continue;
+        $sisa = [];
+        foreach ($letter[$k] as $i => $teks) {
+            if (is_string($teks) && stripos($teks, '{dp}') !== false) {
+                if (!preg_match('/\b(?:dan|serta)\s+(pelunasan\b.*)$/isu', $teks, $m)) continue;
+                $teks = mb_strtoupper(mb_substr($m[1], 0, 1)) . mb_substr($m[1], 1);
+            }
+            if (is_int($i)) $sisa[] = $teks; else $sisa[$i] = $teks;
+        }
+        $letter[$k] = $sisa;
+    }
+    return $letter;
+}
+
 /** unit_type sebuah unit CL (utk resolusi template). */
 function offer_unit_type(PDO $pdo, int $propertyId, ?string $masterCode): string
 {
@@ -2439,8 +2465,8 @@ function offer_form(PDO $pdo): void
                 <div class="wide" style="display:flex;align-items:flex-start;gap:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:11px 14px">
                     <input type="checkbox" name="recurring_flag" id="recurring_flag" value="1" style="width:18px;height:18px;flex-shrink:0;margin-top:1px" <?= !empty($offer['recurring_flag']) ? 'checked' : '' ?> <?= $disabled ?>>
                     <label for="recurring_flag" style="margin:0;cursor:pointer">
-                        <span style="font-weight:700;color:#0369a1">Diakui Recurring</span>
-                        <span class="help" style="display:block;margin-top:2px;font-weight:400">Centang bila kontrak ini berulang. Diteruskan ke transaksi saat konfirmasi disetujui.</span>
+                        <span style="font-weight:700;color:#0369a1">Recurring</span>
+                        <span class="help" style="display:block;margin-top:2px;font-weight:400">Dihitung sebagai Recurring di Dashboard dan Laporan. Menyala sendiri kalau income-nya dibagi rata tiap bulan.</span>
                     </label>
                 </div>
             </div>
@@ -2567,9 +2593,9 @@ function offer_form(PDO $pdo): void
             <h3 id="sp-bayar">Pembayaran <span style="font-weight:400;font-size:12px;color:var(--muted)">(DP &amp; deposit terisi otomatis dari nilai per bulan; bisa diubah)</span></h3>
             <div id="tpl-note" style="display:none;background:#f0f9ff;border:1px solid #bae6fd;border-radius:8px;padding:9px 13px;margin-bottom:10px;font-size:12.5px;color:#075985"></div>
             <div class="form-grid">
-                <div><label>DP (bulan, min 1)</label><input type="number" step="0.5" min="<?= $isBundle ? '0' : '1' ?>" name="dp_months" id="dp_months" value="<?= $v('dp_months', '1') ?>" <?= $disabled ?>></div>
+                <div><label>DP (bulan) <span class="muted" style="font-weight:400">(0 atau kosong = tanpa DP)</span></label><input type="number" step="0.5" min="0" name="dp_months" id="dp_months" placeholder="0" value="<?= $v('dp_months', '1') ?>"<?= $existing || $draftPost ? ' data-ketik="1"' : '' ?> <?= $disabled ?>></div>
                 <div><label>Nominal DP <span class="muted" style="font-weight:400">(otomatis, bisa diubah)</span></label><input type="text" inputmode="numeric" id="dp_fmt" placeholder="0" <?= $disabled ?>><input type="hidden" name="dp_amount" id="dp_amount" value="<?= $existing || !empty($draftPost['_dp_ketik']) ? (int)($offer['dp_amount'] ?? 0) : '' ?>"><input type="hidden" name="_dp_ketik" data-ketik="dp_fmt" value=""></div>
-                <div><label>Deposit (bulan)</label><input type="number" step="0.5" min="0" name="deposit_months" id="deposit_months" value="<?= $v('deposit_months', '1') ?>" <?= $disabled ?>></div>
+                <div><label>Deposit (bulan) <span class="muted" style="font-weight:400">(0 atau kosong = tanpa deposit)</span></label><input type="number" step="0.5" min="0" name="deposit_months" id="deposit_months" placeholder="0" value="<?= $v('deposit_months', '1') ?>" <?= $disabled ?>></div>
                 <div><label>Nominal Deposit <span class="muted" style="font-weight:400">(otomatis, bisa diubah)</span></label><input type="text" inputmode="numeric" id="dep_fmt" placeholder="0" <?= $disabled ?>><input type="hidden" name="deposit_amount" id="deposit_amount" value="<?= $existing || !empty($draftPost['_deposit_ketik']) ? (int)($offer['deposit_amount'] ?? 0) : '' ?>"><input type="hidden" name="_deposit_ketik" data-ketik="dep_fmt" value=""></div>
             </div>
             </div><!-- /#single-pay -->
@@ -2895,8 +2921,10 @@ function offer_save(PDO $pdo): void
         error_log("offer template miss: property=$pid unit_type='$unitType' -> default");
     }
     $dpReq    = $tpl['dp_required'] == 1;
-    // DP wajib → min 1 bln; deposit-only (tak wajib) → boleh 0.
-    $dpMonths = $dpReq ? max(1, (float) post('dp_months', $tpl['dp_months_default'])) : max(0, (float) post('dp_months', 0));
+    // Bulan 0 atau dikosongkan = tidak ada DP. Angka yang ditulis orang tidak
+    // pernah dinaikkan sendiri; bawaan template hanya dipakai kalau kolomnya
+    // memang tidak terkirim.
+    $dpMonths = max(0, (float) post('dp_months', $dpReq ? $tpl['dp_months_default'] : 0));
     // #5 — DP deposit-only (dp_required=0) WAJIB 0 agar surat tidak kontradiktif
     // (0 bulan tapi nominal DP > 0). Parse via helper rupiah.
     $dpAmount = $dpReq ? parse_rupiah(post('dp_amount', '0')) : 0.0;
@@ -2904,7 +2932,7 @@ function offer_save(PDO $pdo): void
     // menyentuh penawaran ini — itulah jaminan bahwa menambah 5 template baru
     // tidak mengusik satu pun surat yang sudah terbit.
     $letterJson = json_encode(
-        offer_letter_dari_template($tpl) + ['unit_type' => $unitType],
+        offer_letter_tanpa_dp(offer_letter_dari_template($tpl), $dpAmount) + ['unit_type' => $unitType],
         JSON_UNESCAPED_UNICODE
     );
 
@@ -2931,11 +2959,12 @@ function offer_save(PDO $pdo): void
         'override_amount' => $override ?: null,
         'billing_method'  => $billing,
         'prorata_kalender' => $prorataKal,
-        'recurring_flag'  => post('recurring_flag') ? 1 : 0,
+        // Dibagi rata tiap bulan = Recurring, apa pun yang terkirim dari layar.
+        'recurring_flag'  => ($billing === 'spread' || post('recurring_flag')) ? 1 : 0,
         'cycle_recognition' => post('cycle_recognition') === 'cycle_end' ? 'cycle_end' : 'cycle_start',
         'dp_months'       => $dpMonths,
         'dp_amount'       => $dpAmount, // #5 — 0 utk template deposit-only
-        'deposit_months'  => (float) post('deposit_months', 1),
+        'deposit_months'  => max(0, (float) post('deposit_months', 1)),
         'deposit_amount'  => (float) post('deposit_amount', 0),
         // Sudah disetor di kontrak sebelumnya → tetap dicetak, tapi di luar Grand Total.
         'deposit_paid'    => post('deposit_paid') ? 1 : 0,
@@ -3091,7 +3120,7 @@ function offer_save(PDO $pdo): void
         // sehingga surat paket terbit tanpa fasilitas, cara bayar, maupun
         // ketentuan. Yang benar-benar khas paket hanyalah perihal dan tiadanya
         // aturan DP; sisanya tetap milik template.
-        $suratPaket = offer_letter_dari_template($tpl);
+        $suratPaket = offer_letter_tanpa_dp(offer_letter_dari_template($tpl), (float) $data['dp_amount']);
         $suratPaket['perihal']     = 'Surat Penawaran Paket';
         $suratPaket['dp_required'] = 0;
         $suratPaket['unit_type']   = '';
@@ -3667,7 +3696,7 @@ function offer_templates_page(PDO $pdo): void
                         <td><?= ($t['layout'] ?? 'tabel') === 'rincian' ? 'Daftar bernomor' : 'Tabel harga' ?></td>
                         <td><?= h(rtrim(rtrim(number_format((float) ($t['ppn_persen'] ?? 12), 2, ',', '.'), '0'), ',')) ?>%<?= !empty($t['ppn_rumus']) ? '<br><span class="muted" style="font-size:11px">rumus PMK</span>' : '' ?></td>
                         <td><?php if (($t['unit_type'] ?? '') === ''): ?><span class="muted">semua</span><?php else: ?><?= h($t['unit_type']) ?><?php endif; ?></td>
-                        <td><?= $t['dp_required'] ? 'Wajib · ' . h(rtrim(rtrim(number_format((float)$t['dp_months_default'],1,',',''),'0'),',')) . ' bln' : '<span class="muted">Tanpa DP</span>' ?></td>
+                        <td><?= $t['dp_required'] ? 'Dengan DP · ' . h(rtrim(rtrim(number_format((float)$t['dp_months_default'],1,',',''),'0'),',')) . ' bln' : '<span class="muted">Tanpa DP</span>' ?></td>
                         <td class="muted"><?= $n($t['fasilitas_json']) ?> / <?= $n($t['media_json'] ?? '[]') ?> / <?= $n($t['payment_json']) ?> / <?= $n($t['terms_json']) ?></td>
                         <td><?= $t['status'] === 'active' ? '<span style="color:#16a34a">Aktif</span>' : '<span class="muted">Nonaktif</span>' ?></td>
                         <td><?php if (can('manage_offer_templates')): ?>
@@ -3864,7 +3893,7 @@ function offer_template_form(PDO $pdo): void
                 <div class="tpl-sek">Isian awal penawaran</div>
                 <div class="tpl-row">
                     <div class="tpl-f"><label>DP</label>
-                        <?= $pilih('dp_required', (!$t || !empty($t['dp_required'])) ? '1' : '0', ['1' => 'Wajib', '0' => 'Tanpa DP (deposit saja)']) ?></div>
+                        <?= $pilih('dp_required', (!$t || !empty($t['dp_required'])) ? '1' : '0', ['1' => 'Dengan DP', '0' => 'Tanpa DP (deposit saja)']) ?></div>
                     <div class="tpl-f"><label>Default DP (bulan)</label>
                         <input type="number" step="0.5" min="0" name="dp_months_default" value="<?= $val('dp_months_default', '2') ?>"></div>
                     <div class="tpl-f"><label>Listrik per bulan (Rp)</label>

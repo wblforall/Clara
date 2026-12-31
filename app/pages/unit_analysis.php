@@ -1231,7 +1231,7 @@ function unit_analysis_detail_page(PDO $pdo): void
                     <td><?= _ua_e($k['pic'] !== '' ? $k['pic'] : '–') ?></td>
                     <td><?php
                         $st = [];
-                        if ($k['berulang']) $st[] = 'berulang';
+                        if ($k['berulang']) $st[] = 'Recurring';
                         if ($k['perpanjangan'] !== '' && $k['perpanjangan'] !== 'none') $st[] = 'perpanjangan: ' . $k['perpanjangan'];
                         echo $st ? _ua_e(implode(', ', $st)) : '–'; ?></td>
                     <td class="wrap" style="min-width:160px"><?= _ua_e($k['catatan'] !== '' ? $k['catatan'] : '–') ?></td></tr>

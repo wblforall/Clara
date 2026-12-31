@@ -2,8 +2,9 @@
  * Formulir tampilan baru: cara kerja yang sama untuk semua dokumen.
  *
  * Tanda i, lipatan, saklar, nomor 1 sampai 4, tanda tiap isian, penjaga agar
- * isian tidak hilang, dan papan ketik. Tidak ada hitungan harga di sini; itu
- * milik masing-masing dokumen (form-baru-sp.js untuk Surat Penawaran).
+ * isian tidak hilang, papan ketik, dan hitungan tanggal. Hitungan harga milik
+ * masing-masing dokumen: form-baru-sp.js untuk Surat Penawaran, form-baru-skp.js
+ * untuk SKP, SKS Gudang, dan Form Utilities.
  */
 (function (w, d) {
     'use strict';
@@ -34,6 +35,76 @@
     function daftar(a) {
         return a.length < 2 ? (a[0] || '') : a.length === 2 ? a[0] + ' dan ' + a[1] : a.slice(0, -1).join(', ') + ', dan ' + a[a.length - 1];
     }
+    /** Pembulatan seperti round() PHP: sisa pecahan biner tidak ikut terbaca. */
+    function bulat(x) { return Math.round(Number((x || 0).toPrecision(15))); }
+    function ribuan(n) { return n > 0 ? Math.round(n).toLocaleString('id-ID') : ''; }
+    // Angka dan satuannya tidak boleh terbelah di ujung baris.
+    function utuh(t) { return t.replace(/ /g, '\u00a0'); }
+    function luasTeks(n) { return utuh(teksAngka(n) + ' m²'); }
+    function tebal(t) { return '<b>' + t + '</b>'; }
+    function ubah(k, teks) { return ' <button type="button" class="fb-tx" data-ke="' + k + '">' + (teks || 'Ubah') + '</button>'; }
+
+    // ── Masa sewa dan pembagian bulan ────────────────────────────────────
+    function hariInkl(a, b) { a = tgl(a); b = tgl(b); return a && b && b >= a ? Math.round((b - a) / 864e5) + 1 : 0; }
+    function bulanSewa(a, b) {
+        a = tgl(a); b = tgl(b); if (!a || !b || b < a) return 1;
+        var n = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
+        if (b.getDate() >= a.getDate()) n++;
+        return Math.max(1, n);
+    }
+    /** Sewa n bulan berakhir sehari sebelum tanggal yang sama. Tanggal yang tidak ada = hari terakhir bulannya. */
+    function selesaiDari(a, n) {
+        var t = tgl(a); if (!t) return '';
+        var y = t.getFullYear(), m = t.getMonth() + n, akhir = new Date(y, m + 1, 0).getDate();
+        return iso(t.getDate() > akhir ? new Date(y, m, akhir) : new Date(y, m, t.getDate() - 1));
+    }
+    /** Sewanya pas sekian bulan, misalnya 1 Feb s/d 30 Apr. */
+    function pasBulan(a, b) { return hariInkl(a, b) > 0 && selesaiDari(a, bulanSewa(a, b)) === b; }
+    /** "3 bulan, 89 hari", atau "40 hari, dihitung 2 bulan" kalau tidak pas. */
+    function lamaTeks(a, b) {
+        var h = hariInkl(a, b), n = bulanSewa(a, b);
+        return pasBulan(a, b) ? n + ' bulan, ' + h + ' hari' : h + ' hari' + (n > 1 ? ', dihitung ' + n + ' bulan' : '');
+    }
+    function ym(t) { return t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2); }
+    function bulanTeks(k) { return BLN[+k.slice(5) - 1] + ' ' + k.slice(0, 4); }
+    function siklus(a, b, diAkhir) {
+        var out = [], k = tgl(a), e = tgl(b), n = 0;
+        while (k && e && k <= e && n++ < 120) {
+            var s = new Date(k.getFullYear(), k.getMonth() + 1, k.getDate()); s.setDate(s.getDate() - 1);
+            if (s > e) s = e;
+            out.push({ bulan: ym(diAkhir ? s : k), mulai: iso(k), nilai: 0 });
+            k = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 1);
+        }
+        return out;
+    }
+    function bulanKalender(a, b, tarif) {
+        var out = [], s = tgl(a), e = tgl(b); if (!s || !e) return out;
+        for (var k = new Date(s.getFullYear(), s.getMonth(), 1); k <= e; k = new Date(k.getFullYear(), k.getMonth() + 1, 1)) {
+            var akhir = new Date(k.getFullYear(), k.getMonth() + 1, 0), x = k < s ? s : k, y = akhir > e ? e : akhir;
+            var h = Math.round((y - x) / 864e5) + 1;
+            out.push({ bulan: ym(k), hari: h, nilai: h === akhir.getDate() ? tarif : bulat(tarif * h / akhir.getDate()) });
+        }
+        return out;
+    }
+    function bagiRata(baris, total) {
+        var n = baris.length, per = Math.floor(total / n), jalan = 0;
+        baris.forEach(function (x, i) { x.nilai = i === n - 1 ? Math.round(total - jalan) : per; jalan += x.nilai; });
+        return baris;
+    }
+    /** Beberapa baris di bulan yang sama dijadikan satu, urut bulan. */
+    function perBulan(daftar) {
+        var j = {}; daftar.forEach(function (x) { j[x.bulan] = (j[x.bulan] || 0) + x.nilai; });
+        return Object.keys(j).sort().map(function (k) { return { bulan: k, nilai: j[k] }; });
+    }
+    /** "Dibagi ke Februari, Maret, dan April 2027" */
+    function incomeTeks(bl) {
+        if (!bl.length) return '';
+        if (bl.length === 1) return 'Seluruhnya di ' + bulanTeks(bl[0].bulan);
+        if (bl.length > 4) return 'Dibagi ' + bl.length + ' bulan, ' + bulanTeks(bl[0].bulan) + ' s/d ' + bulanTeks(bl[bl.length - 1].bulan);
+        var th = {}; bl.forEach(function (x) { th[x.bulan.slice(0, 4)] = 1; }); th = Object.keys(th);
+        return 'Dibagi ke ' + (th.length > 1 ? daftar(bl.map(function (x) { return bulanTeks(x.bulan); })) : daftar(bl.map(function (x) { return BLN[+x.bulan.slice(5) - 1]; })) + ' ' + th[0]);
+    }
+
     var IKON = {
         ok: '<path d="M5 12.5l4.5 4.5L19 7.5"/>', awas: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.1"/>',
         tahu: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11.5v4.5M12 8v.1"/>', jam: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/>',
@@ -68,6 +139,8 @@
             if (e !== form && w.getComputedStyle(e).position === 'sticky') ban = Math.max(ban, e.offsetHeight);
         });
         d.documentElement.style.setProperty('--fb-atas', ban + 'px');
+        // Di dalam kerangka CLARA yang menempel hanya nomor 1 sampai 4; kepala
+        // halamannya ikut bergulir, jadi tidak dihitung.
         if (nav) d.documentElement.style.setProperty('--fb-tnav', nav.offsetHeight + 'px');
         return ban + (nav ? nav.offsetHeight : 0);
     }
@@ -166,7 +239,13 @@
     /** Menyamakan rupa saklar dengan centangnya, termasuk yang diubah skrip lain. */
     function segarSaklar() {
         $$('.fb-sw', form).forEach(function (s) {
-            var c = $('.fb-tg input', s); if (!c || s.classList.contains('on') === c.checked) return;
+            var c = $('.fb-tg input', s); if (!c) return;
+            // Saklar yang menyala sendiri menyebut sebabnya, misalnya Recurring.
+            if (c.dataset.sebab !== undefined) {
+                var k = $('.fb-ket', s); s.classList.toggle('pasti', !!c.dataset.sebab);
+                if (k && k.textContent !== c.dataset.sebab) { k.textContent = c.dataset.sebab; k.hidden = !c.dataset.sebab; }
+            }
+            if (s.classList.contains('on') === c.checked) return;
             s.classList.toggle('on', c.checked);
             diamkan(s.querySelector('.fb-si'), c.checked);
         });
@@ -219,7 +298,7 @@
         f.classList.toggle('err', !!teks);
         if (p && p.textContent !== teks) p.textContent = teks;
         if (p) p.hidden = !teks;
-        var c = f.querySelector('input:not([type=hidden]),select');
+        var c = f.querySelector('input:not([type=hidden]),select,textarea');
         if (c) { if (teks) c.setAttribute('aria-invalid', 'true'); else c.removeAttribute('aria-invalid'); }
     }
     function bawah(k, html) {
@@ -316,8 +395,8 @@
     // Sebelum halaman digulir, kepala halaman masih ikut memakan tempat.
     function ukurRingkasan() {
         if (!ring) return;
-        if (w.matchMedia('(max-width:1099px)').matches) { ring.style.maxHeight = ''; return; }
-        var atas = Math.max(ring.getBoundingClientRect().top, tinggiAtas + 20);
+        if (w.getComputedStyle(ring).position === 'fixed') { ring.style.maxHeight = ''; return; }
+        var atas = Math.max(ring.getBoundingClientRect().top, tinggiAtas + 14);
         ring.style.maxHeight = Math.max(300, Math.round(w.innerHeight - atas - 16)) + 'px';
     }
     ukurRingkasan();
@@ -330,7 +409,9 @@
 
     // ── Papan ketik ──────────────────────────────────────────────────────
     function saranMilik(el) {
-        var x = el.id === 'cliSearch' ? id('cliDrop') : el.id === 'masterSearch' ? id('masterDrop') : el.classList.contains('item-cari') ? id('bundleDrop') : null;
+        var x = el.classList.contains('item-cari') ? id('bundleDrop') : id({
+            cliSearch: 'cliDrop', masterSearch: 'masterDrop', 's-client-cari': 's-client-drop', 's-kontak-cari': 's-kontak-drop', 's-unit-cari': 's-unit-drop'
+        }[el.id] || '-');
         return x && x.style.display !== 'none' && x.childElementCount ? x : null;
     }
     form.addEventListener('keydown', function (e) {
@@ -366,7 +447,7 @@
     function ketik(e) { if (e.isTrusted && !(e.target.closest && e.target.closest('#fb-ck-periksa'))) { kotor = true; hidupkanSesi(); } }
     form.addEventListener('input', ketik); form.addEventListener('change', ketik);
     d.addEventListener('mousedown', function (e) {
-        if (e.isTrusted && e.target.closest && e.target.closest('#cliDrop>div,#masterDrop>div,#bundleDrop>div,.flatpickr-day')) kotor = true;
+        if (e.isTrusted && e.target.closest && e.target.closest('.fb-sr>div,.flatpickr-day')) kotor = true;
     }, true);
     w.addEventListener('beforeunload', function (e) {
         if (!kotor || pergi || w.claraSesiHabis || form.dataset.submitted) return;
@@ -377,10 +458,13 @@
         return tanya('Keluar tanpa menyimpan?', 'Isian yang belum disimpan akan hilang.', 'Keluar', 'Tetap di sini', true)
             .then(function (ya) { if (ya) { pergi = true; w.location.href = url; } return ya; });
     }
-    form.addEventListener('click', function (e) {
-        var a = e.target.closest('a[href]');
-        if (!a || a.target === '_blank' || e.metaKey || e.ctrlKey || e.shiftKey || a.getAttribute('href').charAt(0) === '#') return;
-        e.preventDefault(); keluar(a.getAttribute('href'));
+    // Dijaga di seluruh halaman: menu samping, ganti properti, dan tautan di
+    // kepala halaman sama-sama bisa membuat isiannya hilang.
+    d.addEventListener('click', function (e) {
+        var a = e.target.closest && e.target.closest('a[href]');
+        if (!a || !kotor || e.defaultPrevented || a.target === '_blank' || a.hasAttribute('download') || e.metaKey || e.ctrlKey || e.shiftKey) return;
+        if (/^(#|javascript:|mailto:|tel:)/i.test(a.getAttribute('href'))) return;
+        e.preventDefault(); keluar(a.href);
     });
     var prop = $('.fb-prop', form);
     if (prop) prop.addEventListener('change', function (e) {
@@ -409,6 +493,9 @@
     segarSaklar();
     w.FB = {
         form: form, $: $, $$: $$, id: id, esc: esc, rp: rp, angka: angka, desimal: desimal, teksAngka: teksAngka, tgl: tgl, iso: iso, tglTeks: tglTeks,
+        bulat: bulat, ribuan: ribuan, utuh: utuh, luasTeks: luasTeks, tebal: tebal, ubah: ubah,
+        hariInkl: hariInkl, bulanSewa: bulanSewa, selesaiDari: selesaiDari, pasBulan: pasBulan, lamaTeks: lamaTeks, bulanTeks: bulanTeks,
+        siklus: siklus, bulanKalender: bulanKalender, bagiRata: bagiRata, perBulan: perBulan, incomeTeks: incomeTeks,
         rentang: rentang, daftar: daftar, BLN: BLN, BLN3: BLN3, ikon: ikon, psn: psn, setPsn: setPsn, hp: hp, terlihat: terlihat, tanya: tanya,
         segarSaklar: segarSaklar, lipat: lipat, tanda: tanda, galat: galat, bawah: bawah, pembungkus: pembungkus, lompat: lompat, cariDulu: function (j) { pencari = j; }, fokus: fokus, keBagian: keBagian,
         statusBagian: statusBagian, aktif: function () { return aktif; }, dibuka: function (n) { return !!dibuka[n]; }, saatPindah: function (j) { saatPindah.push(j); },

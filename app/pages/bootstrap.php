@@ -271,15 +271,18 @@ function clara_pesan_migrasi($pdo): void
 /**
  * Kerangka halaman.
  *
- * $opts['polos'] = true memberi halaman penuh tanpa menu samping, menu bawah
- * HP, maupun app.css. Dipakai formulir bertampilan baru, yang membawa gayanya
- * sendiri lewat $opts['css'] dan menampilkan sendiri pesan kilatnya: $body
- * dipanggil dengan pesan itu sebagai argumen pertama.
+ * Pilihan untuk formulir bertampilan baru (lihat fb_layout() di form_baru.php):
+ *   css    berkas gaya tambahan, dimuat sesudah app.css
+ *   polos  halaman penuh tanpa menu samping dan menu bawah; hanya dipakai di HP
+ *   kelas  kelas tambahan pada <body>
+ *   kilat  pesan kilat tidak ditampilkan di sini tetapi diserahkan ke $body
+ *          sebagai argumen pertama, karena formulirnya punya tempat sendiri
  */
 function layout(string $title, callable $body, array $opts = []): void
 {
     global $route, $config, $pdo;
     $polos = !empty($opts['polos']);
+    $kelasBody = trim(($polos ? 'fb-body ' : '') . (string) ($opts['kelas'] ?? ''));
     if (mobile2_aktif()) require_once __DIR__ . '/mobile2.php';
     // Halaman HTML dimampatkan dari PHP: LiteSpeed di hosting tidak memampatkan
     // keluaran dinamis walau .htaccess memintanya, sehingga Kalender (±570 KB)
@@ -385,11 +388,10 @@ function layout(string $title, callable $body, array $opts = []): void
         <title><?= h($title) ?> — <?= h($appName) ?></title>
         <link rel="icon" type="image/png" href="assets/clara-logo.png">
         <?php pwa_head(); ?>
-        <?php if ($polos): foreach ((array) ($opts['css'] ?? []) as $_css): ?>
-        <link rel="stylesheet" href="assets/<?= h($_css) ?>?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/' . $_css) ?>">
-        <?php endforeach; else: ?>
         <link rel="stylesheet" href="assets/app.css?v=<?= CSS_VER ?>">
-        <?php endif; ?>
+        <?php foreach ((array) ($opts['css'] ?? []) as $_css): ?>
+        <link rel="stylesheet" href="assets/<?= h($_css) ?>?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/' . $_css) ?>">
+        <?php endforeach; ?>
         <?php if (!$polos && mobile2_aktif()): ?><link rel="stylesheet" href="assets/mobile2.css?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/mobile2.css') ?>"><?php endif; ?>
         <link rel="stylesheet" href="assets/flatpickr.min.css">
         <script src="assets/count-up.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/count-up.js') ?>" defer></script>
@@ -493,7 +495,7 @@ function layout(string $title, callable $body, array $opts = []): void
         </style>
         <?php endif; ?>
     </head>
-    <body<?= $polos ? ' class="fb-body"' : '' ?>>
+    <body<?= $kelasBody !== '' ? ' class="' . h($kelasBody) . '"' : '' ?>>
     <script>
     /* Kontinuitas dari layar transisi login: tirai teal memudar (tanpa JS / reduced-motion: tidak ada) */
     (function(){try{
@@ -700,9 +702,9 @@ function layout(string $title, callable $body, array $opts = []): void
                     </div>
                 </div>
             </header>
-            <?php if ($flash): ?><div class="flash"><?= h($flash) ?></div><?php endif; ?>
+            <?php if ($flash && empty($opts['kilat'])): ?><div class="flash"><?= h($flash) ?></div><?php endif; ?>
             <?php clara_pesan_migrasi($pdo ?? null); ?>
-            <?php $body(); ?>
+            <?php if (!empty($opts['kilat'])) $body($flash); else $body(); ?>
         </main>
     </div>
     <?php endif; ?>
@@ -976,7 +978,7 @@ function layout(string $title, callable $body, array $opts = []): void
     }
     </script>
     <script src="assets/flatpickr.min.js"></script>
-    <script src="assets/spread-table.js"></script>
+    <script src="assets/spread-table.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/spread-table.js') ?>"></script>
     <script src="assets/dropdown-pos.js?v=<?= (int) @filemtime(__DIR__ . "/../../public/assets/dropdown-pos.js") ?>"></script>
     <script src="assets/mobile-tables.js?v=<?= CSS_VER ?>"></script>
     <script src="assets/konfirmasi.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/konfirmasi.js') ?>"></script>

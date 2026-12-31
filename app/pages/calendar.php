@@ -722,7 +722,7 @@ function calendar_page(PDO $pdo): void
                 <?php endfor; ?>
                 <?php if ($bolehLihatPic): ?>
                     <th class="rk rk-awal" title="Potensi sebulan unit ini (Proyeksi Bulanan di Master, bisa ditimpa per bulan)">FORECAST</th>
-                    <th class="rk" title="Kontrak berulang yang jatuh di bulan ini">RECURRING</th>
+                    <th class="rk" title="Sewa Recurring yang jatuh di bulan ini">RECURRING</th>
                     <th class="rk" title="Sewa sekali jalan yang jatuh di bulan ini">EXHIBITION</th>
                     <th class="rk" title="Recurring + Exhibition = yang benar-benar masuk bulan ini">ACTUAL</th>
                     <?php if ($picOn) foreach ($picKolom as $nm): ?>

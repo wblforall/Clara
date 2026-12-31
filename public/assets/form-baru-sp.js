@@ -22,57 +22,11 @@
     function nilai(x) { var e = id(x); return e ? String(e.value || '').trim() : ''; }
     function centang(x) { var e = id(x); return !!(e && e.checked); }
     function pilihan(x) { var e = id(x), o = e && e.options && e.options[e.selectedIndex]; return o && o.value !== '' ? o.textContent.trim() : ''; }
-    /** Pembulatan seperti round() PHP: sisa pecahan biner tidak ikut terbaca. */
-    function bulat(x) { return Math.round(Number((x || 0).toPrecision(15))); }
-    function ribuan(n) { return n > 0 ? Math.round(n).toLocaleString('id-ID') : ''; }
-    // Angka dan satuannya tidak boleh terbelah di ujung baris.
-    function utuh(t) { return t.replace(/ /g, '\u00a0'); }
-    function luasTeks(n) { return utuh(F.teksAngka(n) + ' m²'); }
-    function tebal(t) { return '<b>' + t + '</b>'; }
-    function ubah(k, teks) { return ' <button type="button" class="fb-tx" data-ke="' + k + '">' + (teks || 'Ubah') + '</button>'; }
-
-    // ── Tanggal ──────────────────────────────────────────────────────────
-    function hariInkl(a, b) { a = F.tgl(a); b = F.tgl(b); return a && b && b >= a ? Math.round((b - a) / 864e5) + 1 : 0; }
-    function bulanSewa(a, b) {
-        a = F.tgl(a); b = F.tgl(b); if (!a || !b || b < a) return 1;
-        var n = (b.getFullYear() - a.getFullYear()) * 12 + b.getMonth() - a.getMonth();
-        if (b.getDate() >= a.getDate()) n++;
-        return Math.max(1, n);
-    }
-    /** Sewa n bulan berakhir sehari sebelum tanggal yang sama. Tanggal yang tidak ada = hari terakhir bulannya. */
-    function selesaiDari(a, n) {
-        var t = F.tgl(a); if (!t) return '';
-        var y = t.getFullYear(), m = t.getMonth() + n, akhir = new Date(y, m + 1, 0).getDate();
-        return F.iso(t.getDate() > akhir ? new Date(y, m, akhir) : new Date(y, m, t.getDate() - 1));
-    }
-    function ym(t) { return t.getFullYear() + '-' + ('0' + (t.getMonth() + 1)).slice(-2); }
-    function bulanTeks(k) { return F.BLN[+k.slice(5) - 1] + ' ' + k.slice(0, 4); }
+    var bulat = F.bulat, ribuan = F.ribuan, utuh = F.utuh, luasTeks = F.luasTeks, tebal = F.tebal, ubah = F.ubah;
+    var hariInkl = F.hariInkl, bulanSewa = F.bulanSewa, selesaiDari = F.selesaiDari, bulanTeks = F.bulanTeks;
+    var siklus = F.siklus, bulanKalender = F.bulanKalender, bagiRata = F.bagiRata, perBulan = F.perBulan;
 
     // ── Pembagian income, sama dengan yang ditulis saat SKP disetujui ────
-    function siklus(a, b, diAkhir) {
-        var out = [], k = F.tgl(a), e = F.tgl(b), n = 0;
-        while (k && e && k <= e && n++ < 120) {
-            var s = new Date(k.getFullYear(), k.getMonth() + 1, k.getDate()); s.setDate(s.getDate() - 1);
-            if (s > e) s = e;
-            out.push({ bulan: ym(diAkhir ? s : k), mulai: F.iso(k), nilai: 0 });
-            k = new Date(s.getFullYear(), s.getMonth(), s.getDate() + 1);
-        }
-        return out;
-    }
-    function bulanKalender(a, b, tarif) {
-        var out = [], s = F.tgl(a), e = F.tgl(b); if (!s || !e) return out;
-        for (var k = new Date(s.getFullYear(), s.getMonth(), 1); k <= e; k = new Date(k.getFullYear(), k.getMonth() + 1, 1)) {
-            var akhir = new Date(k.getFullYear(), k.getMonth() + 1, 0), x = k < s ? s : k, y = akhir > e ? e : akhir;
-            var h = Math.round((y - x) / 864e5) + 1;
-            out.push({ bulan: ym(k), hari: h, nilai: h === akhir.getDate() ? tarif : bulat(tarif * h / akhir.getDate()) });
-        }
-        return out;
-    }
-    function bagiRata(baris, total) {
-        var n = baris.length, per = Math.floor(total / n), jalan = 0;
-        baris.forEach(function (x, i) { x.nilai = i === n - 1 ? Math.round(total - jalan) : per; jalan += x.nilai; });
-        return baris;
-    }
     function tahapUntuk(tahap, mulai) {
         var pakai = tahap[0];
         tahap.forEach(function (t) { if (t.from <= mulai) pakai = t; });
@@ -95,11 +49,6 @@
             });
         } else baris = bagiRata(bulanKalender(S.a, S.b, 0), total);
         return baris;
-    }
-    /** Beberapa baris di bulan yang sama dijadikan satu, urut bulan. */
-    function perBulan(daftar) {
-        var j = {}; daftar.forEach(function (x) { j[x.bulan] = (j[x.bulan] || 0) + x.nilai; });
-        return Object.keys(j).sort().map(function (k) { return { bulan: k, nilai: j[k] }; });
     }
 
     // ── Yang diketik orang dan yang terisi sendiri ───────────────────────
@@ -170,6 +119,7 @@
     d.addEventListener('clara:lokasi', jadwal);
     d.addEventListener('clara:template', function (e) { aturan = e.detail; jadwal(); });
     d.addEventListener('clara:hitung', function (e) { if (e.detail) hit = e.detail; jadwal(); });
+    d.addEventListener('clara:recurring', jadwal);
 
     /** Template tanpa DP: suratnya tidak menyebut DP, jadi nominalnya dilepas. */
     function pakaiDp() {
@@ -461,7 +411,7 @@
         if (!S.paket) [['area_sqm', 2, 'Luas'], ['slots_input', 2, 'Jumlah slot'], ['dp_months', 3, 'DP berapa bulan'], ['deposit_months', 3, 'Deposit berapa bulan']].forEach(function (x) {
             var e = id(x[0]), v = e && e.validity;
             if (!v || v.valid || e.type === 'hidden' || (x[0] === 'dp_months' && !S.dpAda) || (x[0] === 'slots_input' && !S.slot)) return;
-            m(x[1], KUNCI[x[0]], x[2], v.badInput ? 'Isi dengan angka.' : v.rangeUnderflow ? (x[0] === 'area_sqm' ? 'Luasnya tidak boleh kurang dari nol.' : 'Paling sedikit ' + e.min + (x[0] === 'slots_input' ? ' slot.' : ' bulan.'))
+            m(x[1], KUNCI[x[0]], x[2], v.badInput ? 'Isi dengan angka.' : v.rangeUnderflow ? (x[0] === 'area_sqm' ? 'Luasnya tidak boleh kurang dari nol.' : x[0] === 'slots_input' ? 'Paling sedikit 1 slot.' : 'Tidak boleh kurang dari 0.')
                 : x[0] === 'area_sqm' ? 'Paling banyak dua angka di belakang koma.' : 'Isi kelipatan setengah bulan, misalnya 1 atau 1,5.');
         });
         // 3. Harga
@@ -531,8 +481,14 @@
             F.tanda('electricity_amount', S.listrikKetik ? 'k' : 'a');
         }
         wajib('sc_monthly', S.sc > 0); wajib('tarif_diskon', S.hargaDiskon > 0, false, S.hargaDiskon > 0);
-        F.tanda('dp_months', ketik.dp_months ? 'k' : 'a', salah('dp_months')); F.tanda('deposit_months', ketik.deposit_months ? 'k' : 'a', salah('deposit_months'));
-        F.tanda('dp_amount', id('dp_fmt').dataset.touched ? 'k' : 'a'); F.tanda('deposit_amount', id('dep_fmt').dataset.touched ? 'k' : 'a');
+        // Bulan 0 atau kosong berarti memang tidak ada, bukan isian yang kurang.
+        [['dp_months', 'dp_amount', 'dp_fmt', 'Tanpa DP.'], ['deposit_months', 'deposit_amount', 'dep_fmt', 'Tanpa deposit.']].forEach(function (x) {
+            var ada = parseFloat(nilai(x[0])) > 0, rpAda = angka(nilai(x[2])) > 0, buruk = salah(x[0]);
+            F.tanda(x[0], ada ? (ketik[x[0]] ? 'k' : 'a') : 'o', buruk);
+            F.bawah(x[0], ada || rpAda || buruk ? '' : x[3]);
+            var ditulis = !!id(x[2]).dataset.touched;
+            F.tanda(x[1], ditulis && rpAda ? 'k' : !ditulis && ada ? 'a' : 'o');
+        });
         F.tanda('billing_method', nilai('billing_method') ? 'k' : 'a'); F.tanda('cycle_recognition', S.diAkhir ? 'k' : 'a');
         bebas('rev_note', nilai('rev_note') !== '');
         if (kotakBentrok) { wajib('alasan_bentrok', nilai('alasan_bentrok') !== ''); pembungkusErr('abaikan_bentrok', dicoba && !!salah('abaikan_bentrok')); }
@@ -624,7 +580,7 @@
         var bl = S.income.map(function (x) { return x.bulan; });
         ringkasLipat('sp-income', (S.oto ? 'Otomatis' : 'Dipilih sendiri')
             + (!bl.length ? '' : bl.length > 1 ? ', dibagi ' + bl.length + ' bulan' : ', seluruhnya di ' + bulanTeks(bl[0]))
-            + (S.prorata ? ', dihitung per hari' : '') + (centang('recurring_flag') ? ', kontrak berulang' : ''));
+            + (S.prorata ? ', dihitung per hari' : '') + (centang('recurring_flag') ? ', recurring' : ''));
         isiHtml(id('fb-income'), !S.income.length ? '<p class="fb-inc-ksg">Terisi setelah tanggal dan harganya lengkap.</p>'
             : '<div class="fb-inc">' + S.income.map(function (x) { return '<div><span>' + bulanTeks(x.bulan) + '</span><b>' + rp(x.nilai) + '</b></div>'; }).join('')
               + (S.income.length > 1 ? '<div class="jml"><span>Jumlah</span><b>' + rp(S.total) + '</b></div>' : '') + '</div>');
@@ -676,8 +632,8 @@
     });
 
     // ── Ringkasan dan Periksa ────────────────────────────────────────────
-    function pas(S) { return S.lengkap && selesaiDari(S.a, S.bulan) === S.b; }
-    function lamaTeks(S) { return pas(S) ? S.bulan + ' bulan, ' + S.hari + ' hari' : S.hari + ' hari' + (S.bulan > 1 ? ', dihitung ' + S.bulan + ' bulan' : ''); }
+    function pas(S) { return S.lengkap && F.pasBulan(S.a, S.b); }
+    function lamaTeks(S) { return F.lamaTeks(S.a, S.b); }
     function lokasiTeks(S) {
         if (S.paket) return S.item.length ? S.item.length + ' lokasi' + (S.luasPaket > 0 ? ', ' + luasTeks(S.luasPaket) : '') : '';
         return S.unit ? S.unit + (S.unitNama ? ', ' + S.unitNama : '') + (S.luas > 0 ? ', ' + luasTeks(S.luas) : '') + (S.slot ? ', ' + S.slot + ' slot' : '') : '';
@@ -733,10 +689,7 @@
             ? kartu(2, 'Lokasi dan tanggal', 'spk-lok', [['Paket', lokasiTeks(S), 'unit']].concat(S.item.map(function (x) { return [esc(x.kode || x.nama), (x.kode && x.nama ? esc(x.nama) + ', ' : '') + (x.luas > 0 ? luasTeks(x.luas) : 'luas kosong')]; }), [['Tanggal', tgl, 'periode']]))
             : kartu(2, 'Lokasi dan tanggal', 'master_code', [['Lokasi', esc(lokasiTeks(S)), 'unit'], ['Ukuran di surat', S.ukuran ? esc(S.ukuran) : S.luas ? 'Tidak diisi, tercetak ' + luasTeks(S.luas) : 'Tidak diisi'],
                 nilai('keterangan') ? ['Keterangan untuk tim', esc(nilai('keterangan'))] : null, ['Tanggal', tgl, 'periode']]);
-        var bl = S.income, th = {}; bl.forEach(function (x) { th[x.bulan.slice(0, 4)] = 1; });
-        var inc = !bl.length ? '' : bl.length === 1 ? 'Seluruhnya di ' + bulanTeks(bl[0].bulan)
-            : bl.length > 4 ? 'Dibagi ' + bl.length + ' bulan, ' + bulanTeks(bl[0].bulan) + ' s/d ' + bulanTeks(bl[bl.length - 1].bulan)
-            : 'Dibagi ke ' + (Object.keys(th).length > 1 ? F.daftar(bl.map(function (x) { return bulanTeks(x.bulan); })) : F.daftar(bl.map(function (x) { return F.BLN[+x.bulan.slice(5) - 1]; })) + ' ' + Object.keys(th)[0]);
+        var inc = F.incomeTeks(S.income);
         var harga = S.paket
             ? S.item.map(function (x) { return [esc(x.kode || x.nama), x.bln ? rp(x.bln) + ' per bulan' : '', '']; }).concat([S.pakaiTier ? ['Tingkatan harga', S.tierSah.length + ' tingkatan, nilai paket ' + rp(S.tierTotal)] : null, ['Jumlah harga', S.jmlBulan ? rp(S.jmlBulan) + (S.bulan > 1 ? ' per bulan, ' + S.bulan + ' bulan jadi ' + rp(S.total) : '') : '', 'harga']])
             : [['Cara hitung harga', esc(pilihan('pricing_type')), 'satuan'], [S.cara === 'fixed' ? 'Harga seluruh sewa' : 'Sewa ' + SATUAN[S.cara], S.harga ? rp(S.harga) + (S.diskonSah ? ', menjadi ' + rp(S.hargaDiskon) : '') : 'Tidak diisi'],
@@ -748,7 +701,7 @@
             ['Service charge', !S.scOn ? 'Tidak dikenakan' : S.sc ? rp(S.sc) + ' per bulan, ' + S.bulan + ' bulan jadi ' + rp(S.scTotal) + (S.ppn ? ' termasuk PPN' : '') : '', 'sc'],
             S.paket || S.dpAda ? ['DP', S.dp ? rp(S.dp) : 'Tidak ada', ''] : ['DP', 'Tidak ada, mengikuti template'],
             ['Deposit', S.dep ? rp(S.dep) + (S.lunas ? ', sudah dibayar' : ', belum dibayar') : 'Tidak ada', 'deposit'],
-            ['Income', inc + (S.prorata ? ', dihitung per hari' : ''), 'income'], centang('recurring_flag') ? ['Kontrak berulang', 'Ya'] : null, ['Total dibayar client', S.total > 0 ? rp(S.grand) : '']);
+            ['Income', inc + (S.prorata ? ', dihitung per hari' : ''), 'income'], ['Recurring', !centang('recurring_flag') ? 'Tidak' : S.spread ? 'Ya, karena dibagi rata tiap bulan' : 'Ya'], ['Total dibayar client', S.total > 0 ? rp(S.grand) : '']);
         isi += kartu(3, 'Harga', S.paket ? 'spk-harga' : 'unit_rate', harga);
         // Digambar ulang seluruhnya, jadi tombol yang sedang ditekan tidak boleh ikut hilang.
         isiHtml(id('fb-periksa'), isi);

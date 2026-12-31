@@ -10,6 +10,42 @@ window.esc = window.esc || function (s) {
     });
 };
 
+/**
+ * Dibagi rata tiap bulan berarti Recurring: centangnya menyala sendiri dan tidak
+ * bisa dilepas selama pembagiannya masih begitu. Tidak dibuat `disabled`, karena
+ * kotak yang mati tidak ikut terkirim. Berganti ke "sekaligus di satu bulan",
+ * centangnya kembali ke pilihan orangnya sendiri.
+ *
+ *   sebar  fungsi yang menjawab apakah income-nya sedang dibagi rata
+ *   kembalian: panggil lagi setiap kali metode atau tanggalnya berubah
+ */
+window.claraRecurring = function (cek, sebar) {
+    if (!cek) return function () {};
+    var SEBAB = 'Otomatis aktif, karena income-nya dibagi rata tiap bulan.';
+    var pilihan = cek.checked && !sebar(), pasti = false;
+    // Formulir tampilan baru menulis keterangannya sendiri (form-baru.js).
+    var label = !cek.closest('.fb') && cek.parentNode.querySelector('label[for="' + cek.id + '"]'), ket = null;
+    if (label) {
+        ket = document.createElement('span');
+        ket.className = 'help'; ket.textContent = SEBAB;
+        ket.style.cssText = 'display:none;margin-top:3px;font-weight:600;color:#0369a1';
+        label.appendChild(ket);
+    }
+    cek.addEventListener('click', function (e) { if (pasti) e.preventDefault(); });
+    cek.addEventListener('change', function () { if (!pasti) pilihan = cek.checked; });
+    function segar() {
+        if (cek.disabled) return;
+        var kini = !!sebar();
+        if (kini === pasti && (!kini || cek.checked)) return;
+        pasti = kini; cek.checked = kini || pilihan;
+        cek.dataset.sebab = kini ? SEBAB : ''; if (ket) ket.style.display = kini ? 'block' : 'none';
+        cek.style.accentColor = kini ? '#64748b' : '';
+        document.dispatchEvent(new CustomEvent('clara:recurring'));
+    }
+    segar();
+    return segar;
+};
+
 function parseLocalDate(s) {
     var p = s.split('-'); return new Date(parseInt(p[0]), parseInt(p[1])-1, parseInt(p[2]));
 }
