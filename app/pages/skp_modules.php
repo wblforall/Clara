@@ -1536,8 +1536,7 @@ function skp_periode_akui(array $src): array
     $pt = (string) ($src['pricing_type'] ?? '');
     try {
         if (empty($src['prorata_kalender']) && in_array($pt, ['monthly', 'monthly_area'], true)) {
-            $baris = AllocationService::monthlyCycleAllocations(
-                new DateTimeImmutable($mulai), new DateTimeImmutable($akhir), $total, $cr);
+            $baris = AllocationService::siklusSewa(['cycle_recognition' => $cr] + $src, $total);
         } else {
             $baris = AllocationService::preview(array_merge($src, [
                 'final_amount'   => $total,

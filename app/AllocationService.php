@@ -220,12 +220,7 @@ final class AllocationService
                 && in_array($cycleRecognition, ['cycle_start', 'cycle_end'], true)
             ) {
                 // Alokasi per siklus — tiap cycle diakui di 1 period_key tanpa dipecah
-                $allocations = self::monthlyCycleAllocations(
-                    new DateTimeImmutable($trx['start_date']),
-                    new DateTimeImmutable($trx['end_date']),
-                    $finalAmount,
-                    $cycleRecognition
-                );
+                $allocations = self::siklusSewa($trx, $finalAmount);
                 // Jadwal harga bertahap menggantikan pembagian rata bila ada.
                 $tahap = self::priceSteps($pdo, $transactionId);
                 if ($tahap) {
@@ -951,6 +946,28 @@ final class AllocationService
         }
         unset($a);
         return $allocations;
+    }
+
+    /**
+     * Siklus sewa bulanan beserta nominalnya. Dibagi rata, kecuali bulan
+     * terakhirnya tidak penuh dan harga sebulannya diketahui: yang begitu
+     * mengikuti rincian di suratnya. 14 Jan s/d 31 Mar 2027 diakui dua bulan
+     * penuh lalu 18 hari, bukan sepertiga tiap bulan.
+     *
+     * Kembarannya di layar: assets/sewa-periode.js.
+     */
+    public static function siklusSewa(array $trx, float $total): array
+    {
+        $mulai  = (string) $trx['start_date'];
+        $akhir  = (string) $trx['end_date'];
+        $siklus = self::monthlyCycleAllocations(new DateTimeImmutable($mulai), new DateTimeImmutable($akhir), $total,
+            ($trx['cycle_recognition'] ?? '') === 'cycle_end' ? 'cycle_end' : 'cycle_start');
+        if (!function_exists('clara_sewa_per_periode')) return $siklus;
+        $rinci = clara_sewa_per_periode((string) ($trx['pricing_type'] ?? ''), (float) ($trx['unit_rate'] ?? 0),
+            (float) ($trx['area_sqm'] ?? 0), $total, $mulai, $akhir)['baris'] ?? [];
+        if (!$rinci || array_column($rinci, 'dari') !== array_column($siklus, 'allocation_start')) return $siklus;
+        foreach ($siklus as $i => $s) $siklus[$i]['amount'] = round((float) $rinci[$i]['nilai']);
+        return $siklus;
     }
 
     public static function monthlyCycleAllocations(

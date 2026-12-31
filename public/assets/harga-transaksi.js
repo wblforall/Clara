@@ -175,6 +175,7 @@
         if (!pilih || pilih.value !== 'spread' || !S.lengkap || !(S.total > 0) || (a.slice(0, 7) === b.slice(0, 7) && !khusus)) { t.style.display = 'none'; return; }
         w.spreadBaseStart = a; w.spreadBaseEnd = b; w.spreadBasePricing = S.cara;
         w.spreadBaseCycle = isi('cycle_recognition') || 'cycle_start'; w.spreadBaseTotal = S.total;
+        w.spreadBasePer = kotak.getAttribute('data-prorata') === '1' ? null : w.claraPerPeriode(S.cara, S.harga, S.luas, S.total, a, b);
         w.renderSpreadTable();
     }
     var nanti = 0;

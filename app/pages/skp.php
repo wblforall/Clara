@@ -4646,15 +4646,15 @@ function skp_approve(PDO $pdo): void
             // tersimpan rapi tetapi tidak berpengaruh apa pun — tanpa satu pun
             // pesan. Di sini pengaturannya disalin turun lebih dulu.
             //
-            // Penjaganya: hanya dokumen yang memang lahir dari formulir mandiri
-            // (kolom module terisi, tanpa penawaran). Dokumen yang dibuat DARI
-            // transaksi yang sudah ada tidak punya kolom-kolom ini, dan
-            // menyalin nilai kosongnya akan menghapus pengaturan transaksi.
-            if ($trxLama && !empty($skp['module']) && empty($skp['offer_id'])) {
-                $bmDok  = (string) ($skp['billing_method'] ?? '');
-                $sebar  = in_array($bmDok, ['spread', 'anchor_cycle'], true)
-                    ? $bmDok === 'spread'
-                    : ((int) ($trxLama['contract_months'] ?? 1) > 1);
+            // Penjaganya: hanya dokumen yang memang menentukan pengakuannya
+            // sendiri (billing_method terisi). Dokumen dari transaksi yang sudah
+            // ada, termasuk perpanjangan, mengosongkannya. Kolom module tidak
+            // bisa jadi penanda: perpanjangan juga mengisinya, sehingga pilihan
+            // "dibagi rata" dan tanda Recurring di transaksinya dulu terhapus
+            // begitu SKP-nya disetujui.
+            $bmDok = (string) ($skp['billing_method'] ?? '');
+            if ($trxLama && in_array($bmDok, ['spread', 'anchor_cycle'], true) && empty($skp['offer_id'])) {
+                $sebar  = $bmDok === 'spread';
                 $crDok  = ($skp['cycle_recognition'] ?? '') === 'cycle_end' ? 'cycle_end' : 'cycle_start';
                 $pdo->prepare('UPDATE transactions
                                   SET billing_method = ?, cycle_recognition = ?, recurring_flag = ?,

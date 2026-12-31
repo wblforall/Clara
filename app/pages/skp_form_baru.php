@@ -616,6 +616,7 @@ function skp_form_tampil_baru(array $k): void
 
         <script>window.FB_SKP = <?= json_encode($bahan, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE) ?>;</script>
         <?php $ver = fn(string $f) => 'assets/' . $f . '?v=' . (int) @filemtime(__DIR__ . '/../../public/assets/' . $f); ?>
+        <script src="<?= $ver('sewa-periode.js') ?>"></script>
         <script src="<?= $ver('form-baru.js') ?>"></script>
         <?php
         if ($docType === 'skp') { _skp_skrip_bulat(); _skp_skrip_bentuk(); }

@@ -77,13 +77,23 @@ function spreadMonths(startVal, endVal, pricingType, cycleRecognition) {
     return months;
 }
 
+/* Bulan terakhirnya tidak penuh: nominal tiap periodenya sudah pasti
+   (sewa-periode.js), jadi tidak dibagi rata. */
+function spreadPer(months) {
+    var per = window.spreadBasePer;
+    return per && per.length === months.length ? per : null;
+}
+
 function spreadAmounts(total, months) {
-    var overSum = 0, overKeys = {};
+    var overSum = 0, overKeys = {}, per = spreadPer(months);
     months.forEach(function(m){ if (spreadOverrides[m.key]!==undefined){ overSum+=spreadOverrides[m.key]; overKeys[m.key]=1; } });
     var free = months.filter(function(m){ return !overKeys[m.key]; });
     var rem = total - overSum, n2 = free.length, base = n2>0 ? Math.floor(rem/n2) : 0;
     var out = {}, run = 0;
-    free.forEach(function(m,i){ var a=(i===n2-1)?Math.round(rem-run):base; out[m.key]=a; run+=a; });
+    // Sisa setelah bulan yang ditentukan sendiri dibagi sebanding nominalnya (applyMonthOverrides).
+    var porsi = {}, dasar = 0;
+    if (per) months.forEach(function(m,i){ porsi[m.key]=per[i]; if(!overKeys[m.key]) dasar+=per[i]; });
+    free.forEach(function(m,i){ var a=(i===n2-1)?Math.round(rem-run):(per&&dasar>0?Math.round(rem*porsi[m.key]/dasar):base); out[m.key]=a; run+=a; });
     months.forEach(function(m){ if(overKeys[m.key]) out[m.key]=spreadOverrides[m.key]; });
     return out;
 }
@@ -91,9 +101,9 @@ function spreadAmounts(total, months) {
 function computeNewBase(total, months) {
     var n = months.length;
     if (!n) return {};
-    var base = Math.floor(total / n), out = {}, run = 0;
+    var base = Math.floor(total / n), out = {}, run = 0, per = spreadPer(months);
     months.forEach(function(m, i) {
-        var a = (i === n-1) ? Math.round(total - run) : base;
+        var a = per ? per[i] : (i === n-1) ? Math.round(total - run) : base;
         out[m.key] = a; run += a;
     });
     return out;

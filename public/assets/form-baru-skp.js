@@ -180,7 +180,7 @@
         if (S.akui && S.akui.pakai) return S.akui.baris;
         if (!S.sebar) return [{ bulan: (S.diAkhir ? S.b : S.a).slice(0, 7), nilai: S.sewa }];
         var gd = B.modul === 'gudang', baris = gd && !S.prorata ? F.siklus(S.a, S.b, S.diAkhir) : F.bulanKalender(S.a, S.b, 0);
-        if (gd && !S.prorata) return F.perBulan(F.bagiRata(baris, S.sewa));
+        if (gd && !S.prorata) return F.perBulan(F.isiSiklus(baris, 'monthly', S.tarif, 0, S.sewa, S.a, S.b));
         // Per bulan kalender: menurut jumlah harinya, atau satu bulan utuh bila penuh.
         var berat = gd ? F.bulanKalender(S.a, S.b, 1e6).map(function (x) { return x.nilai; }) : baris.map(function (x) { return x.hari; });
         var semua = berat.reduce(function (n, x) { return n + x; }, 0), jalan = 0;

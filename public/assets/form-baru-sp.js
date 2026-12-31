@@ -39,7 +39,7 @@
         if (bulanan && !S.prorata) {
             baris = siklus(S.a, S.b, S.diAkhir);
             if (S.tahapSah) baris.forEach(function (x) { x.nilai = Math.round(tahapUntuk(S.tahap, x.mulai)); });
-            else bagiRata(baris, total);
+            else F.isiSiklus(baris, S.cara, S.tarif, S.luas, total, S.a, S.b);
         } else if (S.prorata) {
             baris = bulanKalender(S.a, S.b, S.cara === 'monthly_area' ? S.tarif * Math.max(1, S.luas) : S.tarif);
             var dasar = baris.reduce(function (n, x) { return n + x.nilai; }, 0), hari = S.hari, jalan = 0;

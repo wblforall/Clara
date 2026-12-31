@@ -1022,8 +1022,11 @@ function _trx_kotak_harga(string $modul, string $cara, float $harga, ?array $lam
 /** Skrip kotak harga. Dimuat sebelum skrip formulirnya, yang memanggil claraSetRate(). */
 function _trx_skrip_harga(): string
 {
-    $f = 'assets/harga-transaksi.js';
-    return '<script src="' . $f . '?v=' . (@filemtime(dirname(__DIR__, 2) . '/public/' . $f) ?: 1) . '"></script>';
+    $skrip = '';
+    foreach (['assets/sewa-periode.js', 'assets/harga-transaksi.js'] as $f) {
+        $skrip .= '<script src="' . $f . '?v=' . (@filemtime(dirname(__DIR__, 2) . '/public/' . $f) ?: 1) . '"></script>';
+    }
+    return $skrip;
 }
 
 function transaction_form(PDO $pdo): void

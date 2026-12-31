@@ -99,6 +99,13 @@
         baris.forEach(function (x, i) { x.nilai = i === n - 1 ? Math.round(total - jalan) : per; jalan += x.nilai; });
         return baris;
     }
+    /** Nominal tiap siklus sewa bulanan: menurut periodenya kalau bulan terakhirnya tidak penuh, selain itu rata. */
+    function isiSiklus(baris, cara, tarif, luas, total, a, b) {
+        var per = w.claraPerPeriode(cara, tarif, luas, total, a, b);
+        if (!per || per.length !== baris.length) return bagiRata(baris, total);
+        baris.forEach(function (x, i) { x.nilai = per[i]; });
+        return baris;
+    }
     /** Beberapa baris di bulan yang sama dijadikan satu, urut bulan. */
     function perBulan(daftar) {
         var j = {}; daftar.forEach(function (x) { j[x.bulan] = (j[x.bulan] || 0) + x.nilai; });
@@ -490,7 +497,7 @@
         form: form, $: $, $$: $$, id: id, esc: esc, rp: rp, angka: angka, desimal: desimal, teksAngka: teksAngka, tgl: tgl, iso: iso, tglTeks: tglTeks,
         bulat: bulat, ribuan: ribuan, utuh: utuh, luasTeks: luasTeks, tebal: tebal, ubah: ubah,
         hariInkl: hariInkl, bulanSewa: bulanSewa, selesaiDari: selesaiDari, lamaBulan: lamaBulan, pasBulan: pasBulan, lamaTeks: lamaTeks, bulanTeks: bulanTeks,
-        siklus: siklus, bulanKalender: bulanKalender, bagiRata: bagiRata, perBulan: perBulan, incomeTeks: incomeTeks,
+        siklus: siklus, bulanKalender: bulanKalender, bagiRata: bagiRata, isiSiklus: isiSiklus, perBulan: perBulan, incomeTeks: incomeTeks,
         rentang: rentang, daftar: daftar, BLN: BLN, BLN3: BLN3, ikon: ikon, psn: psn, setPsn: setPsn, hp: hp, terlihat: terlihat, tanya: tanya,
         segarSaklar: segarSaklar, lipat: lipat, tanda: tanda, galat: galat, bawah: bawah, pembungkus: pembungkus, lompat: lompat, cariDulu: function (j) { pencari = j; }, fokus: fokus, keBagian: keBagian,
         statusBagian: statusBagian, aktif: function () { return aktif; }, dibuka: function (n) { return !!dibuka[n]; }, saatPindah: function (j) { saatPindah.push(j); },
