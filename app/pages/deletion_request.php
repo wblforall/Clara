@@ -562,7 +562,7 @@ function deletion_request_page(PDO $pdo): void
         if ($fStatus !== '') { $w .= ' AND status = ?'; $p[] = $fStatus; }
         if ($q !== '') {
             $w .= ' AND ' . cari_sql($q, [
-                'd.doc_no', 'd.client_name', 'd.master_code', 'd.periode', 'd.pic_name', 'd.alasan', 'd.requested_by', 'd.decided_by',
+                'd.doc_no', 'd.client_name', unit_cari('d.master_code'), 'd.periode', 'd.pic_name', 'd.alasan', 'd.requested_by', 'd.decided_by',
                 'EXISTS (SELECT 1 FROM offers o WHERE o.id = d.offer_id AND o.offer_no LIKE ?)',
                 'EXISTS (SELECT 1 FROM master_clients k WHERE k.id = ' . _dr_sql_klien('d') . ' AND k.brand_name LIKE ?)',
             ], $p);
@@ -633,7 +633,7 @@ function deletion_request_page(PDO $pdo): void
                  . klien_html($d['brand_name'] ?? '', $d['client_name'], $q)
                  . (trim($sub, ' ·') !== '' ? '<div class="dr-sub">' . h(trim($sub, ' ·')) . '</div>' : '') . '</td>';
         };
-        $selUnit = fn(array $d): string => '<td><div class="dr-kuat">' . h($d['master_code'] ?: '—') . '</div>'
+        $selUnit = fn(array $d): string => '<td><div class="dr-kuat">' . unit_html($d['master_code'], $q) . '</div>'
             . '<div class="dr-sub dr-rapat">' . h($d['periode'] ?: '—') . '</div></td>';
         $url = fn(array $x): string => '?' . http_build_query(array_filter(
             array_merge(['r' => 'deletion_request', 'tab' => $tab, 'status' => $fStatus, 'q' => $q], $x), fn($v) => $v !== '' && $v !== null));
@@ -684,6 +684,9 @@ function deletion_request_page(PDO $pdo): void
         .dr-kuat { font-weight:600; color:var(--ink) }
         .dr-sub { font-size:12px; color:var(--muted); line-height:1.5 }
         .dr-rapat { white-space:nowrap }
+        .dr-tabel .kanan .dr-sub { white-space:normal }
+        .dr-pulih { margin-top:8px }
+        .dr-pulih .btn { padding:5px 10px; min-height:30px; font-size:12.5px }
         .dr-merah { color:#991b1b; font-weight:700 }
         .dr-tabel tr:has(.dr-pick:checked) td { background:#FEF5F5 }
         .dr-pick, .dr-kotak { width:16px; height:16px; margin:2px 0 0; cursor:pointer; accent-color:#dc2626 }
@@ -755,14 +758,12 @@ function deletion_request_page(PDO $pdo): void
             .dr-alat form, .dr-cari { max-width:none; flex-basis:100% }
         }
         @media (max-width:768px) {
-            .dr-tabel { min-width:0 }
+            .dr-tabel.mobile-cards, .mobile-cards .dr-dok, .mobile-cards .dr-jejak { min-width:0; max-width:none }
             /* Sel berisi beberapa baris: label di atas, isinya utuh di bawahnya. */
             .main table.dr-tabel.mobile-cards tbody td { display:block; text-align:left; white-space:normal }
             .main table.dr-tabel.mobile-cards tbody td::before { display:block; margin-bottom:2px; text-align:left }
             .main table.dr-tabel.mobile-cards tbody td:empty { display:none }
-            .dr-dok { min-width:0 }
             .dr-kpi b { font-size:17px }
-            .dr-jejak { max-width:none; min-width:0 }
         }
         </style>
 
@@ -912,7 +913,7 @@ function deletion_request_page(PDO $pdo): void
                                     <?= klien_html($d['brand_name'] ?? '', $d['client_name']) ?>
                                     <div class="dr-sub"><?= $jb === 'offer' ? 'Surat Penawaran · ' : '' ?><?= h(_dr_modul($d['module'] ?? null)) ?></div></td>
                                 <td data-urut="<?= h((string) $d['start_date']) ?>">
-                                    <div class="dr-kuat"><?= h($d['master_code'] ?: '—') ?></div>
+                                    <div class="dr-kuat"><?= unit_html($d['master_code']) ?></div>
                                     <div class="dr-sub dr-rapat"><?= h($periode) ?></div></td>
                                 <td><?= $rt !== '' ? h($rt) : '<span class="dr-sub">—</span>' ?>
                                     <?php if (!empty($d['skp_dihapus'])): ?><div class="dr-sub">SKP-nya sudah dihapus</div><?php endif; ?>
@@ -1015,8 +1016,7 @@ function deletion_request_page(PDO $pdo): void
             <?php else: ?>
             <div class="table-wrap">
                 <table class="dr-tabel">
-                    <thead><tr><th>Dokumen</th><th>Unit &amp; periode</th><th class="kanan">Nilai</th><th>PIC</th><th>Status</th><th>Jejak</th>
-                        <?php if ($bolehPulih): ?><th></th><?php endif; ?></tr></thead>
+                    <thead><tr><th>Dokumen</th><th>Unit &amp; periode</th><th class="kanan">Nilai</th><th>PIC</th><th>Status</th><th>Jejak</th></tr></thead>
                     <tbody>
                     <?php foreach ($rows as $d): $ikutOffer = (int) ($d['skp_id'] ?? 0) > 0 && (int) ($d['offer_id'] ?? 0) > 0; ?>
                         <tr>
@@ -1026,7 +1026,16 @@ function deletion_request_page(PDO $pdo): void
                                 <?php if ($d['executed_by']): ?><div class="dr-sub"><?= (float) $d['rupiah_dilepas'] > 0
                                     ? 'income lepas ' . h(money($d['rupiah_dilepas'])) : 'belum masuk income' ?></div><?php endif; ?></td>
                             <td><?= h($d['pic_name'] ?: '—') ?></td>
-                            <td><?= _dr_badge($d['status']) ?></td>
+                            <td><?= _dr_badge($d['status']) ?>
+                                <?php if ($bolehPulih && $d['status'] === 'dihapus'): ?>
+                                <form method="post" action="?r=deletion_request_restore" class="dr-pulih">
+                                    <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
+                                    <input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
+                                    <input type="hidden" name="catatan" value="">
+                                    <button type="submit" class="btn light" data-judul="Pulihkan data ini?" data-ya="Pulihkan" data-catatan="Alasan dipulihkan (opsional)"
+                                            data-isi="<?= h(($d['doc_no'] ?: 'Data ini') . ($ikutOffer ? ' beserta Surat Penawarannya' : '') . " kembali aktif.\n\nKalau penggantinya sudah dibuat, memulihkan akan membuat datanya dobel.") ?>">Pulihkan</button>
+                                </form>
+                                <?php endif; ?></td>
                             <td class="dr-jejak">
                                 <?= _dr_tanda_jenis($d['jenis'] ?? '') ?><?= h($d['alasan']) ?>
                                 <ul>
@@ -1045,17 +1054,6 @@ function deletion_request_page(PDO $pdo): void
                                     <?php endif; ?>
                                 </ul>
                             </td>
-                            <?php if ($bolehPulih): ?>
-                            <td><?php if ($d['status'] === 'dihapus'): ?>
-                                <form method="post" action="?r=deletion_request_restore">
-                                    <input type="hidden" name="_csrf" value="<?= csrf_token() ?>">
-                                    <input type="hidden" name="id" value="<?= (int) $d['id'] ?>">
-                                    <input type="hidden" name="catatan" value="">
-                                    <button type="submit" class="btn light" data-judul="Pulihkan data ini?" data-ya="Pulihkan" data-catatan="Alasan dipulihkan (opsional)"
-                                            data-isi="<?= h(($d['doc_no'] ?: 'Data ini') . ($ikutOffer ? ' beserta Surat Penawarannya' : '') . " kembali aktif.\n\nKalau penggantinya sudah dibuat, memulihkan akan membuat datanya dobel.") ?>">Pulihkan</button>
-                                </form>
-                            <?php endif; ?></td>
-                            <?php endif; ?>
                         </tr>
                     <?php endforeach; ?>
                     </tbody>
@@ -1176,7 +1174,12 @@ function deletion_request_page(PDO $pdo): void
                 var baris = Array.prototype.slice.call(tbody.rows), per = parseInt(wrap.dataset.per, 10) || 10;
                 var panel = wrap.closest('.panel'), cari = panel.querySelector('[data-cari]'), seg = panel.querySelector('[data-saring]');
                 var hal = 1, gol = '';
-                var teks = new Map(baris.map(function (r) { return [r, r.textContent.toLowerCase()]; }));
+                // Kode unit dan lokasi paket yang diringkas ada di title, ikut dicari.
+                var teks = new Map(baris.map(function (r) {
+                    var t = r.textContent;
+                    r.querySelectorAll('.unit [title]').forEach(function (e) { t += ' ' + e.title; });
+                    return [r, t.toLowerCase()];
+                }));
                 var kaki = document.createElement('div'); kaki.className = 'dr-hal'; wrap.after(kaki);
 
                 function tombol(nav, label, ke, opsi) {

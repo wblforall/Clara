@@ -300,7 +300,7 @@ function _renewal_list(PDO $pdo): void
             ?>
             <div class="rnw-card <?= $c['urgency'] ?>">
                 <div class="rnw-card-top">
-                    <div class="rnw-code"><?= h($c['master_code']) ?></div>
+                    <div class="rnw-code"><?= h(unit_nama($c['master_code'])) ?></div>
                     <span class="rnw-badge">
                         <?= $c['billing_method'] === 'spread' ? 'Recurring' : ($moduleLabel[$c['module']] ?? strtoupper($c['module'])) ?>
                     </span>

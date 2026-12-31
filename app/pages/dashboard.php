@@ -292,7 +292,7 @@ function dashboard(PDO $pdo): void
                 <div style="display:flex;flex-wrap:wrap;gap:6px">
                     <?php foreach ($issue['rows'] as $r): ?>
                     <a href="?r=master_form&type=<?= h($issue['type']) ?>&id=<?= $r['id'] ?>" class="btn light" style="font-size:12px;padding:3px 10px">
-                        <?= h($r['code']) ?> · <span style="color:#b91c1c"><?= h($r['nilai'] !== '' ? $r['nilai'] : '(kosong)') ?></span>
+                        <?= h(unit_nama($r['code'])) ?> · <span style="color:#b91c1c"><?= h($r['nilai'] !== '' ? $r['nilai'] : '(kosong)') ?></span>
                     </a>
                     <?php endforeach; ?>
                 </div>
@@ -487,8 +487,8 @@ function dashboard(PDO $pdo): void
         <div class="panel" style="margin-top:14px" id="section-cl">
             <h2>Detail Exhibition Per Unit</h2>
             <div class="table-wrap">
-                <table>
-                    <thead><tr><th>Kode</th><th>Lantai</th><th>Lokasi</th><th>Tipe</th><th>Area (m²)</th><th>Potensi</th><th>Hari</th><th>% Occupancy</th><th>Aktual</th><th>Rate Rata-rata/Hari/m²</th><th>Rate Rata-rata/Bulan/m²</th><th>% Aktual vs Potensi</th></tr></thead>
+                <table class="per-unit">
+                    <thead><tr><th>Unit</th><th>Lantai</th><th>Tipe</th><th>Area (m²)</th><th>Potensi</th><th>Hari</th><th>% Occupancy</th><th>Aktual</th><th>Rate Rata-rata<br>/Hari/m²</th><th>Rate Rata-rata<br>/Bulan/m²</th><th>% Aktual <br>vs Potensi</th></tr></thead>
                     <tbody>
                     <?php
                     $clRows = $detailCl->fetchAll();
@@ -504,13 +504,12 @@ function dashboard(PDO $pdo): void
                         $fArea    = array_sum(array_column($floorRows, 'area_sqm'));
                         $fUnits   = count($floorRows);
                     ?>
-                        <tr class="group-hdr" data-gid="<?= $gid ?>"><td colspan="12" style="background:#f1f5f9;font-weight:700;color:#374151;padding:8px 11px;border-top:2px solid #cbd5e1"><?= h($floor) ?></td></tr>
+                        <tr class="group-hdr" data-gid="<?= $gid ?>"><td colspan="11" style="background:#f1f5f9;font-weight:700;color:#374151;padding:8px 11px;border-top:2px solid #cbd5e1"><?= h($floor) ?></td></tr>
                         <?php foreach ($floorRows as $row): ?>
                         <?php $area = max((float) $row['area_sqm'], 1); ?>
                         <tr data-gbody="<?= $gid ?>">
-                            <td><?= h($row['code']) ?></td>
+                            <td><?= unit_html($row['code']) ?></td>
                             <td><?= h($row['floor']) ?></td>
-                            <td><?= h($row['location_name']) ?></td>
                             <td><?= h($row['unit_type'] ?? '-') ?></td>
                             <td><?= angka($row['area_sqm']) ?></td>
                             <td><?= money($row['projection_monthly']) ?></td>
@@ -537,7 +536,7 @@ function dashboard(PDO $pdo): void
                         $fAvgRateBulan = count($fRateBulanList) > 0 ? array_sum($fRateBulanList) / count($fRateBulanList) : 0;
                         ?>
                         <tr data-gbody="<?= $gid ?>" style="background:#e0f2fe;font-weight:700;border-top:1px solid #7dd3fc">
-                            <td colspan="4" style="padding:8px 11px">Subtotal <?= h($floor) ?> (<?= $fUnits ?> unit)</td>
+                            <td colspan="3" style="padding:8px 11px">Subtotal <?= h($floor) ?> (<?= $fUnits ?> unit)</td>
                             <td><?= angka($fArea) ?></td>
                             <td><?= money($fPotensi) ?></td>
                             <td><?= $fDays ?></td>
@@ -556,8 +555,8 @@ function dashboard(PDO $pdo): void
         <div class="panel" style="margin-top:14px" id="section-media">
             <h2>Detail Media Per Item</h2>
             <div class="table-wrap">
-                <table>
-                    <thead><tr><th>Kode</th><th>Jenis</th><th>Lokasi</th><th>Potensi</th><th>Hari</th><th>% Occupancy</th><th>Aktual</th><th>Rate Rata-rata/Hari</th><th>Rate Rata-rata/Bulan</th><th>% Aktual vs Potensi</th></tr></thead>
+                <table class="per-unit">
+                    <thead><tr><th>Unit</th><th>Jenis</th><th>Potensi</th><th>Hari</th><th>% Occupancy</th><th>Aktual</th><th>Rate Rata-rata<br>/Hari</th><th>Rate Rata-rata<br>/Bulan</th><th>% Aktual <br>vs Potensi</th></tr></thead>
                     <tbody>
                     <?php
                     $mediaRows = $detail->fetchAll();
@@ -572,12 +571,11 @@ function dashboard(PDO $pdo): void
                         $tDays    = array_sum(array_column($typeRows, 'days'));
                         $tUnits   = count($typeRows);
                     ?>
-                        <tr class="group-hdr" data-gid="<?= $gid ?>"><td colspan="10" style="background:#f1f5f9;font-weight:700;color:#374151;padding:8px 11px;border-top:2px solid #cbd5e1"><?= h($mediaType) ?></td></tr>
+                        <tr class="group-hdr" data-gid="<?= $gid ?>"><td colspan="9" style="background:#f1f5f9;font-weight:700;color:#374151;padding:8px 11px;border-top:2px solid #cbd5e1"><?= h($mediaType) ?></td></tr>
                         <?php foreach ($typeRows as $row): ?>
                         <tr data-gbody="<?= $gid ?>">
-                            <td><?= h($row['code']) ?></td>
+                            <td><?= unit_html($row['code']) ?></td>
                             <td><?= h($row['media_type']) ?></td>
-                            <td><?= h($row['location'] . ' - ' . $row['point']) ?></td>
                             <td><?= money($row['projection_monthly']) ?></td>
                             <td><?= h((string) $row['days']) ?></td>
                             <?php $_occ = $periodDays > 0 ? (float)$row['days'] / $periodDays : 0; ?><td<?= $_occ > 1 ? ' style="color:#dc2626;font-weight:700"' : '' ?>><?= pct($_occ) ?></td>
@@ -600,7 +598,7 @@ function dashboard(PDO $pdo): void
                         $tAvgRateBulan = count($tRateBulanList) > 0 ? array_sum($tRateBulanList) / count($tRateBulanList) : 0;
                         ?>
                         <tr data-gbody="<?= $gid ?>" style="background:#e0f2fe;font-weight:700;border-top:1px solid #7dd3fc">
-                            <td colspan="3" style="padding:8px 11px">Subtotal <?= h($mediaType) ?> (<?= $tUnits ?> item)</td>
+                            <td colspan="2" style="padding:8px 11px">Subtotal <?= h($mediaType) ?> (<?= $tUnits ?> item)</td>
                             <td><?= money($tPotensi) ?></td>
                             <td><?= $tDays ?></td>
                             <?php $_occ = $periodDays * $tUnits > 0 ? $tDays / ($periodDays * $tUnits) : 0; ?><td<?= $_occ > 1 ? ' style="color:#dc2626;font-weight:700"' : '' ?>><?= pct($_occ) ?></td>
@@ -618,8 +616,8 @@ function dashboard(PDO $pdo): void
         <div class="panel" style="margin-top:14px" id="section-gudang">
             <h2>Detail Gudang Per Unit</h2>
             <div class="table-wrap">
-                <table>
-                    <thead><tr><th>Kode</th><th>Lokasi</th><th>Nama</th><th>Area (m²)</th><th>Potensi</th><th>Hari</th><th>% Occupancy</th><th>Aktual</th><th>Rate Rata-rata/Hari/m²</th><th>Rate Rata-rata/Bulan/m²</th><th>% Aktual vs Potensi</th></tr></thead>
+                <table class="per-unit">
+                    <thead><tr><th>Unit</th><th>Lokasi</th><th>Area (m²)</th><th>Potensi</th><th>Hari</th><th>% Occupancy</th><th>Aktual</th><th>Rate Rata-rata<br>/Hari/m²</th><th>Rate Rata-rata<br>/Bulan/m²</th><th>% Aktual <br>vs Potensi</th></tr></thead>
                     <tbody>
                     <?php
                     $gudangRows = $detailGudang->fetchAll();
@@ -636,13 +634,12 @@ function dashboard(PDO $pdo): void
                         $lUnits   = count($locRows);
                         $lAreaSafe = max($lArea, 1);
                     ?>
-                        <tr class="group-hdr" data-gid="<?= $gid ?>"><td colspan="11" style="background:#f1f5f9;font-weight:700;color:#374151;padding:8px 11px;border-top:2px solid #cbd5e1"><?= h($loc) ?></td></tr>
+                        <tr class="group-hdr" data-gid="<?= $gid ?>"><td colspan="10" style="background:#f1f5f9;font-weight:700;color:#374151;padding:8px 11px;border-top:2px solid #cbd5e1"><?= h($loc) ?></td></tr>
                         <?php foreach ($locRows as $row): ?>
                         <?php $area = max((float) $row['area_sqm'], 1); ?>
                         <tr data-gbody="<?= $gid ?>">
-                            <td><?= h($row['code']) ?></td>
+                            <td><?= unit_html($row['code']) ?></td>
                             <td><?= h($row['location']) ?></td>
-                            <td><?= h($row['name']) ?></td>
                             <td><?= angka($row['area_sqm']) ?></td>
                             <td><?= money($row['projection_monthly']) ?></td>
                             <td><?= h((string) $row['days']) ?></td>
@@ -667,7 +664,7 @@ function dashboard(PDO $pdo): void
                         $lAvgRateBulan = count($lRateBulanList) > 0 ? array_sum($lRateBulanList) / count($lRateBulanList) : 0;
                         ?>
                         <tr data-gbody="<?= $gid ?>" style="background:#e0f2fe;font-weight:700;border-top:1px solid #7dd3fc">
-                            <td colspan="3" style="padding:8px 11px">Subtotal <?= h($loc) ?> (<?= $lUnits ?> unit)</td>
+                            <td colspan="2" style="padding:8px 11px">Subtotal <?= h($loc) ?> (<?= $lUnits ?> unit)</td>
                             <td><?= angka($lArea) ?></td>
                             <td><?= money($lPotensi) ?></td>
                             <td><?= $lDays ?></td>

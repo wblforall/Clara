@@ -170,7 +170,7 @@ function _recurring_list_page(PDO $pdo): void
                     $isHigh = (int)$row['stddev_amount'] === 0;
                 ?>
                     <tr>
-                        <td><?= unit_html($row['master_code']) ?><span class="kecil"><?= h(['cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'][$row['module']] ?? $row['module']) ?></span></td>
+                        <td><?= unit_html($row['master_code'], '', (int) $row['property_id']) ?><span class="kecil"><?= h(['cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'][$row['module']] ?? $row['module']) ?></span></td>
                         <td style="color:var(--muted)"><?= h($row['property_name']) ?></td>
                         <td>
                             <?= klien_html($row['brand_name'], $row['company_name']) ?>

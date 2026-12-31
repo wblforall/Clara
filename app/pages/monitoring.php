@@ -170,9 +170,9 @@ function _mon_ambil(PDO $pdo, int $pid, array $f): array
 
     if ($f['q'] !== '') {
         $where[] = cari_sql($f['q'], [
-            'k.company_name', 'k.brand_name', 's.skp_no COLLATE utf8mb4_general_ci', 's.master_code COLLATE utf8mb4_general_ci',
-            't.master_code', 'o.master_code', 'o.offer_no', 's.cp_name COLLATE utf8mb4_general_ci', 'cr.req_no', 'cr.contract_no',
-            'EXISTS (SELECT 1 FROM offer_items oi9 WHERE oi9.offer_id = s.offer_id AND oi9.master_code LIKE ?)',
+            'k.company_name', 'k.brand_name', 's.skp_no COLLATE utf8mb4_general_ci', unit_cari('s.master_code COLLATE utf8mb4_general_ci'),
+            unit_cari('t.master_code'), unit_cari('o.master_code'), 'o.offer_no', 's.cp_name COLLATE utf8mb4_general_ci', 'cr.req_no', 'cr.contract_no',
+            unit_cari('oq.master_code', 'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = s.offer_id AND {})'),
             "EXISTS (SELECT 1 FROM transactions tq
                       WHERE tq.property_id = s.property_id AND tq.deleted_at IS NULL
                         AND (tq.id = s.transaction_id OR (t.bundle_id IS NOT NULL AND tq.bundle_id = t.bundle_id))
@@ -1045,10 +1045,10 @@ function monitoring_page(PDO $pdo): void
             <summary style="cursor:pointer;padding:12px 16px;font-weight:700">
                 Pencapaian per PIC &middot; <span class="muted" style="font-weight:400"><?= count($papan) ?> PIC pada saringan ini</span>
             </summary>
-            <div class="table-wrap" style="margin:0"><table>
+            <div class="table-wrap" style="margin:0"><table class="dft padat">
                 <thead><tr>
                     <th>PIC</th><th style="text-align:right">Berkas</th><th style="text-align:right">Tuntas</th>
-                    <th style="width:150px">Pencapaian</th><th style="text-align:right">Menggantung</th>
+                    <th style="width:120px">Pencapaian</th><th style="text-align:right">Menggantung</th>
                     <th style="text-align:right">Giliran dia</th><th style="text-align:right">Terlama</th>
                     <th style="text-align:right">Lewat tempo</th>
                     <th style="text-align:right" title="Nilai kontrak berkas yang pembayarannya sudah lunas.">Nilai tuntas</th>
@@ -1073,9 +1073,9 @@ function monitoring_page(PDO $pdo): void
                         <td style="text-align:right;<?= $p['giliran'] > 0 ? 'color:#B91C1C;font-weight:700' : 'color:var(--muted)' ?>"><?= (int) $p['giliran'] ?></td>
                         <td style="text-align:right;<?= $p['terlama'] >= 14 ? 'color:#B91C1C;font-weight:700' : '' ?>"><?= (int) $p['terlama'] ?> hr</td>
                         <td style="text-align:right;<?= $p['lewat'] > 0 ? 'color:#B91C1C' : 'color:var(--muted)' ?>"><?= (int) $p['lewat'] ?></td>
-                        <td style="text-align:right"><?= h(money($p['nilai_tuntas'])) ?></td>
-                        <td style="text-align:right;<?= $p['nilai_gantung'] > 0 ? 'font-weight:700' : '' ?>"><?= h(money($p['nilai_gantung'])) ?></td>
-                        <td style="text-align:right;color:var(--muted)"><?= h(money($p['income'])) ?></td>
+                        <td style="text-align:right;white-space:nowrap"><?= h(money($p['nilai_tuntas'])) ?></td>
+                        <td style="text-align:right;white-space:nowrap;<?= $p['nilai_gantung'] > 0 ? 'font-weight:700' : '' ?>"><?= h(money($p['nilai_gantung'])) ?></td>
+                        <td style="text-align:right;white-space:nowrap;color:var(--muted)"><?= h(money($p['income'])) ?></td>
                     </tr>
                 <?php endforeach; ?>
                 </tbody>
@@ -1105,7 +1105,7 @@ function monitoring_page(PDO $pdo): void
         ?>
         <div class="table-wrap"><table class="dft padat">
             <thead><tr>
-                <th style="width:26px"></th>
+                <th style="width:26px;padding:0 0 0 6px"></th>
                 <?php $th('Dokumen', 'dokumen'); $th('Client / Perusahaan', 'penyewa'); ?>
                 <?php $th('Unit & periode', 'mulai', 'left', ['PIC', 'pic']); $th('Nilai', 'nilai', 'right'); ?>
                 <?php $th('Tahap sekarang', 'tahap'); ?>
@@ -1127,7 +1127,7 @@ function monitoring_page(PDO $pdo): void
                 $tunda  = !empty($r['tunda']) && $r['tunda'] >= date('Y-m-d');
             ?>
                 <tr<?= !empty($r['saya']) ? ' style="background:rgba(185,28,28,.035)"' : '' ?>>
-                    <td style="text-align:center">
+                    <td style="text-align:center;padding-left:6px;padding-right:0">
                         <button type="button" class="mon-buka btn light" style="padding:2px 7px;font-size:12px;line-height:1.3"
                                 title="Lihat rincian perjalanan dokumen ini">+</button>
                     </td>
@@ -1142,9 +1142,8 @@ function monitoring_page(PDO $pdo): void
                     <td>
                         <?= klien_html($r['brand_name'], $r['company_name'], $f['q']) ?>
                     </td>
-                    <td style="max-width:170px">
-                        <div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
-                             title="<?= h($kode) ?>"><?= unit_html($kode, $f['q']) ?></div>
+                    <td style="max-width:190px">
+                        <?= unit_html($kode, $f['q']) ?>
                         <span class="kecil"><?= h(periode_teks($r['start_date'], $r['end_date'])) ?><?php if ($nLok >= 2): ?> · <?= $nLok ?> lokasi<?php endif; ?></span>
                         <span class="kecil">PIC <b><?= h($r['pic_name'] ?: '—') ?></b></span>
                     </td>
@@ -1329,7 +1328,7 @@ function monitoring_rinci(array $r, array $tahapD, array $giliranD, array $kontr
                 </div>
             <?php endif; ?>
             <?php if (!empty($r['paket_kode'])): ?>
-                <div class="muted" style="font-size:12px;margin-top:8px">Lokasi: <?= h($r['paket_kode']) ?></div>
+                <div class="muted" style="font-size:12px;margin-top:8px">Lokasi: <?= h(unit_nama($r['paket_kode'])) ?></div>
             <?php endif; ?>
         </div>
 

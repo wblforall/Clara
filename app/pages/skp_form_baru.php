@@ -297,7 +297,7 @@ function skp_form_tampil_baru(array $k): void
                             $rekap[$nm] = ($rekap[$nm] ?? 0) + (float) $x['nilai'];
                             $opsiPic = '<option value="">Ikut PIC dokumen</option>';
                             foreach ($picAktif as $p) $opsiPic .= '<option value="' . h($p['name']) . '"' . (($bagiItem[$kid] ?? '') === $p['name'] ? ' selected' : '') . '>' . h($p['name']) . ($p['di_laporan'] ? '' : ' (tidak tampil di Laporan PIC)') . '</option>';
-                            $baris .= '<tr><td class="tp">' . h($x['nama']) . '<small>' . h(($segL[$x['segment']] ?? $x['segment']) . ' · ' . $x['kode'] . ($x['lantai'] !== '' && $x['lantai'] !== '-' ? ' · ' . $x['lantai'] : '')) . '</small></td>'
+                            $baris .= '<tr><td class="tp">' . h($x['nama']) . '<small>' . h(($segL[$x['segment']] ?? $x['segment']) . ($x['lantai'] !== '' && $x['lantai'] !== '-' ? ' · ' . $x['lantai'] : '')) . '</small></td>'
                                 . '<td class="kn" data-j="Luas">' . h(angka($x['luas'])) . ' m²</td><td class="kn" data-j="Nilai sewa">' . h(money($x['nilai'])) . '</td>'
                                 . '<td data-j="Income ke PIC">' . ($editable && $kid > 0
                                     ? '<div class="fb-in ada-ic"><select name="bagi_item[' . $kid . ']" class="bagi-item-pic" aria-label="Income ke PIC" data-nilai="' . (int) round((float) $x['nilai']) . '">' . $opsiPic . '</select><u>' . fb_ikon('bawah', 19) . '</u></div>'

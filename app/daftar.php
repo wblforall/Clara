@@ -46,7 +46,8 @@ function cari_kata(string $q): array
  * mana pun. "efata kia" menemukan KIA milik PT. Efata walau kedua kata itu
  * tersimpan di kolom berbeda.
  *
- * $kolom berisi nama kolom, atau ungkapan yang memuat satu "?" (mis. EXISTS).
+ * $kolom berisi nama kolom, ungkapan yang memuat satu "?" (mis. EXISTS), atau
+ * unit_cari() untuk kolom kode unit yang juga dicari lewat namanya.
  * $nama kosong: parameter ditambahkan berurutan ke $params. Terisi: memakai
  * parameter bernama :{nama}0, :{nama}1, dan seterusnya.
  */
@@ -54,18 +55,21 @@ function cari_sql(string $q, array $kolom, array &$params, string $nama = ''): s
 {
     $syarat = [];
     $n = 0;
+    // Menitipkan satu nilai ke $params dan mengembalikan tandanya di SQL.
+    $ikat = function (string $nilai) use (&$params, &$n, $nama): string {
+        if ($nama === '') {
+            $params[] = $nilai;
+            return '?';
+        }
+        $params[$tanda = ':' . $nama . $n++] = $nilai;
+        return $tanda;
+    };
     foreach (cari_kata($q) as $kata) {
         $isi  = '%' . addcslashes($kata, '%_\\') . '%';
         $atau = [];
         foreach ($kolom as $k) {
-            if ($nama === '') {
-                $tanda = '?';
-                $params[] = $isi;
-            } else {
-                $tanda = ':' . $nama . $n++;
-                $params[$tanda] = $isi;
-            }
-            $atau[] = str_contains($k, '?') ? str_replace('?', $tanda, $k) : $k . ' LIKE ' . $tanda;
+            if ($k instanceof Closure) $atau[] = $k($kata, $isi, $ikat);
+            else $atau[] = str_contains($k, '?') ? str_replace('?', $ikat($isi), $k) : $k . ' LIKE ' . $ikat($isi);
         }
         $syarat[] = '(' . implode(' OR ', $atau) . ')';
     }
@@ -80,7 +84,7 @@ function cari_sql(string $q, array $kolom, array &$params, string $nama = ''): s
 function trx_cari_sql(string $q, array &$params): string
 {
     return cari_sql($q, [
-        'c.company_name', 'c.brand_name', 't.master_code', 't.invoice_no', "CONCAT('#', t.id)",
+        'c.company_name', 'c.brand_name', unit_cari('t.master_code'), 't.invoice_no', "CONCAT('#', t.id)",
         'EXISTS (SELECT 1 FROM skp_documents sq WHERE sq.id = t.skp_id AND sq.skp_no COLLATE utf8mb4_general_ci LIKE ?)',
         'EXISTS (SELECT 1 FROM skp_documents sr WHERE sr.transaction_id = t.id AND sr.skp_no COLLATE utf8mb4_general_ci LIKE ?)',
     ], $params, 'cari');
@@ -168,11 +172,94 @@ function dft_halaman(int $hal, int $nHal, int $total, int $per, callable $url): 
     return $html . '</div>';
 }
 
-/** Kode unit tebal. Kode pendek tidak dipatah; daftar kode paket boleh melipat. */
-function unit_html(?string $kode, string $cari = ''): string
+/**
+ * Nama semua unit satu properti: [KODE => nama], dibaca sekali per halaman.
+ * Di dalam satu properti tidak ada kode yang dipakai dua modul, jadi petanya
+ * cukup satu. Dua unit yang namanya kembar diberi kode di belakangnya supaya
+ * tetap bisa dibedakan.
+ */
+function unit_peta(?int $pid = null): array
+{
+    static $peta = [];
+    $pid = $pid ?: (int) current_property_id();
+    if (isset($peta[$pid])) return $peta[$pid];
+    $st = Database::connect()->prepare(
+        "SELECT code, location_name AS nama FROM master_cl_units WHERE property_id = ?
+         UNION ALL SELECT code, name FROM master_gudang WHERE property_id = ?
+         UNION ALL SELECT code, CONCAT_WS(' - ', NULLIF(TRIM(media_type), ''), NULLIF(TRIM(location), ''), NULLIF(TRIM(point), ''))
+                     FROM master_media WHERE property_id = ?"
+    );
+    $st->execute([$pid, $pid, $pid]);
+    $isi = $jumlah = [];
+    foreach ($st->fetchAll(PDO::FETCH_NUM) as [$kode, $nama]) {
+        $kode = trim((string) $kode);
+        $nama = trim((string) preg_replace('/\s+/u', ' ', (string) $nama));
+        if ($kode === '' || $nama === '' || $nama === '-') continue;
+        $isi[mb_strtoupper($kode)] = [$kode, $nama];
+        $jumlah[mb_strtolower($nama)] = ($jumlah[mb_strtolower($nama)] ?? 0) + 1;
+    }
+    foreach ($isi as $k => [$kode, $nama]) {
+        $isi[$k] = $jumlah[mb_strtolower($nama)] > 1 ? $nama . ' (' . $kode . ')' : $nama;
+    }
+    return $peta[$pid] = $isi;
+}
+
+/**
+ * [[kode, nama], ...] dari satu kode atau daftar kode paket ("LG-017 · LG-022",
+ * "LG-017, LG-022"). Kode yang tidak ada di master tetap disebut kodenya.
+ */
+function unit_daftar(?string $kode, ?int $pid = null): array
 {
     $kode = trim((string) $kode);
-    return '<b' . (mb_strlen($kode) <= 16 ? ' class="rapat"' : '') . '>' . ($kode !== '' ? cari_tandai($kode, $cari) : '—') . '</b>';
+    if ($kode === '') return [];
+    $peta  = unit_peta($pid);
+    $satu  = isset($peta[mb_strtoupper($kode)]) ? [$kode] : preg_split('/\s*[,|·]\s*/u', $kode, -1, PREG_SPLIT_NO_EMPTY);
+    return array_map(fn($k) => [$k, $peta[mb_strtoupper($k)] ?? $k], array_values(array_unique($satu ?: [$kode])));
+}
+
+/** Nama unit sebagai teks polos: judul, pesan, unduhan. */
+function unit_nama(?string $kode, ?int $pid = null, string $kosong = '-'): string
+{
+    return implode(', ', array_column(unit_daftar($kode, $pid), 1)) ?: $kosong;
+}
+
+/**
+ * Nama unit untuk satu sel tabel; kodenya terbaca saat disorot. Paket lebih
+ * dari tiga lokasi diringkas, kecuali sedang dicari supaya yang cocok terlihat.
+ * Bila yang cocok dengan pencarian hanya kodenya, kode itu ikut ditampilkan.
+ */
+function unit_html(?string $kode, string $cari = '', ?int $pid = null): string
+{
+    $unit = unit_daftar($kode, $pid);
+    if (!$unit) return '<b class="rapat">—</b>';
+    $tampil = $cari === '' && count($unit) > 3 ? array_slice($unit, 0, 2) : $unit;
+    $isi    = [];
+    foreach ($tampil as [$k, $nama]) {
+        $lewatKode = false;
+        foreach (cari_kata($cari) as $kata) {
+            if (mb_stripos($k, $kata) !== false && mb_stripos($nama, $kata) === false) $lewatKode = true;
+        }
+        $isi[] = '<b' . (mb_strlen($nama) <= 16 ? ' class="rapat"' : '') . ($nama !== $k ? ' title="Kode ' . h($k) . '"' : '') . '>'
+               . cari_tandai($nama, $cari) . '</b>' . ($lewatKode ? ' <span class="muted">' . cari_tandai($k, $cari) . '</span>' : '');
+    }
+    $sisa = array_slice($unit, count($tampil));
+    return '<span class="unit">' . implode(', ', $isi)
+         . ($sisa ? ' <span class="muted" title="' . h(implode(', ', array_column($sisa, 1))) . '">+' . count($sisa) . ' lokasi lagi</span>' : '') . '</span>';
+}
+
+/**
+ * Kolom kode unit untuk cari_sql(): cocok lewat kodenya maupun lewat nama
+ * unitnya. $bungkus dipakai bila kolomnya ada di tabel lain, dengan {} sebagai
+ * tempat syaratnya: 'EXISTS (SELECT 1 FROM ... WHERE ... AND {})'.
+ */
+function unit_cari(string $kolom, string $bungkus = '{}', ?int $pid = null): Closure
+{
+    return function (string $kata, string $isi, callable $ikat) use ($kolom, $bungkus, $pid): string {
+        $syarat = $kolom . ' LIKE ' . $ikat($isi);
+        $kode   = array_keys(array_filter(unit_peta($pid), fn($nama) => mb_stripos($nama, $kata) !== false));
+        if ($kode) $syarat .= ' OR ' . $kolom . ' IN (' . implode(', ', array_map(fn($k) => $ikat((string) $k), $kode)) . ')';
+        return str_replace('{}', '(' . $syarat . ')', $bungkus);
+    };
 }
 
 /** Nomor dokumen. Yang panjang dibagi dua baris: "115/QT-CL" lalu sisanya. */
@@ -237,6 +324,7 @@ function offer_draft_tombol(array $r): string
     return draft_tombol('offer_discard', (int) $r['id'], [
         ['Surat Penawaran', $r['offer_no'] ?: 'Draft #' . (int) $r['id']],
         ['Client', klien_teks($r['brand_name'], $r['company_name'])],
+        ['Unit', unit_nama(($r['kode_paket'] ?? '') ?: ($r['master_code'] ?? ''), null, '')],
         ['Periode sewa', periode_teks($r['start_date'], $r['end_date'])],
         ['Nilai', money((float) ($r['override_amount'] ?: $r['total_calculated']))],
     ]);
@@ -249,6 +337,7 @@ function skp_draft_tombol(array $r): string
     return draft_tombol('skp_discard', (int) $r['id'], [
         [$jenis, 'Draft #' . (int) $r['id']],
         ['Client', klien_teks($r['brand_name'], $r['company_name'])],
+        ['Unit', unit_nama(($r['paket_kode'] ?? '') ?: ($r['master_code'] ?? ''), null, '')],
         ['Periode sewa', periode_teks($r['start_date'], $r['end_date'])],
         ['Ikut terhapus', !empty($r['transaction_id']) ? 'Transaksinya, belum masuk income' : ''],
     ]);

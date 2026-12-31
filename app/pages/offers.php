@@ -1329,8 +1329,8 @@ function offers_list_page(PDO $pdo): void
     $q      = trim((string) getv('q', ''));
     $cariP  = [];
     $cariS  = $q === '' ? '' : ' AND ' . cari_sql($q, [
-        'c.company_name', 'c.brand_name', 'o.offer_no', 'o.master_code',
-        'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = o.id AND oq.master_code LIKE ?)',
+        'c.company_name', 'c.brand_name', 'o.offer_no', unit_cari('o.master_code'),
+        unit_cari('oq.master_code', 'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = o.id AND {})'),
     ], $cariP);
     $dari  = 'FROM offers o LEFT JOIN master_clients c ON c.id = o.client_id WHERE o.property_id = ? AND o.deleted_at IS NULL'
            . ($module ? ' AND o.module = ?' : '') . $scopeSql . $cariS;
@@ -1747,8 +1747,7 @@ function offer_view(PDO $pdo): void
             <table class="table" style="width:100%;border-collapse:collapse;font-size:13px">
                 <thead>
                     <tr style="text-align:left;border-bottom:2px solid #e2e8f0">
-                        <th style="padding:8px 10px">Kode</th>
-                        <th style="padding:8px 10px">Nama / Titik</th>
+                        <th style="padding:8px 10px">Unit</th>
                         <th style="padding:8px 10px">Segmen</th>
                         <th style="padding:8px 10px">Lantai</th>
                         <th style="padding:8px 10px;text-align:right">Luas (m²)</th>
@@ -1760,8 +1759,7 @@ function offer_view(PDO $pdo): void
                 <tbody>
                     <?php foreach ($items as $it): ?>
                     <tr style="border-bottom:1px solid #f1f5f9">
-                        <td style="padding:8px 10px"><strong><?= h($it['kode']) ?></strong></td>
-                        <td style="padding:8px 10px"><?= h($it['nama']) ?></td>
+                        <td style="padding:8px 10px"><strong title="Kode <?= h($it['kode']) ?>"><?= h($it['nama'] ?: $it['kode']) ?></strong></td>
                         <td style="padding:8px 10px"><?= h($segLbl[$it['segment']] ?? $it['segment']) ?></td>
                         <td style="padding:8px 10px"><?= h($it['lantai']) ?></td>
                         <td style="padding:8px 10px;text-align:right"><?= angka($it['luas']) ?></td>
@@ -1773,7 +1771,7 @@ function offer_view(PDO $pdo): void
                 </tbody>
                 <tfoot>
                     <tr style="border-top:2px solid #e2e8f0;font-weight:700;background:#f8fafc">
-                        <td style="padding:9px 10px" colspan="4">Total Paket</td>
+                        <td style="padding:9px 10px" colspan="3">Total Paket</td>
                         <td style="padding:9px 10px;text-align:right"><?= angka($luasTotal) ?></td>
                         <td style="padding:9px 10px;text-align:right"><?= $rp($offer['total_calculated'] ?: $offer['monthly_amount']) ?></td>
                         <td style="padding:9px 10px;text-align:right"><?= $rp($offer['dp_amount']) ?></td>
@@ -1785,7 +1783,7 @@ function offer_view(PDO $pdo): void
                     <?php $jml = array_sum(array_column($items, 'nilai'));
                           $tot = (float) ($offer['total_calculated'] ?: $offer['monthly_amount']);
                           if (abs($jml - $tot) >= 1): ?>
-                    <tr><td colspan="8" style="padding:8px 10px;font-size:11.5px;color:#92400e;background:#fffbeb">
+                    <tr><td colspan="7" style="padding:8px 10px;font-size:11.5px;color:#92400e;background:#fffbeb">
                         Jumlah per komponen <?= $rp($jml) ?> berbeda <?= $rp(abs($jml - $tot)) ?> dari Total Paket
                         &mdash; biasanya karena harganya ditetapkan di tingkat paket, bukan per lokasi.
                     </td></tr>
@@ -1819,7 +1817,7 @@ function offer_view(PDO $pdo): void
                 <?php foreach ($btxRows as $bt): $cancelled = !empty($bt['deleted_at']); ?>
                     <tr style="border-bottom:1px solid #f1f5f9<?= $cancelled ? ';opacity:.55' : '' ?>">
                         <td style="padding:8px 10px">#<?= (int) $bt['id'] ?></td>
-                        <td style="padding:8px 10px"><?= h(($segLbl[$bt['module']] ?? $bt['module']) . ' · ' . ($bt['master_code'] ?: '-')) ?></td>
+                        <td style="padding:8px 10px"><?= unit_html($bt['master_code']) ?> <span class="muted"><?= h($segLbl[$bt['module']] ?? $bt['module']) ?></span></td>
                         <td style="padding:8px 10px;text-align:right"><?= $rp($bt['final_amount']) ?></td>
                         <td style="padding:8px 10px"><?= $cancelled
                             ? '<span style="color:#b91c1c">Dibatalkan</span>' . ($bt['cancel_reason'] ? '<br><span style="color:var(--muted);font-size:11px">' . h($bt['cancel_reason']) . '</span>' : '')

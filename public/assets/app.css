@@ -304,6 +304,10 @@ td {
 }
 tbody tr:last-child td { border-bottom: none; }
 tbody tr:hover td { background: #FAFBFD; }
+@media (min-width: 769px) {
+    .per-unit td:first-child:not([colspan]) { min-width: 190px; }
+    .per-unit td + td { white-space: nowrap; }
+}
 
 /* group header rows (floor/type/location groups in dashboard tables) */
 tbody tr td[colspan]:not([colspan="1"]) {
@@ -1404,6 +1408,7 @@ tr[hidden], .rnw-card[hidden] { display: none !important; }
 .dft .tengah { text-align: center; }
 .dft.padat th, .dft.padat td { padding-left: 8px; padding-right: 8px; }
 .dft.padat td > .klien { min-width: 118px; }
+.dft.padat .unit .rapat { white-space: normal; }
 .dft.padat .angka .kecil { white-space: normal; }
 .dft .sebaris { white-space: nowrap; }
 /* Panel rincian sebuah baris: tulisan biasa, bukan gaya baris subtotal. */
@@ -1429,6 +1434,8 @@ tr[hidden], .rnw-card[hidden] { display: none !important; }
 /* Tombol di baris: kecil, dan melipat ke bawah, bukan mendorong tabel keluar layar */
 .dft-aksi { display: flex; flex-wrap: wrap; gap: 5px; }
 .dft-aksi.satu { flex-wrap: nowrap; }
+.dft-aksi.dua { min-width: 200px; }
+.dft-aksi.dua.lebar { min-width: 236px; }
 .dft a:hover > b { color: var(--primary-dark); text-decoration: underline; }
 .dft-aksi .btn, .dft-aksi button { padding: 5px 10px; min-height: 30px; font-size: 12.5px; border-radius: 8px; box-shadow: none; white-space: nowrap; }
 .dft-aksi .btn:hover, .dft-aksi button:hover { transform: none; }

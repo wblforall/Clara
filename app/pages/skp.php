@@ -362,9 +362,9 @@ function skp_list_page(PDO $pdo): void
         // Dokumen paket tidak punya master_code sendiri — kodenya ada di tiap
         // komponen, dicari lewat EXISTS.
         $where[] = cari_sql($q, [
-            's.skp_no COLLATE utf8mb4_general_ci', 's.master_code COLLATE utf8mb4_general_ci',
-            't.master_code', 'o.master_code', 'o.offer_no', 'k.company_name', 'k.brand_name',
-            'EXISTS (SELECT 1 FROM offer_items oi9 WHERE oi9.offer_id = s.offer_id AND oi9.master_code LIKE ?)',
+            's.skp_no COLLATE utf8mb4_general_ci', unit_cari('s.master_code COLLATE utf8mb4_general_ci'),
+            unit_cari('t.master_code'), unit_cari('o.master_code'), 'o.offer_no', 'k.company_name', 'k.brand_name',
+            unit_cari('oq.master_code', 'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = s.offer_id AND {})'),
         ], $params);
     }
 
@@ -580,7 +580,7 @@ function skp_list_page(PDO $pdo): void
                             <td><?= klien_html($r['brand_name'], $r['company_name'], $q) ?></td>
                             <td><?php $pn = (int) ($r['paket_n'] ?? 0); if ($pn >= 2): ?>
                                 <span class="pil" style="color:#5b21b6;background:#ede9fe">Paket · <?= $pn ?> lokasi</span>
-                                <span class="kecil"><?= cari_tandai((string) ($r['paket_kode'] ?? ''), $q) ?></span>
+                                <span class="kecil"><?= unit_html($r['paket_kode'] ?? '', $q) ?></span>
                             <?php else: ?><?= unit_html($r['master_code'], $q) ?><?php endif; ?></td>
                             <td><?= h(periode_teks($r['start_date'], $r['end_date'])) ?></td>
                             <td><span class="pil" style="color:<?= $b[1] ?>;background:<?= $b[2] ?>"><?= $b[0] ?></span><?php
@@ -657,7 +657,7 @@ function skp_pick(PDO $pdo): void
             WHERE t.property_id = ? AND t.module = ? AND t.deleted_at IS NULL";
     $par = [$pid, $module];
     if ($q !== '') {
-        $sql .= ' AND ' . cari_sql($q, ['t.master_code', 'c.company_name', 'c.brand_name', 's.skp_no COLLATE utf8mb4_general_ci'], $par);
+        $sql .= ' AND ' . cari_sql($q, [unit_cari('t.master_code'), 'c.company_name', 'c.brand_name', 's.skp_no COLLATE utf8mb4_general_ci'], $par);
     }
     $sql .= ' ORDER BY t.start_date DESC, t.id DESC LIMIT 200';
     $st = $pdo->prepare($sql);
@@ -1495,7 +1495,7 @@ function skp_form(PDO $pdo): void
                  dibutuhkan jendela konfirmasi: public/assets/konfirmasi.js. */
         $konf = [
             'client_id' => (int) ($src['client_id'] ?? 0), 'client' => (string) ($src['company_name'] ?? ''),
-            'pic' => (string) ($src['pic_name'] ?? ''), 'unit' => (string) ($src['master_code'] ?? ''),
+            'pic' => (string) ($src['pic_name'] ?? ''), 'unit' => unit_nama($src['master_code'] ?? '', null, ''),
             'kode' => $komponenPaket ? implode('|', array_filter(array_column($komponenPaket, 'kode'))) : (string) ($src['master_code'] ?? ''),
             'paket' => max(count($komponenPaket ?: []), $lokasiPaket > 1 ? (int) $lokasiPaket : 0),
             'mulai' => (string) ($src['start_date'] ?? ''), 'selesai' => (string) ($src['end_date'] ?? ''),
@@ -1704,7 +1704,7 @@ function skp_form(PDO $pdo): void
                 <div class="table-wrap" style="background:#fff">
                     <table style="font-size:12.5px">
                         <thead><tr>
-                            <th>Modul</th><th>Kode</th><th>Lokasi</th><th>Lantai</th>
+                            <th>Unit</th><th>Modul</th><th>Lantai</th>
                             <th style="text-align:right">Luas (m²)</th><th style="text-align:right">Nilai</th>
                             <th style="min-width:170px">Income ke PIC</th>
                         </tr></thead>
@@ -1712,9 +1712,8 @@ function skp_form(PDO $pdo): void
                         <?php $segL = ['cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang']; ?>
                         <?php foreach ($komponenPaket as $k): $kid = (int) ($k['id'] ?? 0); ?>
                             <tr>
+                                <td><strong title="Kode <?= h($k['kode']) ?>"><?= h($k['nama'] ?: $k['kode']) ?></strong></td>
                                 <td><?= h($segL[$k['segment']] ?? $k['segment']) ?></td>
-                                <td><strong><?= h($k['kode']) ?></strong></td>
-                                <td><?= h($k['nama']) ?></td>
                                 <td><?= h($k['lantai']) ?></td>
                                 <td style="text-align:right"><?= angka($k['luas']) ?></td>
                                 <td style="text-align:right;white-space:nowrap"><?= h(money($k['nilai'])) ?></td>
@@ -1737,7 +1736,7 @@ function skp_form(PDO $pdo): void
                         <?php endforeach; ?>
                         </tbody>
                         <tfoot><tr style="background:#f1f5f9;font-weight:700">
-                            <td colspan="4">TOTAL</td>
+                            <td colspan="3">TOTAL</td>
                             <td style="text-align:right"><?= angka($luasPaket) ?></td>
                             <td style="text-align:right;white-space:nowrap"><?= h(money(array_sum(array_column($komponenPaket, 'nilai')))) ?></td>
                             <td></td>

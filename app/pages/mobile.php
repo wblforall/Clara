@@ -64,9 +64,9 @@ function _m_recent_list(array $rows): void
     <div class="it">
         <div class="m-it-main">
             <?php [$atas, $bawah] = klien_pasangan($t['brand_name'] ?? '', $t['company_name'] ?? ''); ?>
-            <div class="nm"><?= h($atas ?: $t['master_code']) ?></div>
+            <div class="nm"><?= h($atas ?: unit_nama($t['master_code'])) ?></div>
             <?php if ($bawah !== ''): ?><div class="sub"><?= h($bawah) ?></div><?php endif; ?>
-            <div class="sub"><?= h($t['master_code']) ?><?= !empty($t['pic_name']) ? ' &middot; ' . h($t['pic_name']) : '' ?></div>
+            <div class="sub"><?= h(unit_nama($t['master_code'])) ?><?= !empty($t['pic_name']) ? ' &middot; ' . h($t['pic_name']) : '' ?></div>
         </div>
         <div class="m-it-val"><?= money($t['final_amount']) ?></div>
     </div>
@@ -667,7 +667,7 @@ function mobile_transactions_page(PDO $pdo): void
             <?php foreach ($rows as $t): ?>
             <a class="m-tx" href="?r=allocation_detail&id=<?= (int)$t['id'] ?>&module=<?= h($t['module']) ?>">
                 <div class="top">
-                    <span class="code"><?= h($t['master_code']) ?><?php
+                    <span class="code"><?= h(unit_nama($t['master_code'])) ?><?php
                         if (($t['billing_method'] ?? '') === 'spread' || !empty($t['recurring_flag'])): ?><span class="rec spread">Recurring</span><?php
                         elseif (!empty($t['is_recurring'])): ?><span class="rec auto">Recurring otomatis</span><?php
                         endif; ?></span>
@@ -1007,7 +1007,7 @@ function mobile_skp_page(PDO $pdo): void
                     <span class="mb" style="color:<?= $mc ?>;background:<?= $mbg ?>"><?= h($ml) ?></span>
                     <span><?= $fmt($s['start_date']) ?> – <?= $fmt($s['end_date']) ?></span>
                     <span><?php $pn = (int) ($s['paket_n'] ?? 0);
-                        echo $pn >= 2 ? 'Paket · ' . $pn . ' lokasi' : h($s['master_code'] ?: '—'); ?></span>
+                        echo $pn >= 2 ? 'Paket · ' . $pn . ' lokasi' : h(unit_nama($s['master_code'], null, '—')); ?></span>
                 </div>
                 <div class="acts">
                     <a href="?r=skp_form&id=<?= (int) $s['id'] ?>"><?= $edit ? '✏️ Edit' : '👁 Lihat' ?></a>

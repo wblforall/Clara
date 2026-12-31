@@ -541,8 +541,8 @@ function m2_unit_page(PDO $pdo): void
                 [$kls, $lbl] = $k === $n ? ['hj', 'Kosong penuh'] : ($k > 0 ? ['kn', 'Kosong ' . $k . ' hari'] : ['ab', 'Terisi penuh']);
                 $tarif = (float) $u['rate'] > 0 ? ' · ' . money((float) $u['rate']) : '';
                 $ket = trim($u['floor'] . ' · ' . rtrim(rtrim(number_format((float) $u['area_sqm'], 2, ',', ''), '0'), ',') . ' m²' . $tarif);
-                $nama = trim($u['code'] . ($u['location_name'] ? ' · ' . $u['location_name'] : '')); ?>
-            <a class="m2-u" data-cari="<?= h(mb_strtolower($nama)) ?>" href="?r=m2_unit_detail&kode=<?= urlencode($u['code']) ?>&dari=<?= h($dari) ?>&sampai=<?= h($sampai) ?>">
+                $nama = unit_nama($u['code']); ?>
+            <a class="m2-u" data-cari="<?= h(mb_strtolower($nama . ' ' . $u['code'])) ?>" href="?r=m2_unit_detail&kode=<?= urlencode($u['code']) ?>&dari=<?= h($dari) ?>&sampai=<?= h($sampai) ?>">
                 <div class="h"><div><b><?= h($nama) ?></b><small><?= h($ket) ?></small></div><span class="m2-st <?= $kls ?>"><?= h($lbl) ?></span></div>
                 <div class="m2-strip" aria-hidden="true"><?php foreach ($u['ruas'] as [$terisi, $pj]): ?><i class="<?= $terisi ? 't' : 'k' ?>" style="flex:<?= $pj ?>"></i><?php endforeach; ?></div>
                 <div class="m2-strip-l"><span><?= h(m2_tgl_pendek($dari)) ?></span><span><?= $n ?> hari</span><span><?= h(m2_tgl_pendek($sampai)) ?></span></div>

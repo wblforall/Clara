@@ -78,8 +78,8 @@ function m2_offers_page(PDO $pdo): void
     [$sc, $sp]   = current_sales_scope_sql($pdo, $pid, 'o.pic_name', 'o.created_by');
     $q = trim((string) getv('q', ''));
     if ($q !== '') {
-        $sc .= ' AND ' . cari_sql($q, ['c.company_name', 'c.brand_name', 'o.offer_no', 'o.master_code',
-            'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = o.id AND oq.master_code LIKE ?)'], $sp);
+        $sc .= ' AND ' . cari_sql($q, ['c.company_name', 'c.brand_name', 'o.offer_no', unit_cari('o.master_code'),
+            unit_cari('oq.master_code', 'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = o.id AND {})')], $sp);
     }
 
     $counts = ['on_going' => 0, 'deal' => 0, 'closed' => 0];
@@ -170,9 +170,9 @@ function m2_skp_page(PDO $pdo): void
     if ($ssc !== '') { $where[] = substr($ssc, 5); $params = array_merge($params, $ssp); }
     $q = trim((string) getv('q', ''));
     if ($q !== '') {
-        $where[] = cari_sql($q, ['k.company_name', 'k.brand_name', 's.skp_no COLLATE utf8mb4_general_ci', 's.master_code COLLATE utf8mb4_general_ci',
-            't.master_code', 'o.master_code', 'o.offer_no',
-            'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = s.offer_id AND oq.master_code LIKE ?)'], $params);
+        $where[] = cari_sql($q, ['k.company_name', 'k.brand_name', 's.skp_no COLLATE utf8mb4_general_ci', unit_cari('s.master_code COLLATE utf8mb4_general_ci'),
+            unit_cari('t.master_code'), unit_cari('o.master_code'), 'o.offer_no',
+            unit_cari('oq.master_code', 'EXISTS (SELECT 1 FROM offer_items oq WHERE oq.offer_id = s.offer_id AND {})')], $params);
     }
 
     $st = $pdo->prepare(
@@ -220,7 +220,7 @@ function m2_skp_page(PDO $pdo): void
             <?php foreach ($rows as $s):
                 $b = $badge[$s['status']] ?? $badge['draft'];
                 [$ml, $mc, $mbg] = _m2_modul((string) $s['module']);
-                $kode = (int) $s['paket_n'] > 1 ? 'Paket ' . (int) $s['paket_n'] . ' unit' : (string) $s['master_code'];
+                $kode = (int) $s['paket_n'] > 1 ? 'Paket ' . (int) $s['paket_n'] . ' unit' : unit_nama($s['master_code'], null, '');
                 $edit = in_array($s['status'], ['draft', 'rejected'], true); ?>
             <article class="m2-o">
                 <a class="mn" href="?r=skp_form&id=<?= (int) $s['id'] ?>">
@@ -299,7 +299,7 @@ function m2_pipeline_page(PDO $pdo): void
             <article class="m2-o">
                 <a class="mn" href="?r=prospect_form&id=<?= (int) $p['id'] ?>">
                     <div class="h"><b><?= h($p['client_name']) ?></b><span class="m2-st" style="color:<?= $y[1] ?>;background:<?= $y[2] ?>">Yakin <?= h($y[0]) ?></span></div>
-                    <div class="meta"><span><?= h(trim((string) $p['master_code']) ?: 'Unit belum dipilih') ?> · <?= h(_m2_tgl_pendek_aman($p['start_date'])) ?> – <?= h(_m2_tgl_pendek_aman($p['end_date'])) ?></span><b><?= m2_rp((float) $p['est_amount']) ?></b></div>
+                    <div class="meta"><span><?= h(unit_nama($p['master_code'], null, 'Unit belum dipilih')) ?> · <?= h(_m2_tgl_pendek_aman($p['start_date'])) ?> – <?= h(_m2_tgl_pendek_aman($p['end_date'])) ?></span><b><?= m2_rp((float) $p['est_amount']) ?></b></div>
                     <?php if (trim((string) $p['note']) !== ''): ?><div class="ket"><?= h($p['note']) ?></div><?php endif; ?>
                 </a>
                 <?php if (can('manage_offers')): ?><div class="acts"><a href="?r=prospect_form&id=<?= (int) $p['id'] ?>">Ubah</a>
@@ -440,7 +440,7 @@ function m2_alokasi_page(PDO $pdo): void
         <main class="m2-wrap" style="padding-bottom:24px">
             <section class="m2-card">
                 <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-                    <div><b style="font-size:16px"><?= h($t['master_code']) ?></b><?php if ($lokasi !== ''): ?><br><small style="color:var(--m2-mute)"><?= h($lokasi) ?></small><?php endif; ?></div>
+                    <div><b style="font-size:16px"><?= h(unit_nama($t['master_code'])) ?></b><?php if ($lokasi !== ''): ?><br><small style="color:var(--m2-mute)"><?= h($lokasi) ?></small><?php endif; ?></div>
                     <span class="m2-st" style="background:<?= $mdlB ?>;color:<?= $mdlC ?>"><?= h($mdl) ?></span>
                 </div>
                 <div class="m2-stats" style="margin-top:10px">

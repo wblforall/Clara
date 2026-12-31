@@ -193,7 +193,7 @@ function _pic_render_section(array $sec, string $period, array $moduleLabel, str
                     <td colspan="11" style="padding:0;background:#F8FAFC">
                         <table style="width:100%;font-size:12px">
                             <thead><tr style="background:#F1F5F9">
-                                <th style="padding:6px 10px;text-align:left">Kode</th>
+                                <th style="padding:6px 10px;text-align:left">Unit</th>
                                 <th style="padding:6px 10px;text-align:left">Client</th>
                                 <th style="padding:6px 10px;text-align:left">Modul</th>
                                 <th style="padding:6px 10px;text-align:left">Periode Kontrak</th>
@@ -203,7 +203,7 @@ function _pic_render_section(array $sec, string $period, array $moduleLabel, str
                             <tbody>
                             <?php foreach ($trxByPic[$p['name']] as $trx): ?>
                             <tr style="border-top:1px solid var(--line)">
-                                <td style="padding:5px 10px"><?= h($trx['master_code']) ?></td>
+                                <td style="padding:5px 10px"><?= unit_html($trx['master_code']) ?></td>
                                 <td style="padding:5px 10px">
                                     <?= klien_html($trx['brand_name'], $trx['company_name']) ?>
                                     <?= !empty($trx['is_recurring']) ? ' <span class="badge" style="font-size:10px;background:#e0f2fe;color:#0369a1">Recurring</span>' : '' ?>
@@ -521,14 +521,14 @@ td{padding:5px 8px;border:1px solid #E4E9F0;vertical-align:middle}
             <col style="width:10%"><col style="width:19%"><col style="width:12%"><col style="width:13%">
         </colgroup>
         <thead><tr>
-            <th>Kode</th><th>Client</th><th>Tipe</th><th>Modul</th><th>Periode Kontrak</th><th>No. Invoice</th><th class="r">Aktual Bulan Ini</th>
+            <th>Unit</th><th>Client</th><th>Tipe</th><th>Modul</th><th>Periode Kontrak</th><th>No. Invoice</th><th class="r">Aktual Bulan Ini</th>
         </tr></thead>
         <tbody>
         <?php foreach ($trxByPic[$p['name']] as $trx):
             $isRecurring = !empty($trx['is_recurring']);
         ?>
         <tr<?= $isRecurring ? ' style="background:#eff6ff"' : '' ?>>
-            <td><?= h($trx['master_code']) ?></td>
+            <td><?= h(unit_nama($trx['master_code'])) ?></td>
             <td><?= h(klien_teks($trx['brand_name'], $trx['company_name'])) ?></td>
             <td style="color:<?= $isRecurring ? '#0369a1' : '#64748b' ?>;font-weight:<?= $isRecurring ? '700' : '400' ?>">
                 <?= $isRecurring ? 'Recurring' : 'Regular' ?>

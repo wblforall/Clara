@@ -2128,7 +2128,7 @@ function pesan_transaksi_kembar(array $kembar, string $masterCode, string $start
 {
     $pic = trim((string) ($kembar['pic_name'] ?? '')) ?: trim((string) ($kembar['created_by'] ?? '')) ?: 'PIC lain';
     return 'Transaksi tidak disimpan — kesepakatan ini SUDAH ada di sistem. '
-        . 'Unit ' . $masterCode . ' untuk client yang sama, periode '
+        . 'Unit ' . unit_nama($masterCode) . ' untuk client yang sama, periode '
         . date('d/m/Y', strtotime($start)) . ' s/d ' . date('d/m/Y', strtotime($end)) . ', sudah tercatat sebagai '
         . 'transaksi #' . (int) $kembar['id'] . ' atas nama ' . $pic
         . ' senilai ' . money((float) $kembar['nilai']) . '. '

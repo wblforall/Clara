@@ -581,7 +581,7 @@ function _ua_saring(array $unit, string $q): array
     if ($q === '') return $unit;
     return array_filter($unit, function ($x) use ($q) {
         $m = $x['master'];
-        return str_contains(mb_strtolower($m['code'] . ' ' . $m['lokasi'] . ' ' . $m['lantai'] . ' ' . $m['tipe']), $q);
+        return str_contains(mb_strtolower($m['code'] . ' ' . unit_nama($m['code']) . ' ' . $m['lokasi'] . ' ' . $m['lantai'] . ' ' . $m['tipe']), $q);
     });
 }
 
@@ -622,6 +622,7 @@ function _ua_css(): void
 .ua-rank { width:100%; font-size:13px; }
 .ua-rank td { padding:6px 4px; border-bottom:1px solid #F1F5F9; }
 .ua-rank a { color:var(--primary-dark); font-weight:700; }
+.ua-rank .num { white-space:nowrap; }
 .ua-bar { display:inline-block; vertical-align:middle; width:54px; height:6px; border-radius:99px; background:#E5E7EB; overflow:hidden; margin-left:6px; }
 .ua-bar > i { display:block; height:100%; background:var(--primary); }
 .ua-table th { cursor:pointer; user-select:none; }
@@ -932,7 +933,7 @@ function unit_analysis_page(PDO $pdo): void
                     <option value="">— pilih —</option>
                     <?php foreach ($tahunOpsi as $y): ?><option value="<?= _ua_e($y) ?>" <?= $y === $tahun ? 'selected' : '' ?>><?= _ua_e($y) ?> (Jan–Des)</option><?php endforeach; ?>
                 </select></div>
-            <div class="f grow"><label>Cari unit</label><input type="search" name="q" value="<?= _ua_e($q) ?>" placeholder="Kode, lokasi, lantai, atau tipe"></div>
+            <div class="f grow"><label>Cari unit</label><input type="search" name="q" value="<?= _ua_e($q) ?>" placeholder="Nama unit, lantai, atau tipe"></div>
             <div class="f"><label>Urutkan</label>
                 <select name="urut" onchange="this.form.submit()">
                     <?php foreach (['okupansi_desc' => 'Okupansi tertinggi', 'okupansi_asc' => 'Okupansi terendah', 'pendapatan_desc' => 'Pendapatan terbesar', 'harga_desc' => 'Harga per bulan tertinggi', 'kosong_desc' => 'Kosong terpanjang', 'kode' => 'Urutan master'] as $k => $l): ?>
@@ -980,7 +981,7 @@ function unit_analysis_page(PDO $pdo): void
                 <?php if (!$seg[$k]): ?><div class="muted">Belum ada unit yang terisi.</div><?php else: ?>
                 <table class="ua-rank"><tbody>
                 <?php foreach ($seg[$k] as $r): ?>
-                    <tr><td><a href="<?= _ua_e(_ua_url('unit_analysis_detail', ['module' => $module, 'code' => $r['kode'], 'to' => $tahun === '' ? $to : '', 'tahun' => $tahun])) ?>"><?= _ua_e($r['kode']) ?></a></td>
+                    <tr><td><a href="<?= _ua_e(_ua_url('unit_analysis_detail', ['module' => $module, 'code' => $r['kode'], 'to' => $tahun === '' ? $to : '', 'tahun' => $tahun])) ?>"><?= _ua_e(unit_nama($r['kode'])) ?></a></td>
                         <td class="num" style="text-align:right"><?= _ua_persen($r['okupansi']) ?><span class="ua-bar"><i style="width:<?= (int) min(100, round((float) $r['okupansi'])) ?>%"></i></span></td>
                         <td class="num" style="text-align:right;color:var(--muted)"><?= _ua_e(_ua_rp($r['pendapatan'])) ?></td></tr>
                 <?php endforeach; ?>
@@ -997,8 +998,8 @@ function unit_analysis_page(PDO $pdo): void
             <div class="table-wrap">
             <table class="ua-table" id="ua-tabel">
                 <thead><tr>
-                    <th data-t="s">Kode</th><th data-t="s"><?= $module === 'gudang' ? 'Lokasi / nama' : ($module === 'media' ? 'Lokasi / jenis' : 'Lantai / lokasi / tipe') ?></th>
-                    <?php if ($module !== 'media'): ?><th data-t="n" class="num">Luas m²</th><?php endif; ?>
+                    <th data-t="s">Unit</th>
+                    <?php if ($module !== 'media'): /* nama titik media sudah memuat jenisnya */ ?><th data-t="s"><?= $module === 'gudang' ? 'Lokasi' : 'Lantai / tipe' ?></th><th data-t="n" class="num">Luas m²</th><?php endif; ?>
                     <th data-t="n">Okupansi</th><th class="nos">12 bulan (<?= _ua_e(UA_BULAN_PENDEK[substr($meta['awal'], 5, 2)]) ?> → <?= _ua_e(UA_BULAN_PENDEK[substr($meta['akhir'], 5, 2)]) ?>)</th>
                     <th data-t="n" class="num">Kontrak</th><th data-t="n" class="num">Penyewa</th><th data-t="n" class="num">Pendapatan</th>
                     <th data-t="n" class="num">Harga / bulan</th><?php if ($module !== 'media'): ?><th data-t="n" class="num">Harga / m² / bulan</th><?php endif; ?>
@@ -1008,9 +1009,9 @@ function unit_analysis_page(PDO $pdo): void
                 <?php foreach ($unit as $kode => $x): $m = $x['master']; $a = $x['agregat'];
                     $href = _ua_url('unit_analysis_detail', ['module' => $module, 'code' => $kode, 'to' => $tahun === '' ? $to : '', 'tahun' => $tahun]); ?>
                 <tr>
-                    <td data-v="<?= _ua_e($kode) ?>"><a class="kode" href="<?= _ua_e($href) ?>"><?= _ua_e($kode) ?></a><?php if ($m['status'] !== 'active'): ?> <span class="ua-pill off">nonaktif</span><?php endif; ?></td>
-                    <td class="wrap" data-v="<?= _ua_e($m['lantai'] . ' ' . $m['lokasi']) ?>"><?= _ua_e(trim($m['lantai'] . ($m['lantai'] !== '' && $m['lokasi'] !== '' ? ' · ' : '') . $m['lokasi'])) ?><?php if ($m['tipe'] !== ''): ?><span class="sub"><?= _ua_e($m['tipe']) ?></span><?php endif; ?></td>
-                    <?php if ($module !== 'media'): ?><td class="num" data-v="<?= _ua_e($m['luas']) ?>"><?= _ua_angka($m['luas'], 2) ?></td><?php endif; ?>
+                    <td class="wrap"<?= $module === 'media' ? ' style="min-width:215px"' : '' ?> data-v="<?= _ua_e(unit_nama($kode)) ?>"><a class="kode" href="<?= _ua_e($href) ?>" title="Kode <?= _ua_e($kode) ?>"><?= _ua_e(unit_nama($kode)) ?></a><?php if ($m['status'] !== 'active'): ?> <span class="ua-pill off">nonaktif</span><?php endif; ?></td>
+                    <?php if ($module !== 'media'): ?><td class="wrap" style="min-width:104px" data-v="<?= _ua_e($m['lantai'] . ' ' . $m['tipe']) ?>"><?php if ($m['lantai'] !== ''): ?><?= _ua_e($m['lantai']) ?><?php if ($m['tipe'] !== ''): ?><span class="sub"><?= _ua_e($m['tipe']) ?></span><?php endif; else: ?><?= _ua_e($m['tipe']) ?><?php endif; ?></td>
+                    <td class="num" data-v="<?= _ua_e($m['luas']) ?>"><?= _ua_angka($m['luas'], 2) ?></td><?php endif; ?>
                     <td data-v="<?= _ua_e($a['okupansi'] ?? -1) ?>"><b><?= _ua_persen($a['okupansi']) ?></b><span class="ua-bar"><i style="width:<?= (int) min(100, round((float) ($a['okupansi'] ?? 0))) ?>%"></i></span><span class="sub"><?= (int) $a['hari_terisi'] ?>/<?= (int) $a['hari_tersedia'] ?> hari · <?= (int) $a['bulan_terisi'] ?>/<?= (int) $a['bulan_tersedia'] ?> bln</span></td>
                     <td><span class="ua-strip"><?php foreach ($x['bulan'] as $ym => $b) echo _ua_kotak($b, $ym); ?></span></td>
                     <td class="num" data-v="<?= (int) $a['kontrak'] ?>"><?= (int) $a['kontrak'] ?></td>

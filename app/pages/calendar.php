@@ -1422,7 +1422,7 @@ function calendar_detail(PDO $pdo): void
             <?php $yk = _prospek_yakin(); foreach ($pros as $p): $y = $yk[$p['confidence']] ?? $yk['sedang']; ?>
                 <tr style="background:#FFFBEB">
                     <td><?= ($p['unit_nama'] ?? '') !== '' ? h($p['unit_nama'])
-                            : ($p['master_code'] ? h($p['master_code']) : '<span class="muted">belum ditentukan</span>') ?></td>
+                            : ($p['master_code'] ? unit_html($p['master_code']) : '<span class="muted">belum ditentukan</span>') ?></td>
                     <td><b><?= h($p['client_name']) ?></b><?= $p['note'] ? '<br><span class="muted" style="font-size:11px">' . h($p['note']) . '</span>' : '' ?></td>
                     <td style="white-space:nowrap"><?= h($tgl($p['start_date'])) ?> – <?= h($tgl($p['end_date'])) ?></td>
                     <td><span class="cd-jenis" style="color:<?= $y[2] ?>;background:<?= $y[3] ?>"><?= h($y[0]) ?></span></td>

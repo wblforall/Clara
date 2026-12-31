@@ -272,7 +272,7 @@ td.money { text-align: right; font-weight: 600; }
 <div class="section page-break">
     <div class="section-title">Detail Exhibition Per Unit</div>
     <table>
-        <thead><tr><th>Kode</th><th>Lantai</th><th>Lokasi</th><th>Tipe</th><th class="r">Area m²</th><th class="r">Potensi</th><th class="r">Hari</th><th class="r">% Occ</th><th class="r">Aktual</th><th class="r">Rate/Hari/m²</th><th class="r">Rate/Bulan/m²</th><th class="r">% vs Potensi</th></tr></thead>
+        <thead><tr><th>Unit</th><th>Lantai</th><th>Tipe</th><th class="r">Area m²</th><th class="r">Potensi</th><th class="r">Hari</th><th class="r">% Occ</th><th class="r">Aktual</th><th class="r">Rate/Hari/m²</th><th class="r">Rate/Bulan/m²</th><th class="r">% vs Potensi</th></tr></thead>
         <tbody>
         <?php foreach ($clByFloor as $floor => $rows):
             $fP = array_sum(array_column($rows,'projection_monthly'));
@@ -280,10 +280,10 @@ td.money { text-align: right; font-weight: 600; }
             $fD = array_sum(array_column($rows,'days'));
             $fArea = array_sum(array_column($rows,'area_sqm'));
         ?>
-        <tr class="group-hd"><td colspan="12"><?= h($floor) ?></td></tr>
+        <tr class="group-hd"><td colspan="11"><?= h($floor) ?></td></tr>
         <?php foreach ($rows as $r): $area=max((float)$r['area_sqm'],1); ?>
         <tr<?= $periodDays > 0 && (int)$r['days'] >= $periodDays ? ' style="background:#dcfce7"' : '' ?>>
-            <td><?= h($r['code']) ?></td><td><?= h($r['floor']) ?></td><td><?= h($r['location_name']) ?></td><td><?= h($r['unit_type']??'-') ?></td>
+            <td><?= h(unit_nama($r['code'])) ?></td><td><?= h($r['floor']) ?></td><td><?= h($r['unit_type']??'-') ?></td>
             <td class="r"><?= number_format((float)$r['area_sqm'],1,',','.') ?></td>
             <td class="money"><?= money($r['projection_monthly']) ?></td>
             <td class="r"><?= $r['days'] ?></td>
@@ -306,7 +306,7 @@ td.money { text-align: right; font-weight: 600; }
         $pAvgRateBulan = count($pRateBulanList) > 0 ? array_sum($pRateBulanList) / count($pRateBulanList) : 0;
         ?>
         <tr class="subtotal">
-            <td colspan="4">Subtotal <?= h($floor) ?> (<?= count($rows) ?> unit)</td>
+            <td colspan="3">Subtotal <?= h($floor) ?> (<?= count($rows) ?> unit)</td>
             <td class="r"><?= angka($fArea) ?></td>
             <td class="money"><?= money($fP) ?></td>
             <td class="r"><?= $fD ?></td>
@@ -325,16 +325,16 @@ td.money { text-align: right; font-weight: 600; }
 <div class="section page-break">
     <div class="section-title">Detail Media Per Item</div>
     <table>
-        <thead><tr><th>Kode</th><th>Jenis</th><th>Lokasi / Titik</th><th class="r">Potensi</th><th class="r">Hari</th><th class="r">% Occ</th><th class="r">Aktual</th><th class="r">Rate/Hari</th><th class="r">Rate/Bulan</th><th class="r">% vs Potensi</th></tr></thead>
+        <thead><tr><th>Unit</th><th>Jenis</th><th class="r">Potensi</th><th class="r">Hari</th><th class="r">% Occ</th><th class="r">Aktual</th><th class="r">Rate/Hari</th><th class="r">Rate/Bulan</th><th class="r">% vs Potensi</th></tr></thead>
         <tbody>
         <?php foreach ($mediaByType as $type => $rows):
             $tP=$tA=$tD=0;
             foreach ($rows as $r){ $tP+=$r['projection_monthly']; $tA+=$r['actual']; $tD+=$r['days']; }
         ?>
-        <tr class="group-hd"><td colspan="10"><?= h($type) ?></td></tr>
+        <tr class="group-hd"><td colspan="9"><?= h($type) ?></td></tr>
         <?php foreach ($rows as $r): ?>
         <tr<?= $periodDays > 0 && (int)$r['days'] >= $periodDays ? ' style="background:#dcfce7"' : '' ?>>
-            <td><?= h($r['code']) ?></td><td><?= h($r['media_type']) ?></td><td><?= h($r['location'].' - '.$r['point']) ?></td>
+            <td><?= h(unit_nama($r['code'])) ?></td><td><?= h($r['media_type']) ?></td>
             <td class="money"><?= money($r['projection_monthly']) ?></td>
             <td class="r"><?= $r['days'] ?></td>
             <?php $_occ = $periodDays>0 ? (float)$r['days']/$periodDays : 0; ?><td class="r"<?= $_occ > 1 ? ' style="color:#dc2626;font-weight:700"' : '' ?>><?= pct($_occ) ?></td>
@@ -355,7 +355,7 @@ td.money { text-align: right; font-weight: 600; }
         $mAvgRateBulan = count($mRateBulanList) > 0 ? array_sum($mRateBulanList) / count($mRateBulanList) : 0;
         ?>
         <tr class="subtotal">
-            <td colspan="3">Subtotal <?= h($type) ?> (<?= count($rows) ?> item)</td>
+            <td colspan="2">Subtotal <?= h($type) ?> (<?= count($rows) ?> item)</td>
             <td class="money"><?= money($tP) ?></td>
             <td class="r"><?= $tD ?></td>
             <?php $_occ = $periodDays*count($rows)>0 ? $tD/($periodDays*count($rows)) : 0; ?><td class="r"<?= $_occ > 1 ? ' style="color:#dc2626;font-weight:700"' : '' ?>><?= pct($_occ) ?></td>
@@ -373,17 +373,17 @@ td.money { text-align: right; font-weight: 600; }
 <div class="section page-break">
     <div class="section-title">Detail Gudang Per Unit</div>
     <table>
-        <thead><tr><th>Kode</th><th>Lokasi</th><th>Nama</th><th class="r">Area m²</th><th class="r">Potensi</th><th class="r">Hari</th><th class="r">% Occ</th><th class="r">Aktual</th><th class="r">Rate/Hari/m²</th><th class="r">Rate/Bulan/m²</th><th class="r">% vs Potensi</th></tr></thead>
+        <thead><tr><th>Unit</th><th>Lokasi</th><th class="r">Area m²</th><th class="r">Potensi</th><th class="r">Hari</th><th class="r">% Occ</th><th class="r">Aktual</th><th class="r">Rate/Hari/m²</th><th class="r">Rate/Bulan/m²</th><th class="r">% vs Potensi</th></tr></thead>
         <tbody>
         <?php foreach ($gudangByLoc as $loc => $rows):
             $lP=$lA=$lD=$lArea=0;
             foreach ($rows as $r){ $lP+=$r['projection_monthly']; $lA+=$r['actual']; $lD+=$r['days']; $lArea+=$r['area_sqm']; }
             $lAreaSafe=max($lArea,1);
         ?>
-        <tr class="group-hd"><td colspan="11"><?= h($loc) ?></td></tr>
+        <tr class="group-hd"><td colspan="10"><?= h($loc) ?></td></tr>
         <?php foreach ($rows as $r): $area=max((float)$r['area_sqm'],1); ?>
         <tr<?= $periodDays > 0 && (int)$r['days'] >= $periodDays ? ' style="background:#dcfce7"' : '' ?>>
-            <td><?= h($r['code']) ?></td><td><?= h($r['location']) ?></td><td><?= h($r['name']) ?></td>
+            <td><?= h(unit_nama($r['code'])) ?></td><td><?= h($r['location']) ?></td>
             <td class="r"><?= number_format((float)$r['area_sqm'],1,',','.') ?></td>
             <td class="money"><?= money($r['projection_monthly']) ?></td>
             <td class="r"><?= $r['days'] ?></td>
@@ -406,7 +406,7 @@ td.money { text-align: right; font-weight: 600; }
         $gAvgRateBulan = count($gRateBulanList) > 0 ? array_sum($gRateBulanList) / count($gRateBulanList) : 0;
         ?>
         <tr class="subtotal">
-            <td colspan="3">Subtotal <?= h($loc) ?> (<?= count($rows) ?> unit)</td>
+            <td colspan="2">Subtotal <?= h($loc) ?> (<?= count($rows) ?> unit)</td>
             <td class="r"><?= angka($lArea) ?></td>
             <td class="money"><?= money($lP) ?></td>
             <td class="r"><?= $lD ?></td>
@@ -1724,6 +1724,7 @@ function export_transactions_xlsx(PDO $pdo): void
             $i + 1,
             $r['created_at'],
             $moduleLabel[$r['module']] ?? $r['module'],
+            unit_nama($r['master_code']),
             $r['master_code'],
             klien_pasangan($r['brand_name'], $r['company_name'])[0] ?: '-',
             $r['company_name'] ?? '-',
@@ -1738,7 +1739,7 @@ function export_transactions_xlsx(PDO $pdo): void
         ];
     }
     xlsx_download('transaksi_' . $module . '_' . date('Ymd') . '.xlsx', [
-        'No', 'Tgl Input', 'Modul', 'Kode Unit', 'Client', 'Perusahaan', 'Contact Person', 'No. Telepon',
+        'No', 'Tgl Input', 'Modul', 'Unit', 'Kode Unit', 'Client', 'Perusahaan', 'Contact Person', 'No. Telepon',
         'PIC', 'Tgl Mulai', 'Tgl Selesai', 'Total Hitung', 'Final Amount', 'No. Invoice',
     ], $data);
 }

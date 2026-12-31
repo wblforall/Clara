@@ -77,7 +77,7 @@ function _pay_query(PDO $pdo, bool $semuaBaris): array
     // sana — ia hasil sub-select, bukan kolom tabel.
     $cariSql = '';
     if ($cari !== '') {
-        $cariSql = cari_sql($cari, ['x.company_name', 'x.brand_name', 'x.master_code', 'x.invoice_no', 'x.contract_no'], $params, 'q');
+        $cariSql = cari_sql($cari, ['x.company_name', 'x.brand_name', unit_cari('x.master_code'), 'x.invoice_no', 'x.contract_no'], $params, 'q');
     }
     $syaratStatus = $status === 'lewat' ? 'x.bayar_lewat = 1' : ($status !== '' ? 'x.bayar_status = :status' : '');
     $gabung = fn(array $a) => ($a = array_filter($a)) ? ' WHERE ' . implode(' AND ', $a) : '';
@@ -263,8 +263,8 @@ function payments_page(PDO $pdo): void
                 $tambahan = (float) $r['k_ppn'] + (float) $r['k_listrik'] + (float) $r['k_deposit'];
                 $cocokPerkiraan = $sisaR < -0.5 && abs((float) $r['terbayar'] - (float) $r['k_perkiraan']) <= 1000; ?>
                 <tr>
-                    <td><b><?= h($r['unit_name'] !== '' ? $r['unit_name'] : $r['master_code']) ?></b>
-                        <br><span class="muted" style="font-size:11px"><?= h($r['master_code']) ?> &middot; <?= h($modLabel[$r['module']] ?? $r['module']) ?></span></td>
+                    <td><?= unit_html($r['master_code'], $f['q']) ?>
+                        <span class="kecil"><?= h($modLabel[$r['module']] ?? $r['module']) ?></span></td>
                     <td><?= klien_html($r['brand_name'], $r['company_name'], $f['q']) ?></td>
                     <td><?= h(periode_teks($r['start_date'], $r['end_date'])) ?>
                         <span class="kecil">PIC <b><?= h($r['pic_name'] ?? '-') ?></b></span></td>
@@ -780,10 +780,8 @@ function payment_form(PDO $pdo): void
 
         <div class="pf-top">
             <div>
-                <?php /* Unit disebut dengan NAMA — itu yang dipakai tim sehari-hari;
-                         kodenya tetap tertulis di bawahnya. */ ?>
-                <div class="pf-judul"><?= h($trx['unit_name'] !== '' ? $trx['unit_name'] : $trx['master_code']) ?></div>
-                <div class="pf-sub"><?= h($trx['master_code']) ?> &middot; <?= h($modLabel[$trx['module']] ?? $trx['module']) ?>
+                <div class="pf-judul"><?= unit_html($trx['master_code']) ?></div>
+                <div class="pf-sub"><?= h($modLabel[$trx['module']] ?? $trx['module']) ?>
                     &middot; <?= h(klien_teks($trx['brand_name'], $trx['company_name'])) ?></div>
             </div>
             <div style="display:flex;gap:8px;align-items:center">

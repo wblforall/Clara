@@ -221,7 +221,7 @@ function pic_pengalihan_page(PDO $pdo): void
                             <td><input type="checkbox" name="trx[]" value="<?= (int) $b['id'] ?>" <?= $dibagi ? 'disabled' : '' ?>></td>
                             <td>#<?= (int) $b['id'] ?></td>
                             <td><?= klien_html($b['brand_name'], $b['perusahaan']) ?></td>
-                            <td><?= h((string) $b['master_code']) ?> <span class="muted"><?= h((string) $b['module']) ?></span></td>
+                            <td><?= unit_html((string) $b['master_code']) ?> <span class="muted"><?= h((string) $b['module']) ?></span></td>
                             <td><?= h(periode_teks($b['start_date'], $b['end_date'])) ?></td>
                             <td class="angka">Rp <?= number_format((float) $b['final_amount'], 0, ',', '.') ?></td>
                             <td><?= $aktif ? 'berjalan' : 'selesai' ?></td>

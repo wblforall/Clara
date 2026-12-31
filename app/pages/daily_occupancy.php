@@ -207,13 +207,12 @@ function daily_occupancy_page(PDO $pdo): void
                 <div class="table-wrap" style="margin:0">
                     <table style="font-size:12px">
                         <thead>
-                            <tr><th>Kode</th><th>Lokasi</th><th>Luas</th><th>Client</th><th>Durasi Kontrak</th><th>PIC</th><th style="text-align:right">Nilai</th></tr>
+                            <tr><th>Unit</th><th>Luas</th><th>Client</th><th>Durasi Kontrak</th><th>PIC</th><th style="text-align:right">Nilai</th></tr>
                         </thead>
                         <tbody>
                         <?php foreach ($clByFloor[$floor] as $u): ?>
                             <tr>
-                                <td><?php if ($u['boleh_buka']): ?><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= h($u['code']) ?></a><?php else: ?><?= h($u['code']) ?><?php endif; ?></td>
-                                <td style="color:var(--muted)"><?= h($u['location_name']) ?></td>
+                                <td><?php if ($u['boleh_buka']): ?><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= unit_html($u['code']) ?></a><?php else: ?><?= unit_html($u['code']) ?><?php endif; ?></td>
                                 <td style="white-space:nowrap"><?= angka($u['area_sqm']) ?> m²</td>
                                 <td><?= klien_html($u['brand_name'], $u['company_name']) ?></td>
                                 <td style="color:var(--muted)"><?= h(periode_teks($u['start_date'], $u['end_date'])) ?></td>
@@ -291,13 +290,12 @@ function daily_occupancy_page(PDO $pdo): void
                 <div class="table-wrap" style="margin:0">
                     <table style="font-size:12px">
                         <thead>
-                            <tr><th>Kode</th><th>Lokasi</th><th>Ukuran</th><th>Client</th><th>Durasi Kontrak</th><th>PIC</th><th style="text-align:right">Nilai</th></tr>
+                            <tr><th>Unit</th><th>Ukuran</th><th>Client</th><th>Durasi Kontrak</th><th>PIC</th><th style="text-align:right">Nilai</th></tr>
                         </thead>
                         <tbody>
                         <?php foreach ($medByType[$type] as $u): ?>
                             <tr>
-                                <td><?php if ($u['boleh_buka']): ?><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= h($u['code']) ?></a><?php else: ?><?= h($u['code']) ?><?php endif; ?></td>
-                                <td style="color:var(--muted)"><?= h($u['location']) ?></td>
+                                <td><?php if ($u['boleh_buka']): ?><a href="?r=allocation_detail&id=<?= (int)$u['trx_id'] ?>"><?= unit_html($u['code']) ?></a><?php else: ?><?= unit_html($u['code']) ?><?php endif; ?></td>
                                 <td style="white-space:nowrap"><?= h($u['size'] ?? '-') ?></td>
                                 <td><?= klien_html($u['brand_name'], $u['company_name']) ?></td>
                                 <td style="color:var(--muted)"><?= h(periode_teks($u['start_date'], $u['end_date'])) ?></td>

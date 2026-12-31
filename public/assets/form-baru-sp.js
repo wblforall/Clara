@@ -603,8 +603,7 @@
                 tr = d.createElement('tr'); tr.innerHTML = '<td class="tp"></td>' + kolom('Harga per bulan', 'hHarga') + kolom('DP', 'hDp') + kolom('Deposit', 'hDep');
                 tr._asal = x.tr; pasangan.set(x.tr, tr);
             }
-            var judul = x.kode || x.nama, bawah = x.kode && x.nama && x.nama !== x.kode ? x.nama : '';
-            isiHtml(tr.cells[0], esc(judul) + (bawah ? '<small>' + esc(bawah) + '</small>' : ''));
+            isiHtml(tr.cells[0], esc(x.nama || x.kode));
             $$('input', tr).forEach(function (i) {
                 var terkunci = S.pakaiTier && i.dataset.h === 'hHarga', v = terkunci ? ribuan(x.bln) : ribuan(angka(x[i.dataset.h].value));
                 if (d.activeElement !== i && i.value !== v) i.value = v;
@@ -636,7 +635,7 @@
     function lamaTeks(S) { return F.lamaTeks(S.a, S.b); }
     function lokasiTeks(S) {
         if (S.paket) return S.item.length ? S.item.length + ' lokasi' + (S.luasPaket > 0 ? ', ' + luasTeks(S.luasPaket) : '') : '';
-        return S.unit ? S.unit + (S.unitNama ? ', ' + S.unitNama : '') + (S.luas > 0 ? ', ' + luasTeks(S.luas) : '') + (S.slot ? ', ' + S.slot + ' slot' : '') : '';
+        return S.unit ? (S.unitNama || S.unit) + (S.luas > 0 ? ', ' + luasTeks(S.luas) : '') + (S.slot ? ', ' + S.slot + ' slot' : '') : '';
     }
     function segarRingkasan(S) {
         var o = '';
@@ -686,12 +685,12 @@
             nilai('referrer_name') ? ['Referral karyawan', esc(nilai('referrer_name'))] : null]);
         var tgl = S.lengkap ? F.rentang(S.a, S.b, true) + ' (' + lamaTeks(S) + ')' : S.balik ? F.rentang(S.a, S.b, true) : S.a ? 'Mulai ' + F.tglTeks(S.a, true) : '';
         isi += S.paket
-            ? kartu(2, 'Lokasi dan tanggal', 'spk-lok', [['Paket', lokasiTeks(S), 'unit']].concat(S.item.map(function (x) { return [esc(x.kode || x.nama), (x.kode && x.nama ? esc(x.nama) + ', ' : '') + (x.luas > 0 ? luasTeks(x.luas) : 'luas kosong')]; }), [['Tanggal', tgl, 'periode']]))
+            ? kartu(2, 'Lokasi dan tanggal', 'spk-lok', [['Paket', lokasiTeks(S), 'unit']].concat(S.item.map(function (x) { return [esc(x.nama || x.kode), (x.luas > 0 ? luasTeks(x.luas) : 'luas kosong')]; }), [['Tanggal', tgl, 'periode']]))
             : kartu(2, 'Lokasi dan tanggal', 'master_code', [['Lokasi', esc(lokasiTeks(S)), 'unit'], ['Ukuran di surat', S.ukuran ? esc(S.ukuran) : S.luas ? 'Tidak diisi, tercetak ' + luasTeks(S.luas) : 'Tidak diisi'],
                 nilai('keterangan') ? ['Keterangan untuk tim', esc(nilai('keterangan'))] : null, ['Tanggal', tgl, 'periode']]);
         var inc = F.incomeTeks(S.income);
         var harga = S.paket
-            ? S.item.map(function (x) { return [esc(x.kode || x.nama), x.bln ? rp(x.bln) + ' per bulan' : '', '']; }).concat([S.pakaiTier ? ['Tingkatan harga', S.tierSah.length + ' tingkatan, nilai paket ' + rp(S.tierTotal)] : null, ['Jumlah harga', S.jmlBulan ? rp(S.jmlBulan) + (S.bulan > 1 ? ' per bulan, ' + S.bulan + ' bulan jadi ' + rp(S.total) : '') : '', 'harga']])
+            ? S.item.map(function (x) { return [esc(x.nama || x.kode), x.bln ? rp(x.bln) + ' per bulan' : '', '']; }).concat([S.pakaiTier ? ['Tingkatan harga', S.tierSah.length + ' tingkatan, nilai paket ' + rp(S.tierTotal)] : null, ['Jumlah harga', S.jmlBulan ? rp(S.jmlBulan) + (S.bulan > 1 ? ' per bulan, ' + S.bulan + ' bulan jadi ' + rp(S.total) : '') : '', 'harga']])
             : [['Cara hitung harga', esc(pilihan('pricing_type')), 'satuan'], [S.cara === 'fixed' ? 'Harga seluruh sewa' : 'Sewa ' + SATUAN[S.cara], S.harga ? rp(S.harga) + (S.diskonSah ? ', menjadi ' + rp(S.hargaDiskon) : '') : 'Tidak diisi'],
                S.dariTahap ? ['Harga bertahap', S.tahap.length + ' tahap'] : null,
                ['Total sewa' + (S.lengkap ? ' ' + (pas(S) || S.bulan > 1 ? S.bulan + ' bulan' : S.hari + ' hari') : ''), S.total > 0 ? rp(S.total) + (S.dariTahap ? ', harga bertahap' : S.nego > 0 ? ', hasil nego' : ', tanpa nego') : '', 'harga'],

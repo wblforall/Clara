@@ -92,7 +92,7 @@ function konfirmasi_cek(PDO $pdo): void
         foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
             $sama = $client > 0 && (int) $r['client_id'] === $client;
             $hasil[$sama ? 'dobel' : 'bentrok'][] = [
-                'nama' => 'Transaksi #' . $r['id'], 'client' => klien_teks($r['brand_name'], $r['company_name']), 'unit' => $r['master_code'],
+                'nama' => 'Transaksi #' . $r['id'], 'client' => klien_teks($r['brand_name'], $r['company_name']), 'unit' => unit_nama($r['master_code'], $pid),
                 'mulai' => $r['start_date'], 'selesai' => $r['end_date'], 'pic' => $r['pic'],
             ];
         }
@@ -109,7 +109,7 @@ function konfirmasi_cek(PDO $pdo): void
             $st->execute(array_merge([$pid, $client], $kode, [$selesai, $mulai, $offerId]));
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $hasil['dobel'][] = [
-                    'nama' => 'Penawaran ' . ($r['offer_no'] ?: '#' . $r['id']), 'client' => '', 'unit' => $r['master_code'],
+                    'nama' => 'Penawaran ' . ($r['offer_no'] ?: '#' . $r['id']), 'client' => '', 'unit' => unit_nama($r['master_code'], $pid),
                     'mulai' => $r['start_date'], 'selesai' => $r['end_date'], 'pic' => $r['pic'],
                 ];
             }
@@ -134,7 +134,7 @@ function konfirmasi_cek(PDO $pdo): void
             foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $r) {
                 $hasil['dobel'][] = [
                     'nama' => 'Dokumen ' . ($r['skp_no'] ?: '#' . $r['id'] . ' (' . $r['status'] . ')'), 'client' => '',
-                    'unit' => $r['unit_s'] ?: $r['unit_o'], 'mulai' => $r['mulai'], 'selesai' => $r['selesai'],
+                    'unit' => unit_nama($r['unit_s'] ?: $r['unit_o'], $pid), 'mulai' => $r['mulai'], 'selesai' => $r['selesai'],
                     'pic' => $r['pic_s'] ?: ($r['pic_o'] ?: ($r['created_by'] ?: '-')),
                 ];
             }

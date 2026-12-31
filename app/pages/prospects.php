@@ -173,7 +173,7 @@ function prospects_page(PDO $pdo): void
                     <td data-label="Calon penyewa"><b><?= h($r['client_name']) ?></b>
                         <?php if ($r['status'] === 'deal'): ?><br><span class="badge" style="color:#166534;background:#dcfce7">Sudah jadi penawaran</span>
                         <?php elseif ($r['status'] === 'batal'): ?><br><span class="badge" style="color:#991B1B;background:#FEE2E2">Tidak jadi</span><?php endif; ?></td>
-                    <td data-label="Unit"><?= $r['master_code'] ? h($r['master_code']) : '<span class="muted">belum ditentukan</span>' ?>
+                    <td data-label="Unit"><?= $r['master_code'] ? unit_html($r['master_code']) : '<span class="muted">belum ditentukan</span>' ?>
                         <br><span class="muted" style="font-size:11px"><?= h($modLabel[$r['module']] ?? $r['module']) ?></span></td>
                     <td data-label="Perkiraan periode" style="white-space:nowrap"><?= h($r['start_date']) ?><br><span class="muted" style="font-size:11px">s/d <?= h($r['end_date']) ?></span></td>
                     <td data-label="PIC"><span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:<?= h($warna[$r['pic_name']] ?? '#CBD5E1') ?>;margin-right:5px"></span><?= h($r['pic_name'] ?: '-') ?></td>

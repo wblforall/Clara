@@ -332,7 +332,7 @@ function transactions_page(PDO $pdo): void
                             <?php if ($penyetuju !== ''): ?><span class="kecil">Disetujui: <?= h($penyetuju) ?></span><?php endif; ?>
                             <?php if ($pengubah !== ''): ?><span class="kecil">Diubah: <?= h($pengubah) ?></span><?php endif; ?>
                         </td>
-                        <td><div class="dft-aksi">
+                        <td><div class="dft-aksi dua<?= $module === 'media' ? ' lebar' : '' ?>">
                             <?php
                             /* Dokumen konfirmasi transaksi ini. Kalau belum ada → tombol Buat,
                                kalau sudah → tombol membuka dokumennya. Penting untuk
@@ -359,7 +359,7 @@ function transactions_page(PDO $pdo): void
                             <?php if (can('manage_transactions') && can('manage_skp')):
                                 $grupRow = $grupPerpanjangan[(int) $row['id']] ?? []; ?>
                             <?php if (count($grupRow) >= 2): ?>
-                            <a class="btn light" title="Perpanjang <?= count($grupRow) ?> lokasi sekaligus (<?= h(implode(', ', $grupRow)) ?>) — satu dokumen konfirmasi untuk semuanya"
+                            <a class="btn light" title="Perpanjang <?= count($grupRow) ?> lokasi sekaligus (<?= h(unit_nama(implode(', ', $grupRow))) ?>) — satu dokumen konfirmasi untuk semuanya"
                                href="?r=transaction_renew_group&id=<?= (int) $row['id'] ?>">Perpanjang <?= count($grupRow) ?> lokasi</a>
                             <?php else: ?>
                             <a class="btn light" title="Perpanjang kontrak ini — data tersalin, tinggal sesuaikan tanggal, lalu langsung ke dokumen konfirmasi (tanpa Surat Penawaran)"
@@ -376,6 +376,7 @@ function transactions_page(PDO $pdo): void
                                 echo draft_tombol('skp_discard', (int) $row['skp_id'], [
                                     ['Dokumen', $docBtn . ' draft #' . (int) $row['skp_id']],
                                     ['Client', klien_teks($row['brand_name'], $row['company_name'])],
+                                    ['Unit', unit_nama($row['master_code'])],
                                     ['Periode sewa', periode_teks($row['start_date'], $row['end_date'])],
                                     ['Ikut terhapus', 'Transaksinya, belum masuk income'],
                                 ]);
@@ -516,7 +517,7 @@ function transaction_delete_info(PDO $pdo): void
     $isi  = [];
     if ($r['dok'])             $isi[] = [$r['jenis'], $r['dok']['skp_no'] ?: 'draft #' . $r['skp_id']];
     if ($r['offer_no'] !== '') $isi[] = ['Surat Penawaran', $r['offer_no']];
-    $isi[] = ['Transaksi', count($kode) > 1 ? count($kode) . ' lokasi: ' . implode(', ', $kode) : '#' . (int) $trx['id'] . ' · ' . $trx['master_code']];
+    $isi[] = ['Transaksi', count($kode) > 1 ? count($kode) . ' lokasi: ' . unit_nama(implode(', ', $kode)) : '#' . (int) $trx['id'] . ' · ' . unit_nama($trx['master_code'])];
     $isi[] = ['Keluar dari income', $r['income'] > 0 ? money($r['income']) : 'Rp 0 (belum masuk laporan)'];
     $awas = [];
     if ($r['dibayar'] > 0) $awas[] = 'Client sudah membayar ' . money($r['dibayar']) . '.';
@@ -677,7 +678,7 @@ function deleted_transactions_page(PDO $pdo): void
     $par = [$pid];
     $w   = 't.deleted_at IS NOT NULL AND t.property_id = ?';
     if ($q !== '') {
-        $w .= ' AND ' . cari_sql($q, ['c.company_name', 'c.brand_name', 't.master_code', 't.pic_name', 't.cancel_reason', "CONCAT('#', t.id)"], $par);
+        $w .= ' AND ' . cari_sql($q, ['c.company_name', 'c.brand_name', unit_cari('t.master_code'), 't.pic_name', 't.cancel_reason', "CONCAT('#', t.id)"], $par);
     }
     $dari = 'FROM transactions t LEFT JOIN master_clients c ON c.id = t.client_id WHERE ' . $w;
     $n = $pdo->prepare("SELECT COUNT(*) $dari");
@@ -899,7 +900,7 @@ function transaction_renew_group(PDO $pdo): void
         ?>
         <form class="panel" method="post" action="?r=transaction_renew_group" data-konf="<?= h(json_encode([
             'client_id' => (int) $asal['client_id'], 'client' => $namaClient,
-            'unit' => implode(', ', array_column($grup, 'master_code')), 'kode' => implode('|', array_column($grup, 'master_code')),
+            'unit' => unit_nama(implode(', ', array_column($grup, 'master_code'))), 'kode' => implode('|', array_column($grup, 'master_code')),
             'lama_mulai' => (string) $asal['start_date'], 'lama_selesai' => (string) $asal['end_date'],
             'total' => array_sum(array_map(fn($g) => (float) ($g['final_amount'] ?? 0), $grup)),
         ], JSON_UNESCAPED_UNICODE)) ?>">
@@ -913,11 +914,11 @@ function transaction_renew_group(PDO $pdo): void
             </p>
             <div class="table-wrap">
                 <table class="data" style="width:100%">
-                    <thead><tr><th>Kode</th><th>Keterangan</th><th>Luas</th><th style="text-align:right">Nilai</th></tr></thead>
+                    <thead><tr><th>Unit</th><th>Keterangan</th><th>Luas</th><th style="text-align:right">Nilai</th></tr></thead>
                     <tbody>
                     <?php foreach ($grup as $g): ?>
                         <tr>
-                            <td><strong><?= h((string) $g['master_code']) ?></strong></td>
+                            <td><?= unit_html((string) $g['master_code']) ?></td>
                             <td><?= h((string) ($g['content_note'] ?? '-')) ?></td>
                             <td><?= h((string) ($g['area_sqm'] ?? '-')) ?></td>
                             <td style="text-align:right"><?= $rp($g['final_amount'] ?? 0) ?></td>
@@ -2936,7 +2937,7 @@ function allocation_detail(PDO $pdo): void
                         if (($trx['billing_method'] ?? '') === 'spread' || !empty($trx['recurring_flag'])): ?> <span class="badge" style="background:var(--accent-light,#e8f4ff);color:var(--accent,#2563eb)">Recurring</span><?php
                         elseif (!empty($trx['is_recurring'])): ?> <span class="badge" title="Terdeteksi otomatis: client dan unit yang sama di bulan bersebelahan" style="background:#fef3c7;color:#92400e">Recurring otomatis</span><?php
                         endif; ?></h2>
-                    <p><?= h($trx['master_code']) ?> | <?= h($trx['start_date'] . ' s/d ' . $trx['end_date']) ?> | <?= h($trx['pricing_type']) ?></p>
+                    <p><?= unit_html($trx['master_code']) ?> | <?= h($trx['start_date'] . ' s/d ' . $trx['end_date']) ?> | <?= h($trx['pricing_type']) ?></p>
                     <p>CP: <strong><?= h($trx['cp_name'] ?? '-') ?></strong><?= $trx['cp_phone'] ? ' · <a href="tel:' . h($trx['cp_phone']) . '">' . h($trx['cp_phone']) . '</a>' : '' ?></p>
                     <p>Total hitung: <strong><?= money($trx['total_calculated']) ?></strong> | Final: <strong><?= money($trx['final_amount']) ?></strong><?= $trx['invoice_no'] ? ' | No. Invoice: <strong>' . h($trx['invoice_no']) . '</strong>' : '' ?></p>
                 </div>
@@ -3488,7 +3489,7 @@ function transaction_history_page(PDO $pdo): void
 
     $moduleLabel = ['cl' => 'Exhibition', 'media' => 'Media', 'gudang' => 'Gudang'];
     $fieldLabel  = [
-        'master_code' => 'Kode Unit', 'start_date' => 'Tgl Mulai', 'end_date' => 'Tgl Selesai',
+        'master_code' => 'Unit', 'start_date' => 'Tgl Mulai', 'end_date' => 'Tgl Selesai',
         'pricing_type' => 'Tipe Harga', 'unit_rate' => 'Rate', 'quantity' => 'Qty',
         'slots' => 'Slots', 'area_sqm' => 'Area (m²)', 'final_amount' => 'Final Amount',
         'total_calculated' => 'Total Hitung', 'override_amount' => 'Override',
@@ -3498,13 +3499,15 @@ function transaction_history_page(PDO $pdo): void
     ];
     $skip = ['id', 'deleted_at', 'created_at', 'updated_at', 'updated_by', 'recognition_period', 'billing_method', 'module'];
 
-    layout('Riwayat Transaksi #' . $id, function () use ($trx, $logs, $moduleLabel, $fieldLabel, $skip, $id) {
+    $isi  = fn(string $k, $v): string => h($k === 'master_code' ? unit_nama((string) $v) : (string) ($v ?? '-'));
+
+    layout('Riwayat Transaksi #' . $id, function () use ($trx, $logs, $moduleLabel, $fieldLabel, $skip, $isi, $id) {
         ?>
         <div class="panel" style="margin-bottom:14px">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
                 <div>
                     <h2><?= h(klien_teks($trx['brand_name'], $trx['company_name'])) ?> <span class="badge"><?= h($moduleLabel[$trx['module']] ?? $trx['module']) ?></span></h2>
-                    <p class="muted"><?= h($trx['master_code']) ?> · <?= h($trx['start_date'] . ' s/d ' . $trx['end_date']) ?></p>
+                    <p class="muted"><?= unit_html($trx['master_code']) ?> · <?= h($trx['start_date'] . ' s/d ' . $trx['end_date']) ?></p>
                 </div>
                 <a class="btn light" href="?r=allocation_detail&id=<?= $id ?>">← Kembali ke Detail</a>
             </div>
@@ -3564,7 +3567,7 @@ function transaction_history_page(PDO $pdo): void
                                 if (in_array($k, $skip) || ($v === null || $v === '')) continue; ?>
                             <tr>
                                 <td style="color:var(--muted)"><?= h($fieldLabel[$k] ?? $k) ?></td>
-                                <td><?= h((string) $v) ?></td>
+                                <td><?= $isi($k, $v) ?></td>
                             </tr>
                             <?php endforeach; ?>
                             </tbody>
@@ -3580,8 +3583,8 @@ function transaction_history_page(PDO $pdo): void
                             <?php foreach ($diffs as $k => $d): ?>
                             <tr>
                                 <td style="color:var(--muted)"><?= h($fieldLabel[$k] ?? $k) ?></td>
-                                <td style="color:#EF4444"><?= h((string) ($d['before'] ?? '-')) ?></td>
-                                <td style="color:#0D9488;font-weight:600"><?= h((string) ($d['after'] ?? '-')) ?></td>
+                                <td style="color:#EF4444"><?= $isi($k, $d['before']) ?></td>
+                                <td style="color:#0D9488;font-weight:600"><?= $isi($k, $d['after']) ?></td>
                             </tr>
                             <?php endforeach; ?>
                             </tbody>
@@ -3721,18 +3724,9 @@ function transaction_overlaps_page(PDO $pdo): void
         foreach ($aSt->fetchAll() as $a) $anggota[(int) $a['id']] = $a + ['oleh' => trx_penginput($a)];
     }
 
-    // Nama unit & client, supaya kartunya terbaca tanpa harus hafal kode.
-    $namaUnit = []; $namaClient = [];
+    // Nama client, supaya kartunya terbaca tanpa harus membuka transaksinya.
+    $namaClient = [];
     if ($grup) {
-        foreach ([['cl', 'master_cl_units', 'location_name'], ['gudang', 'master_gudang', 'name']] as [$mod, $tbl, $kol]) {
-            $kode = array_values(array_unique(array_map(fn($g) => (string) $g['master_code'],
-                array_filter($grup, fn($g) => $g['module'] === $mod))));
-            if (!$kode) continue;
-            $st = $pdo->prepare("SELECT code, $kol nm FROM $tbl WHERE property_id = ? AND code IN ("
-                . implode(',', array_fill(0, count($kode), '?')) . ")");
-            $st->execute(array_merge([$pid], $kode));
-            foreach ($st->fetchAll() as $u) $namaUnit[$mod . '|' . $u['code']] = (string) $u['nm'];
-        }
         $cid = array_values(array_unique(array_map(fn($g) => (int) $g['client_id'], $grup)));
         $st = $pdo->prepare("SELECT id, company_name, COALESCE(brand_name,'') brand FROM master_clients WHERE id IN ("
             . implode(',', array_fill(0, count($cid), '?')) . ")");
@@ -3740,7 +3734,7 @@ function transaction_overlaps_page(PDO $pdo): void
         foreach ($st->fetchAll() as $c) $namaClient[(int) $c['id']] = $c;
     }
 
-    layout('Cek Overlap Transaksi', function () use ($rows, $grup, $anggota, $namaUnit, $namaClient,
+    layout('Cek Overlap Transaksi', function () use ($rows, $grup, $anggota, $namaClient,
                                                     $moduleFilter, $periodFilter, $picFilter, $moduleLabel) {
         ?>
         <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-bottom:14px">
@@ -3801,7 +3795,6 @@ function transaction_overlaps_page(PDO $pdo): void
                     $n     = (int) $g['n'];
                     $nilai = (float) $g['nilai'];
                     $lebih = ($n - 1) * $nilai;
-                    $unit  = $namaUnit[$g['module'] . '|' . $g['master_code']] ?? '';
                     $cl    = $namaClient[(int) $g['client_id']] ?? [];
                     $ids   = array_map('intval', explode(',', (string) $g['ids']));
                     // Siapa saja yang terlibat — inilah "antara siapa dengan siapa".
@@ -3818,7 +3811,7 @@ function transaction_overlaps_page(PDO $pdo): void
                         </div>
                     </div>
                     <div style="font-size:12.5px;color:#475569;margin-top:3px">
-                        <strong><?= h($g['master_code']) ?></strong><?= $unit !== '' ? ' &middot; ' . h($unit) : '' ?>
+                        <?= unit_html($g['master_code']) ?>
                         &middot; <?= h($moduleLabel[$g['module']] ?? $g['module']) ?>
                         &middot; <?= h($tglID($g['start_date'])) ?> &ndash; <?= h($tglID($g['end_date'])) ?>
                         &middot; Rp <?= number_format($nilai, 0, ',', '.') ?> per baris
@@ -3912,7 +3905,7 @@ function transaction_overlaps_page(PDO $pdo): void
                     <?php foreach ($rows as $row): $ht = (int) ($row['hari_tabrak'] ?? 0); ?>
                         <tr>
                             <td>
-                                <span style="font-weight:700"><?= h($row['master_code']) ?></span><br>
+                                <?= unit_html($row['master_code']) ?><br>
                                 <span style="font-size:11px;color:var(--muted);text-transform:uppercase;font-weight:600"><?= h($moduleLabel[$row['module']] ?? $row['module']) ?></span>
                             </td>
                             <?php /* Yang dicari orang bukan "berapa hari", tapi "tanggal berapa

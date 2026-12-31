@@ -1396,7 +1396,7 @@ function client_profile_page(PDO $pdo): void
             <h3 style="margin-top:0">Riwayat Transaksi <span style="font-weight:400;font-size:12px;color:var(--muted)">(<?= $count ?> kontrak)</span></h3>
             <div class="table-wrap">
                 <table style="font-size:12.5px">
-                    <thead><tr><th>Kode</th><th>Modul</th><th>Periode</th><th>Durasi</th><th>Pricing</th><th>Nilai</th><th>PIC</th><th>Status</th><th></th></tr></thead>
+                    <thead><tr><th>Unit</th><th>Modul</th><th>Periode</th><th>Durasi</th><th>Pricing</th><th>Nilai</th><th>PIC</th><th>Status</th><th></th></tr></thead>
                     <tbody>
                     <?php foreach (array_reverse($trx) as $t):
                         $d = $dur($t['start_date'], $t['end_date']);
@@ -1404,7 +1404,7 @@ function client_profile_page(PDO $pdo): void
                         $soon = $active && $t['end_date'] <= date('Y-m-d', strtotime('+30 days'));
                     ?>
                         <tr>
-                            <td style="white-space:nowrap"><?= h($t['master_code']) ?></td>
+                            <td><?= unit_html($t['master_code']) ?></td>
                             <td><?= h($modLabel[$t['module']] ?? $t['module']) ?><?= !empty($t['is_recurring']) ? ' <span class="badge" style="font-size:9px;background:#dbeafe;color:#0369a1" title="Recurring (definisi standar CLARA)">R</span>' : '' ?></td>
                             <td style="white-space:nowrap"><?= h(date('d/m/y', strtotime($t['start_date']))) ?> – <?= h(date('d/m/y', strtotime($t['end_date']))) ?></td>
                             <td><?= $fmtDur($d) ?></td>
