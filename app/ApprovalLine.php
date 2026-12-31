@@ -216,6 +216,9 @@ final class ApprovalLine
         string $action, string $note = '', bool $wajib = false
     ): void {
         try {
+            $jenis = $pdo->prepare('SELECT doc_type FROM skp_documents WHERE id = ?');
+            $jenis->execute([$skpId]);
+            $jenis = (string) $jenis->fetchColumn();
             $pdo->prepare(
                 'INSERT INTO skp_approvals
                  (property_id, skp_id, step_no, role_name, action, approver_user_id, approver_name, note)
@@ -227,7 +230,7 @@ final class ApprovalLine
                 // tahap ini, bukan operator yang menekan tombolnya atas namanya.
                 // Siapa yang sesungguhnya menekan tetap tersimpan dua kolom di
                 // kiri (approver_user_id) dan utuh di audit_logs.
-                clara_pelaku('system', $roleName),
+                clara_pelaku('system', $roleName, null, $jenis),
                 $note !== '' ? mb_substr($note, 0, 500) : null,
             ]);
         } catch (Throwable $e) {

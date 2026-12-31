@@ -95,7 +95,39 @@ function _af_orang(PDO $pdo, int $pid): array
     return $out;
 }
 
-/** Orang pada jabatan ini yang benar-benar siap memparaf di properti ini. */
+/** Jenis dokumen yang masing-masing punya alur sendiri. */
+function _af_jenis(): array
+{
+    return ['skp' => 'SKP Pameran (Exhibition)', 'sks' => 'SKS Gudang', 'fu' => 'Form Utilities (Media)'];
+}
+
+/** Tahap-tahap yang tersimpan untuk satu properti & jenis dokumen, urut. */
+function _af_alur(PDO $pdo, int $pid, string $jenis): array
+{
+    $st = $pdo->prepare("SELECT * FROM skp_approval_flow
+                          WHERE property_id = ? AND (doc_type = ? OR ((doc_type IS NULL OR doc_type = '') AND ? = 'skp'))
+                          ORDER BY step_no ASC, id ASC");
+    $st->execute([$pid, $jenis, $jenis]);
+    return $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+}
+
+/** Pemutus permintaan revisi yang tersimpan, atau null kalau ikut tahap pertama. */
+function _af_revisi(PDO $pdo, int $pid, string $jenis): ?array
+{
+    $st = $pdo->prepare("SELECT role_name, pic_name FROM skp_revision_flow
+                          WHERE property_id = ? AND (doc_type = ? OR ((doc_type IS NULL OR doc_type = '') AND ? = 'skp'))
+                          ORDER BY id ASC LIMIT 1");
+    $st->execute([$pid, $jenis, $jenis]);
+    return $st->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
+/** "Ocha → Tengku": siapa yang memeriksa, memakai nama orangnya bila dikunci. */
+function _af_teks(array $baris): string
+{
+    return implode(' → ', array_map(
+        fn($r) => trim((string) ($r['pic_name'] ?? '')) ?: 'semua ' . $r['role_name'], $baris));
+}
+
 /**
  * Satu kendala yang membuat orang ini belum bisa memaraf — '' bila sudah siap.
  *
@@ -132,53 +164,46 @@ function approval_flow_page(PDO $pdo): void
     $pid   = current_property_id();
     $jenis = in_array(getv('doc_type'), ['skp', 'sks', 'fu'], true) ? getv('doc_type') : 'skp';
 
-    $st = $pdo->prepare("SELECT * FROM skp_approval_flow
-                          WHERE property_id = ? AND (doc_type = ? OR ((doc_type IS NULL OR doc_type = '') AND ? = 'skp'))
-                          ORDER BY step_no ASC, id ASC");
-    $st->execute([$pid, $jenis, $jenis]);
-    $baris = $st->fetchAll(PDO::FETCH_ASSOC) ?: [];
+    $baris = _af_alur($pdo, $pid, $jenis);
 
     $jabatan = _af_jabatan($pdo, $pid);
     $orang   = _af_orang($pdo, $pid);
     // Penanggung jawab permintaan revisi (dokumen sudah disetujui tapi belum
     // ditandatangani client). Kosong = ikut tahap pertama alur persetujuan.
-    $rv = $pdo->prepare("SELECT role_name, pic_name FROM skp_revision_flow
-                          WHERE property_id = ? AND (doc_type = ? OR ((doc_type IS NULL OR doc_type = '') AND ? = 'skp'))
-                          ORDER BY id ASC LIMIT 1");
-    $rv->execute([$pid, $jenis, $jenis]);
-    $revisi = $rv->fetch(PDO::FETCH_ASSOC) ?: ['role_name' => '', 'pic_name' => ''];
+    $revisi = _af_revisi($pdo, $pid, $jenis) ?: ['role_name' => '', 'pic_name' => ''];
     $prop    = current_property();
 
     // Apakah pengaturan ini sudah sama persis di SEMUA properti? Kalau ya,
     // centang "berlaku untuk semua properti" ditampilkan sudah tercentang —
     // supaya menyimpan ulang tidak diam-diam memutus kesamaannya.
-    $sidikAlur = function (int $q) use ($pdo, $jenis): string {
-        $sx = $pdo->prepare("SELECT role_name, pic_name FROM skp_approval_flow
-                              WHERE property_id = ? AND (doc_type = ? OR ((doc_type IS NULL OR doc_type = '') AND ? = 'skp'))
-                              ORDER BY step_no ASC, id ASC");
-        $sx->execute([$q, $jenis, $jenis]);
-        return implode('|', array_map(
-            fn($r) => (string) $r['role_name'] . '/' . (string) ($r['pic_name'] ?? ''),
-            $sx->fetchAll(PDO::FETCH_ASSOC) ?: []
-        ));
-    };
-    $sidikRev = function (int $q) use ($pdo, $jenis): string {
-        $sx = $pdo->prepare("SELECT role_name, pic_name FROM skp_revision_flow
-                              WHERE property_id = ? AND (doc_type = ? OR ((doc_type IS NULL OR doc_type = '') AND ? = 'skp'))
-                              ORDER BY id ASC LIMIT 1");
-        $sx->execute([$q, $jenis, $jenis]);
-        $r = $sx->fetch(PDO::FETCH_ASSOC) ?: null;
-        return $r ? ((string) $r['role_name'] . '/' . (string) ($r['pic_name'] ?? '')) : '';
+    $sidikAlur = fn(int $q, string $j): string => implode('|', array_map(
+        fn($r) => $r['role_name'] . '/' . ($r['pic_name'] ?? ''), _af_alur($pdo, $q, $j)));
+    $sidikRev = function (int $q, string $j) use ($pdo): string {
+        $r = _af_revisi($pdo, $q, $j);
+        return $r ? $r['role_name'] . '/' . ($r['pic_name'] ?? '') : '';
     };
     $propSemua = _af_properti();
     $namaProp  = array_column(allowed_properties(), 'name');
     $banyakProp = count($propSemua) > 1;
-    $lintasAlur = $banyakProp
-        && count(array_unique(array_map($sidikAlur, $propSemua))) === 1
-        && $sidikAlur($pid) !== '';
-    $lintasRev  = $banyakProp
-        && count(array_unique(array_map($sidikRev, $propSemua))) === 1
-        && $sidikRev($pid) !== '';
+    $lintasAlur = $banyakProp && $sidikAlur($pid, $jenis) !== ''
+        && count(array_unique(array_map(fn($q) => $sidikAlur($q, $jenis), $propSemua))) === 1;
+    $lintasRev  = $banyakProp && $sidikRev($pid, $jenis) !== ''
+        && count(array_unique(array_map(fn($q) => $sidikRev($q, $jenis), $propSemua))) === 1;
+
+    // Alur tersimpan per jenis dokumen DAN per properti. Tanpa daftar ini, orang
+    // yang mengganti pemeriksa di satu tab tidak melihat bahwa tab lainnya masih
+    // memegang nama yang lama.
+    $berlaku = [];
+    foreach (allowed_properties() as $pr) {
+        foreach (_af_jenis() as $j => $_) {
+            $q = (int) $pr['id'];
+            $berlaku[$j][$q] = [
+                'alur'   => _af_teks(_af_alur($pdo, $q, $j)) ?: 'langsung ke pemegang izin',
+                'revisi' => _af_teks(array_filter([_af_revisi($pdo, $q, $j)])) ?: 'ikut tahap 1',
+                'beda'   => $sidikAlur($q, $j) !== $sidikAlur($pid, $jenis) || $sidikRev($q, $j) !== $sidikRev($pid, $jenis),
+            ];
+        }
+    }
 
     // Berapa dokumen yang sedang berjalan — mengubah alur saat ada dokumen di
     // tengah jalan harus disadari, bukan kejutan.
@@ -188,8 +213,9 @@ function approval_flow_page(PDO $pdo): void
     $jalan->execute([$pid, $jenis]);
     $jalan = (int) $jalan->fetchColumn();
 
-    layout('Alur Approval Dokumen', function () use ($baris, $jabatan, $orang, $jenis, $prop, $jalan, $revisi, $banyakProp, $namaProp, $lintasAlur, $lintasRev) {
-        $label = ['skp' => 'SKP Pameran (Exhibition)', 'sks' => 'SKS Gudang', 'fu' => 'Form Utilities (Media)'];
+    layout('Alur Approval Dokumen', function () use ($baris, $jabatan, $orang, $jenis, $prop, $jalan, $revisi, $banyakProp, $namaProp, $lintasAlur, $lintasRev, $berlaku) {
+        $label = _af_jenis();
+        $adaBeda = (bool) array_filter($berlaku, fn($per) => (bool) array_filter($per, fn($x) => $x['beda']));
         ?>
         <div class="panel">
             <h2 style="margin-top:0">Alur Approval Dokumen</h2>
@@ -210,6 +236,28 @@ function approval_flow_page(PDO $pdo): void
                 <?php endforeach; ?>
             </div>
 
+            <h3 style="margin:18px 0 6px;font-size:15px">Yang berlaku sekarang</h3>
+            <table class="data" style="width:100%;max-width:860px">
+                <thead><tr>
+                    <th>Dokumen</th>
+                    <?php foreach (allowed_properties() as $pr): ?><th><?= h($pr['name']) ?></th><?php endforeach; ?>
+                </tr></thead>
+                <tbody>
+                <?php foreach ($berlaku as $j => $per): ?>
+                <tr>
+                    <td><strong><?= h($label[$j]) ?></strong></td>
+                    <?php foreach ($per as $x): ?>
+                    <td<?= $x['beda'] ? ' style="background:#fffbeb"' : '' ?>><div>
+                        <strong><?= h($x['alur']) ?></strong><?php if ($x['beda']): ?> <span style="color:#92400e;font-weight:700">(berbeda)</span><?php endif; ?>
+                        <div class="help" style="margin-top:2px">Revisi: <?= h($x['revisi']) ?></div>
+                    </div></td>
+                    <?php endforeach; ?>
+                </tr>
+                <?php endforeach; ?>
+                </tbody>
+            </table>
+
+            <h3 style="margin:22px 0 6px;font-size:15px">Ubah alur <?= h($label[$jenis]) ?></h3>
             <?php if (!$jabatan): ?>
             <div class="panel" style="background:#fef2f2;border:1px solid #fecaca">
                 <p style="margin:0;color:#991b1b">Properti ini belum punya PIC aktif yang mengisi kolom <strong>Jabatan</strong> di Master PIC.
@@ -220,9 +268,9 @@ function approval_flow_page(PDO $pdo): void
             <?php if ($jalan > 0): ?>
             <div class="panel" style="background:#fffbeb;border:1px solid #fde68a">
                 <p style="margin:0;color:#92400e">Ada <strong><?= $jalan ?> dokumen</strong> yang sedang menunggu persetujuan.
-                   Bila urutan tahapnya Anda ubah, dokumen itu <strong>dikembalikan ke tahap 1</strong> dan harus diparaf ulang &mdash;
-                   sebab paraf yang sudah masuk menilai urutan yang lama, dan memindahkannya begitu saja akan salah alamat.
-                   Menyimpan tanpa mengubah apa pun tidak mengganggu dokumen yang berjalan.</p>
+                   Kalau yang diganti <strong>hanya orangnya</strong>, dokumen itu langsung menunggu orang yang baru dan paraf yang
+                   sudah masuk tetap berlaku. Kalau <strong>jabatan atau urutan tahapnya</strong> yang berubah, dokumen itu
+                   dikembalikan ke tahap 1 dan diparaf ulang.</p>
             </div>
             <?php endif; ?>
 
@@ -258,7 +306,7 @@ function approval_flow_page(PDO $pdo): void
                     <?php foreach ($render as $i => $b): ?>
                     <tr>
                         <td style="text-align:center;font-weight:700" class="urut"><?= $i + 1 ?></td>
-                        <td>
+                        <td><div>
                             <select name="flow_role[]">
                                 <option value="">&mdash; pilih jabatan &mdash;</option>
                                 <?php foreach ($jabatan as $j): $sp = _af_siap($orang, $j); ?>
@@ -282,7 +330,7 @@ function approval_flow_page(PDO $pdo): void
                                 <div class="help" style="margin-top:2px;color:#92400e">Terkendala: <?= h(implode('; ', $spIni['kendala'])) ?></div>
                                 <?php endif; ?>
                             <?php endif; ?>
-                        </td>
+                        </div></td>
                         <td><input name="flow_label[]" value="<?= h($b['label'] ?? '') ?>" placeholder="mis. Verifikasi Asst. Manager"></td>
                         <td>
                             <select name="flow_pic[]">
@@ -306,10 +354,17 @@ function approval_flow_page(PDO $pdo): void
                 </table>
                 <p style="margin:9px 0 0"><button type="button" class="btn light" id="alur-tambah" style="font-size:12.5px">+ Tambah Tahap</button></p>
                 <div id="alur-ringkas" style="margin-top:10px;font-size:13px"></div>
-                <?php if ($banyakProp): ?>
                 <label style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;padding:10px 12px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:6px;max-width:860px;cursor:pointer">
+                    <input type="checkbox" name="semua_jenis" value="1" style="margin-top:2px" checked>
+                    <span style="font-size:13px">Berlaku untuk <strong>semua jenis dokumen</strong> (<?= h(implode(', ', $label)) ?>)
+                        <span class="help" style="display:block;margin-top:2px">Ketiganya disimpan sekaligus, jadi tidak ada yang tertinggal di orang yang lama.<?php
+                            if ($adaBeda): ?> Yang bertanda <strong>berbeda</strong> di tabel atas ikut disamakan.<?php endif; ?>
+                        Lepas centangnya bila hanya <?= h($label[$jenis]) ?> yang ingin diubah.</span></span>
+                </label>
+                <?php if ($banyakProp): ?>
+                <label style="display:flex;gap:8px;align-items:flex-start;margin-top:8px;padding:10px 12px;border:1px solid #bfdbfe;background:#eff6ff;border-radius:6px;max-width:860px;cursor:pointer">
                     <input type="checkbox" name="semua_properti" value="1" style="margin-top:2px" <?= $lintasAlur ? 'checked' : '' ?>>
-                    <span style="font-size:13px">Berlaku untuk <strong>semua properti</strong> (<?= h(implode(' &amp; ', $namaProp)) ?>)
+                    <span style="font-size:13px">Berlaku untuk <strong>semua properti</strong> (<?= h(implode(' & ', $namaProp)) ?>)
                         <span class="help" style="display:block;margin-top:2px">Alur yang sama disimpan ke seluruh properti sekaligus, jadi tidak perlu diatur dua kali.
                         Lepas centangnya bila properti ini ingin dibuat berbeda.</span></span>
                 </label>
@@ -349,6 +404,10 @@ function approval_flow_page(PDO $pdo): void
                             <?php endforeach; endforeach; ?>
                         </select>
                     </div>
+                    <label style="display:flex;gap:7px;align-items:center;font-size:12.5px;cursor:pointer">
+                        <input type="checkbox" name="semua_jenis" value="1" checked>
+                        Berlaku untuk semua jenis dokumen
+                    </label>
                     <?php if ($banyakProp): ?>
                     <label style="display:flex;gap:7px;align-items:center;font-size:12.5px;cursor:pointer">
                         <input type="checkbox" name="semua_properti" value="1" <?= $lintasRev ? 'checked' : '' ?>>
@@ -424,6 +483,8 @@ function approval_flow_save(PDO $pdo): void
     $pid   = current_property_id();
     $jenis = in_array(post('doc_type'), ['skp', 'sks', 'fu'], true) ? post('doc_type') : 'skp';
     $uname = clara_pelaku();
+    $sasaranJenis = post('semua_jenis') === '1' ? array_keys(_af_jenis()) : [$jenis];
+    $cakupanJenis = count($sasaranJenis) > 1 ? 'SKP, SKS Gudang, dan Form Utilities' : _af_jenis()[$jenis];
 
     // Formulir pemutus revisi dikirim terpisah — jangan sampai menyentuh
     // rantai persetujuan (yang field-nya tidak ikut terkirim) dan menghapusnya.
@@ -439,18 +500,19 @@ function approval_flow_save(PDO $pdo): void
                                  AND (doc_type = ? OR ((doc_type IS NULL OR doc_type = '') AND ? = 'skp'))");
         $tulis = $pdo->prepare('INSERT INTO skp_revision_flow (property_id, doc_type, role_name, pic_name, is_active, created_by)
                                 VALUES (?,?,?,?,1,?)');
-        foreach ($sasaranProp as $q) {
-            $hapus->execute([$q, $jenis, $jenis]);
+        foreach ($sasaranProp as $q) foreach ($sasaranJenis as $j) {
+            $hapus->execute([$q, $j, $j]);
             if ($rRole !== '') {
-                $tulis->execute([$q, $jenis, $rRole, $rPic !== '' ? $rPic : null, $uname]);
+                $tulis->execute([$q, $j, $rRole, $rPic !== '' ? $rPic : null, $uname]);
             }
         }
         audit($pdo, 'update', 'skp_revision_flow', $jenis, [
             'jabatan'  => $rRole ?: '(ikut tahap pertama)',
             'orang'    => $rPic ?: null,
             'properti' => $sasaranProp,
+            'dokumen'  => $sasaranJenis,
         ]);
-        $cakupan = count($sasaranProp) > 1 ? ' Berlaku untuk ' . count($sasaranProp) . ' properti.' : '';
+        $cakupan = ' Berlaku untuk ' . $cakupanJenis . (count($sasaranProp) > 1 ? ' di ' . count($sasaranProp) . ' properti.' : '.');
         flash(($rRole !== ''
             ? 'Permintaan revisi akan diputuskan oleh ' . $rRole . ($rPic !== '' ? ' (' . $rPic . ')' : '') . '.'
             : 'Permintaan revisi mengikuti tahap pertama alur persetujuan.') . $cakupan);
@@ -504,10 +566,11 @@ function approval_flow_save(PDO $pdo): void
     // disengaja. Tiap properti tetap diperiksa & diperbarui sendiri-sendiri.
     $sasaranProp = post('semua_properti') === '1' ? _af_properti() : [$pid];
 
-    $sidik = fn(array $rows) => implode('|', array_map(fn($r) => ($r['role_name'] ?? $r['role']) . '/' . ($r['pic_name'] ?? $r['pic'] ?? ''), $rows));
-    $lamaSt = $pdo->prepare("SELECT role_name, pic_name FROM skp_approval_flow
-                              WHERE property_id = ? AND (doc_type = ? OR ((doc_type IS NULL OR doc_type = '') AND ? = 'skp'))
-                              ORDER BY step_no ASC, id ASC");
+    // Yang menentukan dokumen berjalan harus diulang adalah JABATAN dan
+    // urutannya. Mengganti orangnya saja tidak: paraf yang sudah masuk diberikan
+    // oleh pemegang jabatan yang benar pada waktunya, dan dokumen yang masih
+    // menunggu di tahap itu otomatis menunggu orang yang baru.
+    $urutan = fn(array $rows): string => implode('|', array_map(fn($r) => (string) ($r['role_name'] ?? $r['role']), $rows));
 
     $pdo->beginTransaction();
     try {
@@ -517,16 +580,14 @@ function approval_flow_save(PDO $pdo): void
                               (property_id, step_no, role_name, label, pic_name, doc_type, is_active, created_by)
                               VALUES (?,?,?,?,?,?,1,?)');
         $diulang = 0;
-        foreach ($sasaranProp as $q) {
-            // Apakah rantainya benar-benar berubah DI PROPERTI INI? Menyimpan
-            // ulang tanpa perubahan tidak boleh mengganggu dokumen berjalan —
-            // dan dua properti bisa saja berangkat dari keadaan berbeda.
-            $lamaSt->execute([$q, $jenis, $jenis]);
-            $berubah = $sidik($lamaSt->fetchAll(PDO::FETCH_ASSOC) ?: []) !== $sidik($tahap);
+        foreach ($sasaranProp as $q) foreach ($sasaranJenis as $j) {
+            // Diperiksa per properti dan per jenis dokumen: masing-masing bisa
+            // berangkat dari keadaan yang berbeda.
+            $berubah = $urutan(_af_alur($pdo, $q, $j)) !== $urutan($tahap);
 
-            $hapus->execute([$q, $jenis, $jenis]);
+            $hapus->execute([$q, $j, $j]);
             foreach ($tahap as $i => $t) {
-                $ins->execute([$q, $i + 1, $t['role'], $t['label'], $t['pic'], $jenis, $uname]);
+                $ins->execute([$q, $i + 1, $t['role'], $t['label'], $t['pic'], $j, $uname]);
             }
             if (!$berubah) continue;
 
@@ -539,7 +600,7 @@ function approval_flow_save(PDO $pdo): void
             $sasaran = $pdo->prepare("SELECT id FROM skp_documents
                                         WHERE property_id = ? AND status = 'submitted' AND deleted_at IS NULL
                                           AND approval_level > 0 AND doc_type = ?");
-            $sasaran->execute([$q, $jenis]);
+            $sasaran->execute([$q, $j]);
             $sasaran = $sasaran->fetchAll(PDO::FETCH_COLUMN) ?: [];
             if ($sasaran) {
                 $pdo->prepare('UPDATE skp_documents SET approval_level = 0 WHERE id IN ('
@@ -563,10 +624,11 @@ function approval_flow_save(PDO $pdo): void
     audit($pdo, 'update', 'skp_approval_flow', $jenis, [
         'tahap'    => array_map(fn($t) => $t['role'] . ($t['pic'] ? ' / ' . $t['pic'] : ''), $tahap),
         'properti' => $sasaranProp,
+        'dokumen'  => $sasaranJenis,
     ]);
-    $cakupan = count($sasaranProp) > 1 ? ' Berlaku untuk ' . count($sasaranProp) . ' properti.' : '';
+    $cakupan = ' Berlaku untuk ' . $cakupanJenis . (count($sasaranProp) > 1 ? ' di ' . count($sasaranProp) . ' properti.' : '.');
     flash(($tahap
-        ? 'Alur approval disimpan: ' . count($tahap) . ' tahap (' . implode(' → ', array_column($tahap, 'label')) . ').'
+        ? 'Alur approval disimpan: ' . _af_teks(array_map(fn($t) => ['role_name' => $t['role'], 'pic_name' => $t['pic']], $tahap)) . '.'
         : 'Alur approval dikosongkan — dokumen kembali langsung ke pemegang izin approval.')
         . $cakupan
         . ($diulang > 0 ? ' ' . $diulang . ' dokumen yang sedang berjalan dikembalikan ke tahap 1 karena urutannya berubah.' : ''));

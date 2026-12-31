@@ -4556,7 +4556,7 @@ function skp_approve(PDO $pdo): void
         );
         // "Disetujui oleh" tercetak di surat: yang disebut adalah pemegang
         // jabatan penyetuju akhir, bukan operator yang menjalankan atas namanya.
-        $namaSetuju = clara_pelaku('manager', (string) ($tahapAkhir['role_name'] ?? 'Manager'));
+        $namaSetuju = clara_pelaku('manager', (string) ($tahapAkhir['role_name'] ?? 'Manager'), null, (string) ($skp['doc_type'] ?? 'skp'));
         $updApp->execute([$skpNo, $namaSetuju, json_encode($snapshot, JSON_UNESCAPED_UNICODE), $signToken, $id, $pid]);
         if ($updApp->rowCount() === 0) {
             $pdo->rollBack();
@@ -4982,7 +4982,7 @@ function skp_revision_decide(PDO $pdo): void
                                  SET status = ?, decided_by = ?, decided_role = ?, decided_at = NOW(), decision_note = ?
                                WHERE id = ? AND status = 'pending'");
         $upd->execute([$setuju ? 'approved' : 'rejected',
-                       clara_pelaku('system', (string) ($tahapRev['role_name'] ?? ''), (string) ($tahapRev['pic_name'] ?? '')),
+                       clara_pelaku('system', (string) ($tahapRev['role_name'] ?? ''), (string) ($tahapRev['pic_name'] ?? ''), (string) ($skp['doc_type'] ?? 'skp')),
                        $jab ?: null, $note !== '' ? mb_substr($note, 0, 500) : null, (int) $minta['id']]);
         if ($upd->rowCount() === 0) {
             $pdo->rollBack();

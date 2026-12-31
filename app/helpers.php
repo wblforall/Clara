@@ -727,11 +727,12 @@ function clara_isi_berkas_sah(string $tmp, string $ext): bool
  * $jabatan  jabatan yang sedang dijalankan ("Manager", "Asst. Manager").
  * $picName  nama PIC pemilik data, untuk langkah yang melekat pada pemiliknya
  *           (mis. mengajukan penghapusan dokumennya sendiri).
+ * $jenis    jenis dokumennya (skp/sks/fu): pemeriksanya ditunjuk per jenis.
  *
  * BUKAN untuk mencocokkan kepemilikan ("apakah dokumen ini milik saya").
  * Pencocokan memakai nama polos dari sesi.
  */
-function clara_pelaku(string $bilaKosong = 'system', ?string $jabatan = null, ?string $picName = null): string
+function clara_pelaku(string $bilaKosong = 'system', ?string $jabatan = null, ?string $picName = null, string $jenis = ''): string
 {
     $nama = trim((string) ($_SESSION['user']['name'] ?? ''));
     if ($nama === '') return $bilaKosong;
@@ -747,7 +748,7 @@ function clara_pelaku(string $bilaKosong = 'system', ?string $jabatan = null, ?s
     // (mis. Manager yang diberi hak penuh) tetap tercatat atas namanya sendiri.
     if (!$viewAs && clara_pelaku_terdaftar()) return $nama;
 
-    return clara_atas_nama($jabatan, $picName) ?: $nama;
+    return clara_atas_nama($jabatan, $picName, 0, $jenis) ?: $nama;
 }
 
 /**
@@ -778,7 +779,7 @@ function clara_pelaku_terdaftar(): bool
  * Master PIC. Mengembalikan '' bila tidak ada yang bisa ditunjuk; pemanggilnya
  * yang memutuskan apa yang dipakai sebagai gantinya.
  */
-function clara_atas_nama(?string $jabatan = null, ?string $picName = null, int $pid = 0): string
+function clara_atas_nama(?string $jabatan = null, ?string $picName = null, int $pid = 0, string $jenis = ''): string
 {
     $jabatan = trim((string) $jabatan);
     $picName = trim((string) $picName);
@@ -788,10 +789,11 @@ function clara_atas_nama(?string $jabatan = null, ?string $picName = null, int $
         $pdo  = Database::connect();
         $alur = $pdo->prepare("SELECT pic_name FROM skp_approval_flow
                                 WHERE property_id = ? AND is_active = 1 AND role_name = ?
-                                  AND COALESCE(pic_name,'') <> '' LIMIT 1");
+                                  AND COALESCE(pic_name,'') <> ''
+                             ORDER BY (doc_type = ?) DESC, (COALESCE(doc_type, 'skp') = 'skp') DESC, step_no LIMIT 1");
 
         if ($jabatan !== '') {
-            $alur->execute([$pid, $jabatan]);
+            $alur->execute([$pid, $jabatan, $jenis]);
             $n = trim((string) ($alur->fetchColumn() ?: ''));
             if ($n !== '') return $n;
 
@@ -808,7 +810,7 @@ function clara_atas_nama(?string $jabatan = null, ?string $picName = null, int $
         // Tanpa petunjuk apa pun, jejak dokumen mengikuti Asst. Manager properti
         // ini — konvensi yang sama dipakai scripts/ganti_nama_pelaku.php untuk
         // merapikan data lama, supaya yang lama dan yang baru tidak berselisih.
-        $alur->execute([$pid, 'Asst. Manager']);
+        $alur->execute([$pid, 'Asst. Manager', $jenis]);
         return trim((string) ($alur->fetchColumn() ?: ''));
     } catch (Throwable $e) {
         return '';
