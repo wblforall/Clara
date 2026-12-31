@@ -1335,7 +1335,20 @@ function skp_form(PDO $pdo): void
         ? '?r=transaction_edit&id=' . $trxId . '&skp=' . (int) $skp['id'] : '';
 
 
-    layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($pdo, $skp, $src, $terhapus, $skpGanti, $trxId, $offerId, $docType, $docLabel, $editable, $days, $total, $amt, $area, $defDeposit, $defDepPaid, $defPpn, $defSc, $defScRp, $scBulan, $picAktif, $bagi, $bagiItem, $nilaiAcuan, $atts, $reuse, $val, $pid, $isRenew, $detail, $standalone, $modKind, $alur, $alurTahap, $alurKet, $alurJejak, $alurBoleh, $alurWakil, $alurTunggu, $alurAkhir, $revTahap, $revPending, $revRiwayat, $revBolehAjukan, $revBolehPutus, $dibatalkan, $sumberHilang, $ubahPeriode, $satuanTarif, $ubahTrxUrl, $tampilTotalManual, $batasUnggahMb, $komponenPaket, $luasPaket, $defDiskon, $defPublish, $listrikAll, $lokasiPaket, $gayaRinciDoc, $bulananWajarDoc, $dpPeriodeDoc) {
+    $bahanForm = compact(
+        'pdo', 'skp', 'src', 'terhapus', 'skpGanti', 'trxId', 'offerId', 'docType', 'docLabel',
+        'editable', 'days', 'total', 'amt', 'area', 'defDeposit', 'defDepPaid', 'defPpn', 'defSc',
+        'defScRp', 'scBulan', 'picAktif', 'bagi', 'bagiItem', 'nilaiAcuan', 'atts', 'reuse', 'val',
+        'pid', 'isRenew', 'detail', 'standalone', 'modKind', 'alur', 'alurTahap', 'alurKet',
+        'alurJejak', 'alurBoleh', 'alurWakil', 'alurTunggu', 'alurAkhir', 'revTahap', 'revPending',
+        'revRiwayat', 'revBolehAjukan', 'revBolehPutus', 'dibatalkan', 'sumberHilang', 'ubahPeriode',
+        'satuanTarif', 'ubahTrxUrl', 'tampilTotalManual', 'batasUnggahMb', 'komponenPaket',
+        'luasPaket', 'defDiskon', 'defPublish', 'listrikAll', 'lokasiPaket', 'gayaRinciDoc',
+        'bulananWajarDoc', 'dpPeriodeDoc'
+    );
+
+    layout(($skp ? ($editable ? 'Edit' : 'Lihat') : 'Buat') . ' ' . skp_doc_short($docType), function () use ($bahanForm) {
+        extract($bahanForm);
         $statusSewaDefault = ($isRenew || (!empty($src['renewal_status']) && $src['renewal_status'] !== 'none')) ? 'Perpanjangan' : 'Baru';
         ?>
         <?php /* Sumbernya hilang → tombol kembali ke sumber ikut buntu, jadi
@@ -1901,35 +1914,7 @@ function skp_form(PDO $pdo): void
                     </div>
                 </div>
             </div>
-            <script>
-            /* Kotak "Periode Dibayar di Muka" hanya berarti bila jadwalnya memang
-               dicetak: selalu pada bentuk Per bulan, dan pada bentuk Ringkas hanya
-               bila "Cetak Jadwal Pembayaran" dicentang. Centangnya sendiri tidak
-               berarti pada bentuk Per bulan, jadi di sana ia disembunyikan. */
-            (function () {
-                var s = document.getElementById('skp_rincian_gaya'),
-                    b = document.getElementById('skp_dp_box'),
-                    j = document.getElementById('skp_jadwal_box'),
-                    c = document.getElementById('skp_jadwal_bayar');
-                if (!s || !b) return;
-                var dp = b.querySelector('select[name="dp_periode"]');
-                var ikut = function () {
-                    var bulanan = s.value === 'bulanan';
-                    if (j) j.style.display = bulanan ? 'none' : '';
-                    b.style.display = (bulanan || (c && c.checked)) ? '' : 'none';
-                };
-                s.addEventListener('change', ikut);
-                if (c) c.addEventListener('change', function () {
-                    /* Dicentang sementara periodenya masih "tidak dicetak" berarti
-                       tidak ada yang tercetak sama sekali — yang mencentangnya jelas
-                       tidak bermaksud begitu. Diisi 2 (pertama & terakhir), tetap
-                       bisa diubah. */
-                    if (c.checked && dp && parseInt(dp.value, 10) <= 0) dp.value = '2';
-                    ikut();
-                });
-                ikut();
-            })();
-            </script>
+            <?php _skp_skrip_bentuk(); ?>
             <div class="form-grid">
                 <div><label><?= h(clara_satuan_harga((string) ($src['pricing_type'] ?? ''))) ?></label><input value="<?= money($amt['rate_m_day']) ?>" disabled></div>
                 <?php /* Biaya listrik ikut dari Surat Penawaran — ditampilkan terpisah
@@ -1958,22 +1943,7 @@ function skp_form(PDO $pdo): void
                         <input type="checkbox" name="ppn_bulat_bawah" id="skp_ppn_bawah" value="1" style="width:16px;height:16px;flex:none;margin:0" <?= !empty($skp['ppn_bulat_bawah']) ? 'checked' : '' ?> <?= $editable ? '' : 'disabled' ?>>
                         <span><strong>PPN dibulatkan ke bawah</strong> <span class="muted">&mdash; angka di belakang koma dibuang, bukan dibulatkan ke angka terdekat (mis. 734.515,65 &rarr; 734.515)</span></span>
                     </label>
-                    <script>
-                    /* Dipakai semua hitungan di layar formulir ini. Dibuat di sini,
-                       tepat di sebelah centangnya, supaya tidak ada tempat yang
-                       membulatkan dengan cara berbeda. */
-                    window.claraBulatPpn = function (v) {
-                        var c = document.getElementById('skp_ppn_bawah');
-                        return (c && c.checked) ? Math.floor(v) : Math.round(v);
-                    };
-                    (function () {
-                        var c = document.getElementById('skp_ppn_bawah');
-                        if (c) c.addEventListener('change', function () {
-                            var p = document.getElementById('skp_ppn');
-                            if (p) p.dispatchEvent(new Event('change', { bubbles: true }));
-                        });
-                    })();
-                    </script>
+                    <?php _skp_skrip_bulat(); ?>
                     <?php /* Service Charge: ditagih per bulan, tercetak sebagai blok
                              tersendiri di dokumen. Bawaannya tidak dikenakan. */ ?>
                     <label style="display:flex;align-items:center;gap:8px;margin-top:9px;cursor:pointer;font-weight:400">
@@ -2224,6 +2194,86 @@ function skp_form(PDO $pdo): void
             </p>
         </form>
 
+        <?php
+        _skp_form_proses($bahanForm);
+        _skp_form_skrip($bahanForm);
+    });
+}
+
+/**
+ * Kotak "Periode dibayar di muka" dan "Cetak jadwal" mengikuti bentuk rincian.
+ *
+ * Skrip formulir dokumen dipisah ke fungsi sendiri-sendiri karena dipakai DUA
+ * tampilan: formulir baru (skp_form_baru.php) dan formulir lama. Hitungannya
+ * satu, jadi angka di kedua layar tidak bisa berbeda.
+ */
+function _skp_skrip_bentuk(): void
+{
+    ?>
+            <script>
+            /* Kotak "Periode Dibayar di Muka" hanya berarti bila jadwalnya memang
+               dicetak: selalu pada bentuk Per bulan, dan pada bentuk Ringkas hanya
+               bila "Cetak Jadwal Pembayaran" dicentang. Centangnya sendiri tidak
+               berarti pada bentuk Per bulan, jadi di sana ia disembunyikan. */
+            (function () {
+                var s = document.getElementById('skp_rincian_gaya'),
+                    b = document.getElementById('skp_dp_box'),
+                    j = document.getElementById('skp_jadwal_box'),
+                    c = document.getElementById('skp_jadwal_bayar');
+                if (!s || !b) return;
+                var dp = b.querySelector('select[name="dp_periode"]');
+                var ikut = function () {
+                    var bulanan = s.value === 'bulanan';
+                    if (j) j.style.display = bulanan ? 'none' : '';
+                    b.style.display = (bulanan || (c && c.checked)) ? '' : 'none';
+                };
+                s.addEventListener('change', ikut);
+                if (c) c.addEventListener('change', function () {
+                    /* Dicentang sementara periodenya masih "tidak dicetak" berarti
+                       tidak ada yang tercetak sama sekali — yang mencentangnya jelas
+                       tidak bermaksud begitu. Diisi 2 (pertama & terakhir), tetap
+                       bisa diubah. */
+                    if (c.checked && dp && parseInt(dp.value, 10) <= 0) dp.value = '2';
+                    ikut();
+                });
+                ikut();
+            })();
+            </script>
+    <?php
+}
+
+/** Pembulatan PPN menurut centangnya. Harus dimuat sebelum _skp_form_skrip(). */
+function _skp_skrip_bulat(): void
+{
+    ?>
+                    <script>
+                    /* Dipakai semua hitungan di layar formulir ini. Dibuat di sini,
+                       tepat di sebelah centangnya, supaya tidak ada tempat yang
+                       membulatkan dengan cara berbeda. */
+                    window.claraBulatPpn = function (v) {
+                        var c = document.getElementById('skp_ppn_bawah');
+                        return (c && c.checked) ? Math.floor(v) : Math.round(v);
+                    };
+                    (function () {
+                        var c = document.getElementById('skp_ppn_bawah');
+                        if (c) c.addEventListener('change', function () {
+                            var p = document.getElementById('skp_ppn');
+                            if (p) p.dispatchEvent(new Event('change', { bubbles: true }));
+                        });
+                    })();
+                    </script>
+    <?php
+}
+
+/**
+ * Panel sesudah formulir: revisi, alur persetujuan, pengakuan nilai, keputusan,
+ * dan tanda tangan client. Masing-masing punya <form> sendiri, jadi HARUS
+ * dipanggil di luar formulir dokumennya.
+ */
+function _skp_form_proses(array $bahanForm): void
+{
+    extract($bahanForm);
+    ?>
         <?php /* ── Permintaan revisi ──────────────────────────────────────────
                  Dokumen yang sudah disetujui memang dikunci. Tetapi selama client
                  BELUM menandatangani, koreksi lebih masuk akal diperbaiki
@@ -2567,7 +2617,14 @@ function skp_form(PDO $pdo): void
             <?php endif; ?>
         </div>
         <?php endif; ?>
+    <?php
+}
 
+/** Hitungan di layar: listrik, rincian, deposit, dan pembagian income. */
+function _skp_form_skrip(array $bahanForm): void
+{
+    extract($bahanForm);
+    ?>
         <script>
         // ── Biaya listrik pada dokumen ini ──────────────────────────────────
         // Pola sama dengan Surat Penawaran: tarif × satuan, boleh dipilih
@@ -2923,8 +2980,7 @@ function skp_form(PDO $pdo): void
             hitung();
         })();
         </script>
-        <?php
-    });
+    <?php
 }
 
 // ─── Simpan (insert/update draft) ────────────────────────────────────────────

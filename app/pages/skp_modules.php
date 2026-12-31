@@ -563,25 +563,7 @@ function skp_detail_form(string $docType, array $d, bool $editable, array $srcHa
         </div>
         <?php if ($editable): ?>
         <p style="margin:8px 0 0"><button type="button" class="btn light" id="sks-add">+ Tambah Baris Unit</button></p>
-        <script>
-        (function () {
-            var tb = document.querySelector('#sks-rows tbody');
-            document.getElementById('sks-add').addEventListener('click', function () {
-                var i = tb.rows.length;
-                var tr = tb.rows[0].cloneNode(true);
-                tr.querySelectorAll('input, textarea').forEach(function (el) {
-                    el.name = el.name.replace(/row\[\d+\]/, 'row[' + i + ']');
-                    el.value = '';
-                });
-                tb.appendChild(tr);
-            });
-            tb.addEventListener('click', function (e) {
-                if (!e.target.classList.contains('sks-del')) return;
-                if (tb.rows.length === 1) { e.target.closest('tr').querySelectorAll('input, textarea').forEach(function (el) { el.value = ''; }); return; }
-                e.target.closest('tr').remove();
-            });
-        })();
-        </script>
+        <?php skp_sks_skrip(); ?>
         <?php endif;
         return;
     }
@@ -629,79 +611,7 @@ function skp_detail_form(string $docType, array $d, bool $editable, array $srcHa
             <div class="wide"><label>Plat Nomor Kendaraan <span class="muted" style="font-weight:400">(STNK dilampirkan)</span></label><input name="d_plat_nomor" value="<?= h($d['plat_nomor'] ?? '') ?>" <?= $dis ?>></div>
         </div>
         <?php if ($editable): ?>
-        <script>
-        /* Satu item media promo bisa terpasang di beberapa titik — mis. TVC di
-           dua lokasi dengan harga berbeda. Tiap titik satu baris: item yang sama,
-           lokasi & biaya sendiri. Barisnya sengaja disisipkan tepat di bawah
-           titik terakhir milik item itu, karena cetakan menggabungkan baris
-           BERURUTAN yang namanya sama jadi satu blok.
-
-           Skrip ini berdiri sendiri: formulir FU dari transaksi tidak memuat
-           skrip dokumen mandiri, jadi tombolnya tidak boleh bergantung padanya.
-           Total Nilai Sewa tetap dihitung skrip itu lewat pendengar yang
-           didelegasikan ke document — yang perlu dilakukan di sini hanya
-           membangunkannya sesudah baris berubah. */
-        (function () {
-            if (window.__fuTitik) return;
-            window.__fuTitik = true;
-            var urut = 90000;   // indeks baru, jauh dari indeks bawaan 0..n
-
-            document.addEventListener('click', function (e) {
-                var b = e.target;
-                if (!b || !b.classList) return;
-                if (b.classList.contains('fu-tambah-titik'))      { e.preventDefault(); tambah(b); }
-                else if (b.classList.contains('fu-hapus-titik'))  { e.preventDefault(); hapus(b); }
-            });
-
-            function tambah(tombol) {
-                var tr = tombol.closest('tr');
-                if (!tr) return;
-                var item = tr.getAttribute('data-item'), akhir = tr;
-                for (var n = tr.nextElementSibling; n && n.getAttribute('data-item') === item; n = n.nextElementSibling) {
-                    akhir = n;
-                }
-                var baru = tr.cloneNode(true);
-                baru.classList.add('fu-titik');
-                var ke = ++urut, kotak = baru.querySelectorAll('input');
-                for (var i = 0; i < kotak.length; i++) {
-                    var el = kotak[i];
-                    if (el.name) el.name = el.name.replace(/\[\d+\]/, '[' + ke + ']');
-                    // Lokasi & biaya dikosongkan — titik baru memang belum punya
-                    // keduanya. Satuan ikut terbawa karena hampir selalu sama.
-                    if (/\[(lokasi|biaya)\]$/.test(el.name || '')) el.value = '';
-                    // Titik yang baru ditambah = dipakai; kalau tidak, biayanya
-                    // tidak akan ikut menambah Total Nilai Sewa.
-                    if (el.type === 'checkbox') el.checked = true;
-                }
-                var t = baru.querySelector('.fu-tambah-titik');
-                if (t) {
-                    t.classList.remove('fu-tambah-titik');
-                    t.classList.add('fu-hapus-titik');
-                    t.textContent = 'hapus titik ini';
-                }
-                baru.style.background = '#f0fdf4';
-                akhir.parentNode.insertBefore(baru, akhir.nextSibling);
-                var isi = baru.querySelector('input[name$="[lokasi]"]');
-                if (isi) isi.focus();
-                hitungUlang(baru.querySelector('.fu-cek'));
-            }
-
-            function hapus(tombol) {
-                var tr = tombol.closest('tr');
-                if (!tr) return;
-                tr.parentNode.removeChild(tr);
-                hitungUlang(document.querySelector('.fu-cek'));
-            }
-
-            /* Dibangunkan lewat 'change' pada kotak centang, bukan 'input' pada
-               kotak biaya: pendengar biaya ikut MENCENTANG baris yang nilainya
-               di atas nol, dan baris orang lain tidak boleh ikut tercentang
-               hanya karena ada titik yang ditambah di tempat lain. */
-            function hitungUlang(cek) {
-                if (cek) cek.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-        })();
-        </script>
+        <?php skp_fu_skrip(); ?>
         <?php endif; ?>
         <?php
         return;
@@ -1787,93 +1697,23 @@ function skp_blok_harga(string $module, array $src, bool $editable): void
     <p class="help" id="s-akui-cek" style="margin-top:5px"></p>
     <?php if ($editable): ?>
     <p style="margin:6px 0 0"><button type="button" class="btn light" id="s-akui-rata">Bagi rata lagi</button></p>
-    <script>
-    (function () {
-        var tabel = document.getElementById('s-akui');
-        if (!tabel) return;
-        var angka = function (el) { return el ? parseInt((el.value || '').replace(/\D/g, ''), 10) || 0 : 0; };
-        var fmt   = function (n) { return (n || 0).toLocaleString('id-ID'); };
-        var baris = function () { return [].slice.call(tabel.querySelectorAll('.akui-nilai')); };
-        var totalKontrak = function () {
-            return angka(document.querySelector('input[name="s_total_amount"]'));
-        };
-        function periksa() {
-            var isi = baris(), jml = 0;
-            isi.forEach(function (el) { jml += angka(el); });
-            document.getElementById('s-akui-jml').textContent = fmt(jml);
-            var t = totalKontrak(), cek = document.getElementById('s-akui-cek');
-            if (!t) { cek.textContent = ''; return; }
-            if (jml === t) {
-                cek.innerHTML = '<span style="color:#166534">Cocok dengan Total Nilai Sewa ' + fmt(t) + '.</span>';
-            } else {
-                cek.innerHTML = '<span style="color:#b45309">Jumlahnya ' + fmt(jml)
-                    + ', sedangkan Total Nilai Sewa ' + fmt(t) + ' &mdash; selisih ' + fmt(Math.abs(jml - t))
-                    + '. Dokumen belum bisa disubmit sampai keduanya sama.</span>';
-            }
-        }
-        function bagiRata() {
-            var isi = baris(), t = totalKontrak();
-            if (!isi.length || !t) return;
-            var per = Math.floor(t / isi.length);
-            isi.forEach(function (el, i) {
-                var v = (i === isi.length - 1) ? t - per * (isi.length - 1) : per;
-                el.value = fmt(v);
-                el.dispatchEvent(new Event('input', { bubbles: true }));
-            });
-            periksa();
-        }
-        document.addEventListener('input', function (e) {
-            if (!e.target) return;
-            if (e.target.classList && e.target.classList.contains('akui-nilai')) periksa();
-            if (e.target.name === 's_total_amount') periksa();
-        });
-        document.getElementById('s-akui-rata').addEventListener('click', bagiRata);
-        periksa();
-    })();
-    </script>
+    <?php skp_akui_skrip(); ?>
     <?php endif; ?>
     <?php endif; ?>
     <?php if ($editable): ?>
-    <script>
-    /* "Pengakuan per Siklus" hanya berarti pada pembagian rata — di luar itu
-       nilainya diakui utuh di bulan mulai, dan kotak ini tidak mengubah apa pun.
-       Surat Penawaran menyembunyikannya dengan aturan yang sama persis; kalau di
-       sini dibiarkan tampak, orang mengira sudah memilih sesuatu padahal tidak. */
-    (function () {
-        var bm = document.getElementById('s-bm');
-        var wrap = document.getElementById('s-cr-wrap');
-        if (!bm || !wrap) return;
-        var d1 = document.querySelector('input[name="s_start_date"]');
-        var d2 = document.querySelector('input[name="s_end_date"]');
-        function bulanKontrak() {
-            if (!d1 || !d2 || !d1.value || !d2.value) return 0;
-            var a = new Date(d1.value), b = new Date(d2.value);
-            if (isNaN(a) || isNaN(b) || b < a) return 0;
-            // Sama dengan hitungan server (skp_standalone_src): jumlah hari / 30.
-            return Math.max(1, Math.round((Math.round((b - a) / 864e5) + 1) / 30));
-        }
-        function sebar() { return bm.value === 'spread' || (bm.value === '' && bulanKontrak() > 1); }
-        var segarRecurring = function () {};
-        function sinkron() {
-            wrap.style.display = sebar() ? '' : 'none';
-            segarRecurring();
-        }
-        document.addEventListener('DOMContentLoaded', function () {   // skripnya dimuat di kaki halaman
-            segarRecurring = claraRecurring(document.getElementById('s-recurring'), sebar);
-        });
-        bm.addEventListener('change', sinkron);
-        if (d1) d1.addEventListener('change', sinkron);
-        if (d2) d2.addEventListener('change', sinkron);
-        sinkron();
-    })();
-    </script>
+    <?php skp_bm_skrip(); ?>
     <?php endif; ?>
     <?php
 }
 
-function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, bool $editable): void
+/**
+ * Isi daftar pilihan formulir Gudang & Media: client, kontak, PIC, dan unitnya.
+ *
+ * Dipakai formulir baru dan formulir lama, supaya daftar yang bisa dipilih di
+ * keduanya selalu sama.
+ */
+function skp_standalone_data(PDO $pdo, int $pid, string $module, array $src): array
 {
-    $dis = $editable ? '' : 'disabled';
     $clients = $pdo->query("SELECT id, company_name, brand_name, address, npwp, ktp, siup, business_type FROM master_clients WHERE status='active' ORDER BY company_name")->fetchAll();
     $kontak  = $pdo->query("SELECT id, client_id, name, phone FROM master_client_contacts WHERE status='active' ORDER BY name")->fetchAll();
     $pics    = $pdo->prepare("SELECT name FROM master_pic WHERE property_id=? AND status='active' ORDER BY name");
@@ -1893,9 +1733,6 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
             $units[$i]['nm'] = clara_gabung_lokasi($u['media_type'] ?? '', $u['location'] ?? '', $u['point'] ?? '');
         }
     }
-    $rp = fn($v) => $v > 0 ? number_format((float) $v, 0, ',', '.') : '';
-    ?>
-    <?php
     // Label yang sudah terpilih (ditampilkan di kotak pencarian).
     $lblClient = '';
     foreach ($clients as $c) if ((int) $c['id'] === (int) $src['client_id']) $lblClient = $c['company_name'] . ($c['brand_name'] ? ' · ' . $c['brand_name'] : '');
@@ -1903,6 +1740,16 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
     foreach ($kontak as $k) if ((int) $k['id'] === (int) $src['contact_id']) $lblKontak = $k['name'] . ($k['phone'] ? ' · ' . $k['phone'] : '');
     $lblUnit = '';
     foreach ($units as $u) if ($u['code'] === $src['master_code']) $lblUnit = $u['lbl'];
+    return compact('clients', 'kontak', 'pics', 'units', 'lblClient', 'lblKontak', 'lblUnit');
+}
+
+function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, bool $editable): void
+{
+    $dis = $editable ? '' : 'disabled';
+    $bahan = skp_standalone_data($pdo, $pid, $module, $src);
+    ['clients' => $clients, 'kontak' => $kontak, 'pics' => $pics, 'units' => $units,
+     'lblClient' => $lblClient, 'lblKontak' => $lblKontak, 'lblUnit' => $lblUnit] = $bahan;
+    $rp = fn($v) => $v > 0 ? number_format((float) $v, 0, ',', '.') : '';
     ?>
     <h3>Data Sewa <span style="font-weight:400;font-size:12px;color:var(--muted)">(<?= $module === 'gudang' ? 'gudang' : 'media' ?> tidak lewat Surat Penawaran — isi di sini)</span></h3>
     <div class="form-grid">
@@ -1974,6 +1821,212 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
     </div>
     <p class="help" style="margin-top:6px">Transaksi &amp; alokasi bulanannya terbit otomatis saat manager menyetujui dokumen ini.</p>
     <?php if ($editable): ?>
+    <?php skp_standalone_skrip($module, $src, $bahan); ?>
+    <?php endif;
+}
+
+/** Tambah dan hapus baris unit pada SKS Gudang. */
+function skp_sks_skrip(): void
+{
+    ?>
+        <script>
+        (function () {
+            var tb = document.querySelector('#sks-rows tbody');
+            document.getElementById('sks-add').addEventListener('click', function () {
+                var i = tb.rows.length;
+                var tr = tb.rows[0].cloneNode(true);
+                tr.querySelectorAll('input, textarea').forEach(function (el) {
+                    el.name = el.name.replace(/row\[\d+\]/, 'row[' + i + ']');
+                    el.value = '';
+                });
+                tb.appendChild(tr);
+            });
+            tb.addEventListener('click', function (e) {
+                if (!e.target.classList.contains('sks-del')) return;
+                if (tb.rows.length === 1) { e.target.closest('tr').querySelectorAll('input, textarea').forEach(function (el) { el.value = ''; }); return; }
+                e.target.closest('tr').remove();
+            });
+        })();
+        </script>
+    <?php
+}
+
+/** Beberapa titik untuk satu item promo, dan hitungan titik x hari. */
+function skp_fu_skrip(): void
+{
+    ?>
+        <script>
+        /* Satu item media promo bisa terpasang di beberapa titik — mis. TVC di
+           dua lokasi dengan harga berbeda. Tiap titik satu baris: item yang sama,
+           lokasi & biaya sendiri. Barisnya sengaja disisipkan tepat di bawah
+           titik terakhir milik item itu, karena cetakan menggabungkan baris
+           BERURUTAN yang namanya sama jadi satu blok.
+
+           Skrip ini berdiri sendiri: formulir FU dari transaksi tidak memuat
+           skrip dokumen mandiri, jadi tombolnya tidak boleh bergantung padanya.
+           Total Nilai Sewa tetap dihitung skrip itu lewat pendengar yang
+           didelegasikan ke document — yang perlu dilakukan di sini hanya
+           membangunkannya sesudah baris berubah. */
+        (function () {
+            if (window.__fuTitik) return;
+            window.__fuTitik = true;
+            var urut = 90000;   // indeks baru, jauh dari indeks bawaan 0..n
+
+            document.addEventListener('click', function (e) {
+                var b = e.target;
+                if (!b || !b.classList) return;
+                if (b.classList.contains('fu-tambah-titik'))      { e.preventDefault(); tambah(b); }
+                else if (b.classList.contains('fu-hapus-titik'))  { e.preventDefault(); hapus(b); }
+            });
+
+            function tambah(tombol) {
+                var tr = tombol.closest('tr');
+                if (!tr) return;
+                var item = tr.getAttribute('data-item'), akhir = tr;
+                for (var n = tr.nextElementSibling; n && n.getAttribute('data-item') === item; n = n.nextElementSibling) {
+                    akhir = n;
+                }
+                var baru = tr.cloneNode(true);
+                baru.classList.add('fu-titik');
+                var ke = ++urut, kotak = baru.querySelectorAll('input');
+                for (var i = 0; i < kotak.length; i++) {
+                    var el = kotak[i];
+                    if (el.name) el.name = el.name.replace(/\[\d+\]/, '[' + ke + ']');
+                    // Lokasi & biaya dikosongkan — titik baru memang belum punya
+                    // keduanya. Satuan ikut terbawa karena hampir selalu sama.
+                    if (/\[(lokasi|biaya)\]$/.test(el.name || '')) el.value = '';
+                    // Titik yang baru ditambah = dipakai; kalau tidak, biayanya
+                    // tidak akan ikut menambah Total Nilai Sewa.
+                    if (el.type === 'checkbox') el.checked = true;
+                }
+                var t = baru.querySelector('.fu-tambah-titik');
+                if (t) {
+                    t.classList.remove('fu-tambah-titik');
+                    t.classList.add('fu-hapus-titik');
+                    t.textContent = 'hapus titik ini';
+                }
+                baru.style.background = '#f0fdf4';
+                akhir.parentNode.insertBefore(baru, akhir.nextSibling);
+                var isi = baru.querySelector('input[name$="[lokasi]"]');
+                if (isi) isi.focus();
+                hitungUlang(baru.querySelector('.fu-cek'));
+            }
+
+            function hapus(tombol) {
+                var tr = tombol.closest('tr');
+                if (!tr) return;
+                tr.parentNode.removeChild(tr);
+                hitungUlang(document.querySelector('.fu-cek'));
+            }
+
+            /* Dibangunkan lewat 'change' pada kotak centang, bukan 'input' pada
+               kotak biaya: pendengar biaya ikut MENCENTANG baris yang nilainya
+               di atas nol, dan baris orang lain tidak boleh ikut tercentang
+               hanya karena ada titik yang ditambah di tempat lain. */
+            function hitungUlang(cek) {
+                if (cek) cek.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+        })();
+        </script>
+    <?php
+}
+
+/** Nominal yang diakui per bulan: penjumlahan dan bagi rata. */
+function skp_akui_skrip(): void
+{
+    ?>
+    <script>
+    (function () {
+        var tabel = document.getElementById('s-akui');
+        if (!tabel) return;
+        var angka = function (el) { return el ? parseInt((el.value || '').replace(/\D/g, ''), 10) || 0 : 0; };
+        var fmt   = function (n) { return (n || 0).toLocaleString('id-ID'); };
+        var baris = function () { return [].slice.call(tabel.querySelectorAll('.akui-nilai')); };
+        var totalKontrak = function () {
+            return angka(document.querySelector('input[name="s_total_amount"]'));
+        };
+        function periksa() {
+            var isi = baris(), jml = 0;
+            isi.forEach(function (el) { jml += angka(el); });
+            document.getElementById('s-akui-jml').textContent = fmt(jml);
+            var t = totalKontrak(), cek = document.getElementById('s-akui-cek');
+            if (!t) { cek.textContent = ''; return; }
+            if (jml === t) {
+                cek.innerHTML = '<span style="color:#166534">Cocok dengan Total Nilai Sewa ' + fmt(t) + '.</span>';
+            } else {
+                cek.innerHTML = '<span style="color:#b45309">Jumlahnya ' + fmt(jml)
+                    + ', sedangkan Total Nilai Sewa ' + fmt(t) + ' &mdash; selisih ' + fmt(Math.abs(jml - t))
+                    + '. Dokumen belum bisa disubmit sampai keduanya sama.</span>';
+            }
+        }
+        function bagiRata() {
+            var isi = baris(), t = totalKontrak();
+            if (!isi.length || !t) return;
+            var per = Math.floor(t / isi.length);
+            isi.forEach(function (el, i) {
+                var v = (i === isi.length - 1) ? t - per * (isi.length - 1) : per;
+                el.value = fmt(v);
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+            });
+            periksa();
+        }
+        document.addEventListener('input', function (e) {
+            if (!e.target) return;
+            if (e.target.classList && e.target.classList.contains('akui-nilai')) periksa();
+            if (e.target.name === 's_total_amount') periksa();
+        });
+        document.getElementById('s-akui-rata').addEventListener('click', bagiRata);
+        periksa();
+    })();
+    </script>
+    <?php
+}
+
+/** Pengakuan per siklus dan Recurring mengikuti cara pencatatan income. */
+function skp_bm_skrip(): void
+{
+    ?>
+    <script>
+    /* "Pengakuan per Siklus" hanya berarti pada pembagian rata — di luar itu
+       nilainya diakui utuh di bulan mulai, dan kotak ini tidak mengubah apa pun.
+       Surat Penawaran menyembunyikannya dengan aturan yang sama persis; kalau di
+       sini dibiarkan tampak, orang mengira sudah memilih sesuatu padahal tidak. */
+    (function () {
+        var bm = document.getElementById('s-bm');
+        var wrap = document.getElementById('s-cr-wrap');
+        if (!bm || !wrap) return;
+        var d1 = document.querySelector('input[name="s_start_date"]');
+        var d2 = document.querySelector('input[name="s_end_date"]');
+        function bulanKontrak() {
+            if (!d1 || !d2 || !d1.value || !d2.value) return 0;
+            var a = new Date(d1.value), b = new Date(d2.value);
+            if (isNaN(a) || isNaN(b) || b < a) return 0;
+            // Sama dengan hitungan server (skp_standalone_src): jumlah hari / 30.
+            return Math.max(1, Math.round((Math.round((b - a) / 864e5) + 1) / 30));
+        }
+        function sebar() { return bm.value === 'spread' || (bm.value === '' && bulanKontrak() > 1); }
+        var segarRecurring = function () {};
+        function sinkron() {
+            wrap.style.display = sebar() ? '' : 'none';
+            segarRecurring();
+        }
+        document.addEventListener('DOMContentLoaded', function () {   // skripnya dimuat di kaki halaman
+            segarRecurring = claraRecurring(document.getElementById('s-recurring'), sebar);
+        });
+        bm.addEventListener('change', sinkron);
+        if (d1) d1.addEventListener('change', sinkron);
+        if (d2) d2.addEventListener('change', sinkron);
+        sinkron();
+    })();
+    </script>
+    <?php
+}
+
+/** Pencarian client/kontak/unit, isian otomatis, dan hitungan total Gudang & Media. */
+function skp_standalone_skrip(string $module, array $src, array $bahan): void
+{
+    ['clients' => $clients, 'kontak' => $kontak, 'units' => $units] = $bahan;
+    ?>
     <script>
     (function () {
         var CLIENTS = <?= json_encode(array_map(fn($c) => [
@@ -2527,5 +2580,5 @@ function skp_standalone_form(PDO $pdo, int $pid, string $module, array $src, boo
         hitungTotal();
     })();
     </script>
-    <?php endif;
+    <?php
 }
