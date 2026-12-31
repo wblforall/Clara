@@ -2168,7 +2168,7 @@ function skp_standalone_skrip(string $module, array $src, array $bahan): void
             if (!kode || !a || !b) { kotak.style.display = 'none'; return; }
             clearTimeout(jedaOverlap);
             jedaOverlap = setTimeout(function () {
-                fetch('?r=transaction_overlap_check&master_code=' + encodeURIComponent(kode)
+                fetch('?r=transaction_overlap_check&_prop=' + (window.claraProp || '') + '&master_code=' + encodeURIComponent(kode)
                     + '&start_date=' + encodeURIComponent(a) + '&end_date=' + encodeURIComponent(b), { cache: 'no-store' })
                     .then(function (r) { return r.json(); })
                     .then(function (data) {

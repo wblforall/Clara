@@ -430,7 +430,7 @@ function transactions_page(PDO $pdo): void
                 el('client').textContent = 'Memeriksa dokumen yang terkait…';
                 el('isi').hidden = true; el('isi').textContent = ''; el('awas').textContent = '';
                 d.showModal();
-                fetch('?r=transaction_delete_info&id=' + b.dataset.hapus, { credentials: 'same-origin' })
+                fetch('?r=transaction_delete_info&_prop=' + (window.claraProp || '') + '&id=' + b.dataset.hapus, { credentials: 'same-origin' })
                     .then(function (r) { if (!r.ok) throw 0; return r.json(); })
                     .then(function (j) {
                         if (ini !== urut) return;
@@ -1487,7 +1487,7 @@ function transaction_form(PDO $pdo): void
                     const end   = document.querySelector('[name=end_date]').value;
                     if (!code || !start || !end) { overlapWarn.style.display = 'none'; return; }
                     try {
-                        const r = await fetch(`?r=transaction_overlap_check&master_code=${encodeURIComponent(code)}&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`, { cache: 'no-store' });
+                        const r = await fetch(`?r=transaction_overlap_check&_prop=${window.claraProp || ''}&master_code=${encodeURIComponent(code)}&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`, { cache: 'no-store' });
                         const data = await r.json();
                         if (data.overlaps && data.overlaps.length) {
                             const rows = data.overlaps.map(o =>
@@ -2240,7 +2240,7 @@ function transaction_edit(PDO $pdo): void
                     const end   = document.getElementById('end_date').value;
                     if (!code || !start || !end) { overlapWarn.style.display = 'none'; return; }
                     try {
-                        const r = await fetch(`?r=transaction_overlap_check&master_code=${encodeURIComponent(code)}&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}&exclude_id=<?= $id ?>`, { cache: 'no-store' });
+                        const r = await fetch(`?r=transaction_overlap_check&_prop=${window.claraProp || ''}&master_code=${encodeURIComponent(code)}&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}&exclude_id=<?= $id ?>`, { cache: 'no-store' });
                         const data = await r.json();
                         if (data.overlaps && data.overlaps.length) {
                             const rows = data.overlaps.map(o =>

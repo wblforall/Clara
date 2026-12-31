@@ -84,7 +84,9 @@ function login_page(PDO $pdo): void
             }
         }
         if ($isAjax) {
-            $ajaxJson(['ok' => false]); // flash sudah terisi; klien memuat ulang halaman login
+            // Halaman login memuat ulang dirinya untuk menampilkan flash; kotak
+            // masuk milik sesi.js menampilkan pesannya di tempat.
+            $ajaxJson(['ok' => false] + (isset($_SERVER['HTTP_X_LOGIN_PESAN']) ? ['pesan' => (string) flash()] : []));
         }
     }
 

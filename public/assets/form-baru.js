@@ -452,8 +452,9 @@
 
     // ── Isian tidak boleh hilang ─────────────────────────────────────────
     var kotor = false, pergi = false;
-    function ketik(e) { if (e.isTrusted && !(e.target.closest && e.target.closest('#fb-ck-periksa'))) { kotor = true; hidupkanSesi(); } }
+    function ketik(e) { if (e.isTrusted && !(e.target.closest && e.target.closest('#fb-ck-periksa'))) kotor = true; }
     form.addEventListener('input', ketik); form.addEventListener('change', ketik);
+    w.claraKotor = function () { return kotor && !pergi; };      // dibaca sesi.js
     d.addEventListener('mousedown', function (e) {
         if (e.isTrusted && e.target.closest && e.target.closest('.fb-sr>div,.flatpickr-day')) kotor = true;
     }, true);
@@ -480,23 +481,6 @@
         var tuju = prop.value, awal = $$('option', prop).filter(function (o) { return o.defaultSelected; })[0];
         keluar(tuju).then(function (ya) { if (!ya && awal) prop.value = awal.value; });
     });
-
-    // Sesi diperpanjang selama formulirnya memang sedang diisi. Tanpa ini sesi
-    // berakhir di menit ke-30 walau orangnya masih mengetik.
-    var pingAkhir = Date.now();
-    function ping() {
-        pingAkhir = Date.now();
-        return fetch('?r=offer_template_rule&master_code=-', { cache: 'no-store', credentials: 'same-origin' })
-            .then(function (r) { if (!r.ok || r.redirected) throw 0; return r.json(); })
-            .then(function () { if (w.claraSesiUlang) w.claraSesiUlang(); return true; });
-    }
-    function hidupkanSesi() { if (Date.now() - pingAkhir > 3e5) ping().catch(function () { }); }
-    w.claraTetapMasuk = function () {
-        ping().catch(function () {
-            tanya('Sesi Anda sudah berakhir', 'Isian di layar ini masih ada, tetapi belum bisa disimpan. Catat dulu yang penting, lalu masuk lagi.', 'Masuk lagi', 'Tetap di sini')
-                .then(function (ya) { if (ya) { pergi = true; w.location.reload(); } });
-        });
-    };
 
     // Dokumen yang hanya bisa dibaca: contoh isian tidak boleh terbaca seolah isinya.
     if (form.classList.contains('baca')) $$('input,textarea', form).forEach(function (x) { if (x.placeholder) x.placeholder = '-'; });

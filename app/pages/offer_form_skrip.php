@@ -537,7 +537,7 @@ function offer_skrip_form(array $k): void
         var note = document.getElementById('tpl-note'); if (!note || !code) return;
         var selTpl = document.querySelector('select[name=template_id]');
         var idTpl  = selTpl ? (selTpl.value || 0) : 0;
-        fetch('?r=offer_template_rule&master_code=' + encodeURIComponent(code) + '&template_id=' + encodeURIComponent(idTpl), { cache: 'no-store' })
+        fetch('?r=offer_template_rule&_prop=' + (window.claraProp || '') + '&master_code=' + encodeURIComponent(code) + '&template_id=' + encodeURIComponent(idTpl), { cache: 'no-store' })
             .then(function (r) { return r.json(); })
             .then(function (d) {
                 var dpm = document.getElementById('dp_months');
@@ -1168,7 +1168,7 @@ function offer_skrip_form(array $k): void
         overlapTimer = setTimeout(function () {
             var code = (document.getElementById('master_code') || {}).value, s = (document.getElementById('start_date') || {}).value, e = (document.getElementById('end_date') || {}).value;
             if (!code || !s || !e) { warn.style.display = 'none'; return; }
-            fetch('?r=transaction_overlap_check&master_code=' + encodeURIComponent(code) + '&start_date=' + encodeURIComponent(s) + '&end_date=' + encodeURIComponent(e), { cache: 'no-store' })
+            fetch('?r=transaction_overlap_check&_prop=' + (window.claraProp || '') + '&master_code=' + encodeURIComponent(code) + '&start_date=' + encodeURIComponent(s) + '&end_date=' + encodeURIComponent(e), { cache: 'no-store' })
                 .then(function (r) { return r.json(); })
                 .then(function (data) {
                     if (data.overlaps && data.overlaps.length) {

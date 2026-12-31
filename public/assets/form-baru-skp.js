@@ -370,7 +370,7 @@
             };
             // Internet lambat tidak boleh menahan orang selamanya.
             var batas = setTimeout(function () { usai('gagal', null); if (c) c.abort(); }, 6000);
-            fetch('?r=konfirmasi_cek&client_id=' + S.client + '&unit=' + encodeURIComponent(S.kode.join('|')) + '&mulai=' + S.a + '&selesai=' + S.b
+            fetch('?r=konfirmasi_cek&_prop=' + (window.claraProp || '') + '&client_id=' + S.client + '&unit=' + encodeURIComponent(S.kode.join('|')) + '&mulai=' + S.a + '&selesai=' + S.b
                 + '&offer_id=' + B.offerId + '&trx_id=' + B.trxId + '&skp_id=' + B.id, { cache: 'no-store', credentials: 'same-origin', signal: c ? c.signal : undefined })
                 .then(function (r) { if (!r.ok || r.redirected) throw 0; return r.json(); })
                 .then(function (j) { usai('ok', j); })

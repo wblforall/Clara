@@ -840,6 +840,10 @@ function layout(string $title, callable $body, array $opts = []): void
     setTimeout(wpClose, 3000);
     </script>
     <?php endif; ?>
+    <?php if ($_akun = ViewAs::asli() ?? ($_SESSION['user'] ?? null)): ?>
+    <script src="assets/sesi.js?v=<?= (int) @filemtime(__DIR__ . '/../../public/assets/sesi.js') ?>"
+            data-detik="<?= SESSION_TIMEOUT ?>" data-akun="<?= (int) $_akun['id'] ?>" data-email="<?= h($_akun['email'] ?? '') ?>" data-prop="<?= current_property_id() ?>"></script>
+    <?php endif; ?>
     <script>
     <?php if (!$isMobile && !$polos): ?>
     function openSidebar(){document.getElementById('sidebar').classList.add('open');document.getElementById('sidebar-overlay').classList.add('active');document.body.style.overflow='hidden';}
@@ -893,24 +897,6 @@ function layout(string $title, callable $body, array $opts = []): void
         document.addEventListener('click',function(e){ if(fly.classList.contains('show')&&!fly.contains(e.target)&&!sb.contains(e.target)) sembunyi(); });
     })();
     <?php endif; ?>
-    (function(){
-        var timeout=<?= SESSION_TIMEOUT ?>,warnBefore=120,warnAt=(timeout-warnBefore)*1000,logoutAt=timeout*1000,t1,t2,tick;
-        var overlay=document.createElement('div');
-        overlay.id='session-warn';
-        overlay.style.cssText='display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;align-items:center;justify-content:center';
-        overlay.innerHTML='<div style="background:#fff;border-radius:14px;padding:32px 36px;max-width:360px;text-align:center;box-shadow:0 8px 32px rgba(0,0,0,.18)"><div style="font-size:32px;margin-bottom:12px">⏳</div><div style="font-weight:800;font-size:16px;margin-bottom:8px;color:#0F1623">Sesi Hampir Berakhir</div><div style="color:#7B8A9C;font-size:13px;margin-bottom:20px">Anda akan otomatis keluar dalam <b id="secs">120</b> detik.<br>Klik tombol di bawah untuk tetap masuk.</div><button type="button" onclick="window.claraTetapMasuk?claraTetapMasuk():location.reload()" style="background:#0D9488;color:#fff;border:none;border-radius:8px;padding:10px 28px;font-weight:700;font-size:14px;cursor:pointer">Tetap Masuk</button></div>';
-        document.body.appendChild(overlay);
-        function mulai(){
-            clearTimeout(t1);clearTimeout(t2);clearInterval(tick);overlay.style.display='none';
-            t1=setTimeout(function(){overlay.style.display='flex';var secs=warnBefore;tick=setInterval(function(){secs--;var el=document.getElementById('secs');if(el)el.textContent=secs;if(secs<=0)clearInterval(tick);},1000);},warnAt);
-            t2=setTimeout(function(){window.claraSesiHabis=true;window.location.href='?r=logout';},logoutAt);
-        }
-        mulai();
-        /* Formulir panjang memperpanjang sesinya sendiri (form-baru.js) lalu
-           memulai ulang hitungan ini, supaya "Tetap Masuk" tidak perlu memuat
-           ulang halaman dan menghapus isian yang belum disimpan. */
-        window.claraSesiUlang=mulai;
-    })();
     /* Anti klik-ganda. e.defaultPrevented wajib diperiksa: validasi milik
        halaman (mis. "pembagian income belum pas") memanggil preventDefault di
        listener form, dan event-nya tetap naik ke sini. Tanpa pemeriksaan ini

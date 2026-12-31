@@ -362,7 +362,7 @@
         var q = Object.keys(r.cari || {}).map(function (k) { return k + '=' + encodeURIComponent(r.cari[k] || ''); }).join('&');
         var batas = window.AbortController ? new AbortController() : null;
         var jam = setTimeout(function () { if (batas) batas.abort(); }, 6000);
-        fetch('?r=konfirmasi_cek&' + q, { cache: 'no-store', signal: batas ? batas.signal : undefined })
+        fetch('?r=konfirmasi_cek&_prop=' + (window.claraProp || '') + '&' + q, { cache: 'no-store', signal: batas ? batas.signal : undefined })
             .then(function (x) { if (!x.ok) throw 0; return x.json(); })
             .then(function (j) { if (d.open) gambar(j, false); })
             .catch(function () { if (d.open) gambar(null, false); })

@@ -61,6 +61,8 @@ if (!$isDisplayRoute && session_status() !== PHP_SESSION_ACTIVE) {
     if ((is_dir($sessionPath) || @mkdir($sessionPath, 0775, true)) && is_writable($sessionPath)) {
         ini_set('session.save_path', $sessionPath);
     }
+    // Bawaan PHP membuang sesi yang diam 24 menit, lebih cepat dari batas 30 menit kita.
+    ini_set('session.gc_maxlifetime', '3600');
     // Harden cookie sesi: HttpOnly (anti pencurian via XSS), SameSite=Lax (anti
     // CSRF lintas situs), Secure otomatis saat HTTPS (di lokal HTTP tetap jalan).
     session_set_cookie_params([
@@ -84,7 +86,9 @@ if (!$isDisplayRoute && isset($_SESSION['user'])) {
         header('Location: ?r=login');
         exit;
     }
-    if (!isset($_SESSION['last_activity']) || (time() - $_SESSION['last_activity']) > 60) {
+    // sesi_cek&intip hanya melihat sisa waktunya; tab yang didiamkan tidak memperpanjang sesi.
+    $intip = $route === 'sesi_cek' && isset($_GET['intip']);
+    if (!$intip && (!isset($_SESSION['last_activity']) || (time() - $_SESSION['last_activity']) > 60)) {
         $_SESSION['last_activity'] = time();
     }
 }
@@ -340,6 +344,7 @@ if (in_array($route, ['offer_sign', 'offer_sign_save'], true)) {
 
 // ─── Authenticated area ───────────────────────────────────────────────────────
 require_login();
+properti_ikut_formulir();
 
 // ─── Lihat sebagai: masuk & keluar ───────────────────────────────────────────
 // Diletakkan sebelum pemeriksaan izin rute: saat mode aktif, izin yang berlaku
@@ -379,6 +384,19 @@ if ($route === 'view_as_exit') {
 
 if (!empty($_SESSION['_must_change_pw'])) {
     redirect_to('change_password');
+}
+
+// Dipakai sesi.js: sesinya masih hidup atau tidak, milik siapa, dan berapa detik lagi.
+if ($route === 'sesi_cek') {
+    if (!$intip) unset($_SESSION['_show_welcome']);   // baru masuk lagi dari tengah formulir
+    header('Content-Type: application/json; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo json_encode([
+        'akun' => (int) (ViewAs::asli() ?? $_SESSION['user'])['id'],
+        'csrf' => explode('.', csrf_token())[0],
+        'sisa' => max(0, SESSION_TIMEOUT - (time() - (int) ($_SESSION['last_activity'] ?? time()))),
+    ]);
+    exit;
 }
 
 // Permission matrix — cached 5 min in session

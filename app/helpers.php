@@ -468,7 +468,28 @@ function mobile2_aktif(): bool
 
 function current_property_id(): int
 {
-    return (int)($_SESSION['current_property_id'] ?? 1);
+    return (int)($GLOBALS['clara_properti'] ?? $_SESSION['current_property_id'] ?? 1);
+}
+
+/**
+ * Formulir tersimpan ke properti tempat ia DIBUKA.
+ *
+ * Properti aktif disimpan di sesi. Formulir e-Walk yang masih terbuka lalu
+ * tersimpan sebagai Pentacity bila propertinya sempat diganti di tab lain, dan
+ * tidak ada yang menolaknya: 66 kode unit ada di kedua mal. Properti asal
+ * formulirnya dibawa oleh csrf_token(), sehingga berlaku untuk semua formulir.
+ * Pemeriksaan di latar (GET) menyebutnya lewat _prop, tanpa mengubah sesi.
+ */
+function properti_ikut_formulir(): void
+{
+    if (!empty($_SESSION['view_as'])) return;
+    $kirim = ($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST';
+    $asal  = $kirim ? ($_POST['_csrf'] ?? '') : getv('_prop', '');
+    if (!is_string($asal) || ($kirim && !csrf_cocok($asal))) return;
+    $pid   = (int) ($kirim ? (explode('.', $asal, 2)[1] ?? 0) : $asal);
+    if ($pid < 1 || $pid === current_property_id() || !in_array($pid, array_map('intval', allowed_property_ids()), true)) return;
+    if ($kirim) $_SESSION['current_property_id'] = $pid;
+    else        $GLOBALS['clara_properti'] = $pid;
 }
 
 function allowed_properties(): array
@@ -1118,12 +1139,13 @@ function flash(?string $message = null): ?string
     return $current;
 }
 
+/** Token formulir, diikuti properti tempat formulirnya dibuka: "a1b2….1". */
 function csrf_token(): string
 {
     if (empty($_SESSION['csrf'])) {
         $_SESSION['csrf'] = bin2hex(random_bytes(16));
     }
-    return $_SESSION['csrf'];
+    return $_SESSION['csrf'] . '.' . current_property_id();
 }
 
 /**
@@ -1250,7 +1272,7 @@ function csrf_cocok(string $kiriman): bool
     $sesi = (string) ($_SESSION['csrf'] ?? '');
     if ($sesi === '' || $kiriman === '') return false;
     // hash_equals: perbandingan waktu-konstan (anti timing attack).
-    return hash_equals($sesi, $kiriman);
+    return hash_equals($sesi, explode('.', $kiriman, 2)[0]);
 }
 
 function verify_csrf(): void
